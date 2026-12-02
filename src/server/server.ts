@@ -16,7 +16,7 @@ import { mentions } from './mentions.ts';
 import { reason } from './pi.ts';
 import { profileDirectory, Profiles } from './profiles.ts';
 import { appHome, isDirectory, readSettings, readThemes, writeSettings } from './settings.ts';
-import { Setup, type Launch } from './setup.ts';
+import { Setup, type Launch, type SetupOptions } from './setup.ts';
 import { usage } from './usage.ts';
 import { Windows, type WindowsOptions } from './windows.ts';
 
@@ -38,9 +38,9 @@ export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'gr
   npm?: Launch;
   /** What opens a file in a terminal of its own, for Pi's sign-in. Without it the server opens none. */
   opener?: Launch;
-  /** How the newest Pi that is out is learned (`newestPi` in `setup.ts`). Without it the server neither tells of a newer Pi nor
-   * installs a patch of its own Pi, so no test asks the network. */
-  latest?: () => Promise<string | undefined>;
+  /** How the newest Pi or pi-optchat that is out is learned (`newest` in `setup.ts`). Without it the server tells of no newer
+   * one, so no test asks the network. */
+  latest?: SetupOptions['latest'];
   /** What time it is, for what a profile used "Today": the clock's, unless said. */
   now?: () => number;
   /** What starts your editor on a file the chat named (`launch` in `files.ts`). Without it the server opens none, so nothing a
@@ -56,9 +56,10 @@ export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'gr
   /** Origins that may connect besides the server's own page: the scheme a desktop shell loads the UI from, as T3 Code's
    * `t3code://app`, or Vite's address in development. */
   origins?: readonly string[];
-  /** What a click on a page's update button does, in an app that updates itself: the desktop app's, which also says what its
-   * updater is doing (`updating`). A server without it has no updater, and its pages show nothing of updates. */
-  update?: () => void;
+  /** What a click on a page's Update of the app does, in an app that updates itself: the desktop app's, which also says what
+   * its updater is doing (`updating`). `look`: only look, quietly. A server without it has no updater, and its pages show
+   * nothing of the app's own updates. */
+  update?: (params: Params<'updateNow'>) => void;
   /** The secret a client connects with (`url`, and `page` after its #): a new one each start unless said, so a page or a
    * program from before it started again is refused. A test that starts a server again on the same address names it. */
   token?: string;
@@ -133,7 +134,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     importStart: params => imports.start(params), importControl: params => imports.control(params), importStatus: params => imports.status(params),
     usage: ({ profile, range }) => usage(profileDirectory(home, profile), range, now()),
     update: () => ({ ...updating && { update: updating } }),
-    updateNow: () => { if (!update || !updating) throw new Error('This app does not update itself.'); update(); return {}; },
+    updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },
     settings: () => settings,
     setSettings: params => { settings = writeSettings(app, settings, params); push({ push: 'settings', settings }); return settings; },
     themes: () => readThemes(app),

@@ -30,7 +30,7 @@ Two servers on one machine share that folder. Each reads the settings when it st
 
 | | How it is found | When it is missing |
 | --- | --- | --- |
-| **Pi** | `pi --version`, for the `pi` on your PATH first and then the one in the app's folder. One that does not run to its end and say its version is passed over. The one that is found is run by its whole path from then on, and a PATH entry that is not a whole path is not looked in, since it would mean another folder in each window. It has to be 1.5.2 or newer. | **Install** puts Pi into the app's folder (below). |
+| **Pi** | `pi --version`, for the `pi` on your PATH first and then the one in the app's folder. One that does not run to its end and say its version is passed over. The one that is found is run by its whole path from then on, and a PATH entry that is not a whole path is not looked in, since it would mean another folder in each window. It has to be 1.5.2 or newer. | **Install** puts Pi into the app's folder (below). **Update** updates the app's own Pi the same way, and a Pi of yours with Pi's own `pi update self`. |
 | **pi-optchat** | `pi list` names each package and the folder it is in; that folder's `package.json` says the version. It has to be 0.12.2 or newer: a Pi with an older one does not take a message for an agent (0.11.11), a change of settings (0.11.12) or a go-ahead to resume the agents a restart cut off (0.12.2) from the app. | **Install** runs `pi install npm:pi-optchat`, and **Update** `pi update npm:pi-optchat`. A pi-optchat that is a folder of yours (a checkout) is read the same way and never touched. |
 | **A model** | Pi lists the models it has credentials for (`get_available_models`, asked of a Pi that opens no session, loads no extension and goes nowhere on the network). | On macOS, a button for each account opens a terminal where Pi signs you in (below). Elsewhere the page shows the command: `pi auth login <provider>`. The app never reads a credential. |
 
@@ -40,10 +40,10 @@ The server looks once and keeps what it found: the page, an install and a window
 
 ### What the app changes, and what it never does
 
-The app changes only what is its own: the Pi in its own folder, and a pi-optchat that Pi installed from npm. Those have an **Install** or **Update** button (`installable` in the protocol), and `install` refuses anything else.
+The app changes nothing until you click: no update installs by itself, not even a patch ([Updates](#updates)). What it can change has an **Install** or **Update** button (`installable` in the protocol), and `install` refuses anything else: the Pi in its own folder, a Pi of yours (only by Pi's own updater), and a pi-optchat that Pi installed from npm.
 
-- **A Pi of yours is never changed**, whether it is fine, too old, or broken, and not for a patch release either ([Updates of Pi](#updates-of-pi)). One that is too old, or has a newer Pi out, gets no button: the page shows the command that updates it (`pi update self`) for you to run. One that does not run is passed over as if it were not there.
-- **A pi-optchat that is a folder of yours** (a checkout) is never installed over or updated.
+- **A Pi of yours is updated only by Pi itself**, when you click Update: `pi update self`, which updates it the way you installed it. Beside the button, the page shows that command, to run in a terminal instead. One that does not run is passed over as if it were not there, and never changed.
+- **A pi-optchat that is a folder of yours** (a checkout) is never installed over or updated. A newer one that is out is told of quietly, with no button and no mark on the update button: update it there.
 
 ### Installing Pi
 
@@ -62,16 +62,15 @@ An install runs without a terminal, one at a time. Its latest line is pushed to 
 
 The shape is T3 Code's (its provider checks and its update runner): a state per thing with one message that names the command, and an install that reports its latest line. What T3 Code does not do is install Pi or a Pi package; that part is this app's own.
 
-### Updates of Pi
+### Updates
 
-The server asks what the newest Pi is where Pi itself asks, `https://pi.dev/api/latest-version` (what makes a Pi in a terminal say "Update Available", and what `pi update` installs; Pi has no command that only says it). It asks as it starts, once a day after, and on **Check again**, and keeps the answer; one that does not come in five seconds, or while `PI_OFFLINE` is set (as for Pi), leaves what it last heard, and before the first nothing is said. A server started from code asks only when it is given how (`latest`, which the app, `npm start` and `npm run dev` pass), so no test asks the network.
+The server asks what the newest Pi is where Pi itself asks, `https://pi.dev/api/latest-version` (what makes a Pi in a terminal say "Update Available", and what `pi update` installs; Pi has no command that only says it), and the newest pi-optchat where `pi update npm:pi-optchat` gets it, `https://registry.npmjs.org/pi-optchat/latest`. It asks as it starts, once a day after, and on **Check again** or **Check for updates**, and keeps the answers; one that does not come in five seconds, or while `PI_OFFLINE` is set (as for Pi), leaves what it last heard, and before the first nothing is said. The newest pi-optchat it knows of is never older than the one the app is built with (in its own `node_modules`), so an app that was updated tells of an older pi-optchat at once, offline too. A server started from code asks only when it is given how (`latest`, which the app, `npm start` and `npm run dev` pass), so no test asks the network.
 
-- **A newer Pi is told of, quietly.** Beside a Pi that is otherwise fine the page says, in grey, "1.6.0 is available" (`latest`), and the Pi keeps its check. The app's own Pi gets **Update**, which installs `@latest` as **Install** does. A Pi of yours gets the command that updates it, for you to run.
-- **A patch of the app's own Pi installs by itself.** As the server starts and once a day, when the newest Pi has the same first two numbers as the app's own and a higher third (1.5.2 to 1.5.3), the app installs it again with npm at `~1.5.2`, the newest 1.5, unless an install is running then. Once a new minor is out, a patch of the old one is not installed by itself.
-- **A chat waits for an install of Pi.** A window's Pi that is started while one runs (the patch runs just as the app starts, when the page opens the main chat) starts once it has ended, on the Pi that is there then, never on files npm is swapping.
-- **A new minor or major never installs by itself**, and nothing does for a Pi of yours: it has only the grey line, until you press **Update** or run the command. Pi's own updater, `pi update self`, takes no version: it installs the newest Pi in the way you installed it (Pi's managed install in `~/.pi/agent/install`, a global npm, or the command in `PI_SELF_UPDATE_COMMAND`), so the app cannot hold it to a patch without writing into Pi's folders itself or guessing how it was installed.
-- **A failed one is quiet.** It is one grey line under Pi ("Pi did not update itself, and 1.5.2 still runs: …"), with what it printed, and no notice: the Pi there keeps working, and the next day it is tried again.
-- **Chats move to the new Pi as after any install**: a main chat with nothing to do is started again on it, and one at work keeps its Pi and gets **Restart** ([server.md](server.md#windows)).
+- **What is out is told of, and nothing more.** Beside a Pi or pi-optchat that is otherwise fine the page says "1.6.0 is available" (`latest`), with **Update** where the app can do it and the command for a terminal; it keeps its check, and the notice at the top is only for what is missing or too old. The update button at the sidebar's foot gets a mark ([ui.md](ui.md#updates)).
+- **Nothing installs by itself**: not a patch of the app's own Pi, not pi-optchat. An update runs when you click Update, on the setup's page or in the update button's popover. Update all (`install { what: 'all' }`) updates each that can be, Pi first and then pi-optchat on the Pi that is there by then, and stops at one that fails.
+- **A chat waits for an install of Pi.** A window's Pi that is started while one runs starts once it has ended, on the Pi that is there then, never on files npm is swapping.
+- **An update that fails says why** under what it was for, in the words of what it ran, with what it printed; Update tries again. A Pi of yours that cannot update itself ("pi cannot self-update this installation") keeps its command to run.
+- **Chats move to the new Pi or pi-optchat as after any install**: a main chat with nothing to do is started again on it, and one at work keeps its Pi and gets **Restart** ([server.md](server.md#windows)).
 - Pi refreshes its model catalogs by itself every time a window's Pi starts (in RPC mode, in the background), so the app does not run `pi update --models`.
 
 ### Logging in

@@ -6,6 +6,7 @@ import type { Image } from './images.ts';
 import { asTyped, yours } from './cite.ts';
 import type { Scans, Source } from './imports.ts';
 import { parseTheme, type Theme, type Unread } from './themes.ts';
+import { updates } from './updates.ts';
 import { calling, key, NO_TREE, path, read, toggled, type Tree } from './memory.ts';
 import { apply, idle, isMessage, isObject, merged, quiet, replay, stopped, without, words, type Live, type PiMessage } from './transcript.ts';
 
@@ -250,8 +251,30 @@ export class App {
     const page = await this.ask('history', { profile, limit: PAGE, ...before !== undefined && { before } });
     if (page) this.set({ logs: { ...this.state.logs, [profile]: { ...this.state.logs[profile], total: page.total, entries: merged(this.state.logs[profile]?.entries ?? [], page.messages) } } });
   }
-  /** A click on the update button: the app looks for an update, or offers the one it has, and says so itself. */
+  /** The app's own Update: it offers the one it has (or looks for one), and says so itself. */
   update() { return this.ask('updateNow', {}); }
+  /** Check for updates: what Pi and pi-optchat are out (the setup, looked at again), and, where the app updates itself, a look
+   * for its own, which says what it found in the update button alone. */
+  checkUpdates() { return Promise.all([this.checkSetup(true), this.state.update && this.ask('updateNow', { look: true })]); }
+  /** Update all: Pi and pi-optchat, one after the other, and then, once both went well, the app's own update, which asks
+   * before it restarts (it stops every chat), as its Restart and Download do. */
+  async updateAll() {
+    const { installs, lines } = updates(this.state), app = lines.some(line => line.action && line.action.kind !== 'install');
+    if (installs.length) {
+      const before = this.state.setup?.job, last = installs.at(-1);
+      // A new job that failed, or the last one done: what the server pushes as the setup.
+      const ended = new Promise<boolean>(resolve => {
+        const heard = () => {
+          const job = this.state.setup?.job;
+          if (!job || job === before || job.state === 'running' || job.state === 'done' && job.what !== last) return;
+          stop();
+          resolve(job.state === 'done');
+        }, stop = this.subscribe(heard);
+      });
+      if (!await this.ask('install', { what: 'all' }) || !await ended) return;
+    }
+    if (app) await this.update();
+  }
   /** Changes the settings it names; every page gets them all as the server kept them. */
   saveSettings(change: Params<'setSettings'>) { return this.ask('setSettings', change); }
   /** Your own themes as their files are now: read when the page connects and when the settings show them. */
@@ -348,7 +371,7 @@ export class App {
     if (!over()) this.set({ signingIn: undefined });
   }
   cancelSignIn() { this.waiting++; this.set({ signingIn: undefined }); }
-  /** Installs Pi or pi-optchat; how it goes is pushed as the setup. */
+  /** Installs or updates Pi or pi-optchat, or `all` that can be; how it goes is pushed as the setup. */
   install(what: Params<'install'>['what']) { return this.ask('install', { what }); }
   /** Reads the page before the oldest one read. */
   async older(profile: string) {

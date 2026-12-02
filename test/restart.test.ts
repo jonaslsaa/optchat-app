@@ -76,7 +76,7 @@ test('a Pi at work on an older pi-optchat is not stopped: it is marked, and star
   assert.notEqual(await pid(), before);
 });
 
-test('a patch the app\'s own Pi installs by itself leaves its chat at work running, marked, until it is restarted', async t => {
+test('an update of the app\'s own Pi asked for while its chat is at work leaves that chat running, marked, until it is restarted', async t => {
   // The app's own Pi, 1.5.2, with pi-optchat from a checkout; 1.5.3 is out on npm.
   const app = mkdtempSync(join(home, 'app-')), checkout = join(app, 'pi-optchat'), npm = { command: process.execPath, args: [join(import.meta.dirname, 'fake-npm.ts')] };
   execFileSync(npm.command, [...npm.args, 'install', '--prefix', join(app, 'pi'), 'pi@latest']);
@@ -86,16 +86,14 @@ test('a patch the app\'s own Pi installs by itself leaves its chat at work runni
   process.env.FAKE_NPM_PUBLISHED = '1.5.2,1.5.3';
   t.after(() => { delete process.env.FAKE_NPM_PUBLISHED; });
   createProfile(home, 'patched');
-  // What the newest Pi is, is learned once the chat is at work.
-  const newest = Promise.withResolvers<string | undefined>();
-  const server = await startServer({ home, app, cwd: app, pi: { command: join(home, 'no-such-pi'), args: [] }, npm, latest: () => newest.promise }), { request, close } = await connect(server.url);
+  const server = await startServer({ home, app, cwd: app, pi: { command: join(home, 'no-such-pi'), args: [] }, npm, latest: async what => what === 'pi' ? '1.5.3' : undefined }), { request, close } = await connect(server.url);
   t.after(async () => { close(); await server.close(); });
   const main = 'patched/main', window = async () => (await request('windows', {})).windows.find(window => window.id === main);
   const pid = async () => { const { data } = await request('command', { window: main, command: { type: 'get_state' } }); assert(typeof data === 'object' && data !== null && 'pid' in data); return data.pid; };
   await request('open', { profile: 'patched' });
   await request('prompt', { window: main, text: 'wait for me' });
   const before = await pid();
-  newest.resolve('1.5.3');
+  await request('install', { what: 'pi' });
   for (let tries = 0; (await window())?.stale === undefined && tries < 250; tries++) await sleep(20);
   assert.partialDeepStrictEqual(await window(), { status: 'running', stale: 'Pi 1.5.3' });
   assert.equal(await pid(), before);

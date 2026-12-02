@@ -1,20 +1,9 @@
 import { DownloadIcon, RefreshCwIcon, RotateCwIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import type { Updating } from '../protocol.ts';
-import { app } from './store.ts';
-import { Button, cn } from './ui.tsx';
-
-/** What the updater is doing, in the words the button's tooltip says and a screen reader reads. */
-export function says(update: Updating) {
-  switch (update.state) {
-    case 'idle': return update.looked ? 'No update found. Look again' : 'Look for an update';
-    case 'looking': return 'Looking for an update…';
-    case 'downloading': return `Downloading OptChat ${update.version}: ${update.percent}%`;
-    case 'ready': return `OptChat ${update.version} is ready. Restart to install it`;
-    case 'manual': return `OptChat ${update.version} is out. Open its page to download it`;
-    case 'failed': return `Could not update: ${update.error.replace(/\.$/, '')}. Try again`;
-  }
-}
+import { useEffect, useRef, useState } from 'react';
+import { escapes } from './keys.ts';
+import { app, type State } from './store.ts';
+import { Button, cn, Spinner } from './ui.tsx';
+import { summary, updates, type Line } from './updates.ts';
 
 // The ring a download fills, around the button: a circle whose line is as long as the part that is there.
 const RADIUS = 14, AROUND = 2 * Math.PI * RADIUS;
@@ -29,32 +18,82 @@ function Refresh({ looking }: { looking: boolean }) {
   return <RefreshCwIcon className={cn(turning && 'motion-safe:animate-spin')} onAnimationIteration={() => { if (!looking) setTurning(false); }} />;
 }
 
-/** The desktop app's update button: a small round one that shows what the updater is doing (docs/desktop.md) and, clicked,
- * does the next thing, which is the app's to do and to say: it looks now, asks whether to restart into the update that is
- * ready, or opens the page of one you have to get yourself. It turns while it looks, fills a ring while it downloads, and has
- * a mark when there is something for you: an update, or a look that failed. Not a button while it is busy. The icons and
- * the ring are T3 Code's sidebar update button (MIT, see THIRD_PARTY_NOTICES.md). */
-export function UpdateButton({ update, className }: { update: Updating; className?: string }) {
-  const { state } = update, busy = state === 'looking' || state === 'downloading', text = says(update);
+/** What a line's button does: it installs or updates Pi or pi-optchat, or hands the app's own update to the app, which asks
+ * whether to restart into one that is ready, or opens the page of one you download yourself. */
+function Act({ line: { action, name }, disabled }: { line: Line; disabled: boolean }) {
+  if (!action) return null;
+  const label = action.kind === 'install' ? action.label : action.kind === 'restart' ? 'Restart' : 'Download';
+  return <Button variant="outline" size="xs" disabled={disabled} aria-label={`${label} ${name}`} onClick={() => void (action.kind === 'install' ? app.install(action.what) : app.update())}>{label}</Button>;
+}
+
+/** The update button, at the sidebar's foot (or in the top row while the sidebar is closed, `below`, with its popover under
+ * it): a small round one that shows what is going on with the app's own updates and with Pi's and pi-optchat's, and has a
+ * mark when something is for you: an update (blue), or one that failed (amber). It turns while the app looks or installs,
+ * and fills a ring while it downloads. A click opens what it is about: a line for each (`updates.ts`), with its own Update,
+ * Update all where there are two (Pi and pi-optchat first, the app's own last, as it restarts), and Check for updates. Nothing updates until you ask. The icons, the ring and the popover
+ * are T3 Code's sidebar update button (MIT, see THIRD_PARTY_NOTICES.md). */
+export function UpdateButton({ state, below = false, className }: { state: State; below?: boolean; className?: string }) {
+  const all = updates(state), { update } = state, text = summary(all), [open, setOpen] = useState(false), [checking, setChecking] = useState(false);
+  const box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), popover = useRef<HTMLDivElement>(null);
+  // A click anywhere else closes it, and so does Esc, wherever the focus is (a button clicked in it may have let go of it),
+  // heard before anything else hears it, and taken: a run in the chat goes on.
+  useEffect(() => {
+    if (!open) return;
+    popover.current?.focus();
+    const away = ({ target }: PointerEvent) => { if (target instanceof Node && !box.current?.contains(target)) setOpen(false); };
+    const key = (event: KeyboardEvent) => escapes(event, () => { setOpen(false); button.current?.focus(); });
+    addEventListener('pointerdown', away, true);
+    addEventListener('keydown', key, true);
+    return () => { removeEventListener('pointerdown', away, true); removeEventListener('keydown', key, true); };
+  }, [open]);
+  const check = () => { setChecking(true); void app.checkUpdates().finally(() => setChecking(false)); };
+  const looking = update?.state === 'looking' || all.installing || checking, downloading = update?.state === 'downloading' ? update : undefined;
   return (
-    <Button variant="ghost-muted" size="icon-sm" aria-label={text} title={text} aria-disabled={busy || undefined} data-update={state}
-      className={cn('rounded-full', busy && 'cursor-default hover:bg-transparent active:scale-100', (state === 'ready' || state === 'manual') && 'text-foreground', className)}
-      // The second click of a double click asks nothing a second time: one question, one page opened.
-      onClick={event => { if (!busy && event.detail < 2) void app.update(); }}>
-      {state === 'downloading' ? (
-        <>
-          <svg aria-hidden="true" viewBox="0 0 32 32" className="enter pointer-events-none absolute -inset-px size-7 -rotate-90">
-            <circle cx="16" cy="16" r={RADIUS} fill="none" strokeWidth="1.5" className="stroke-current/20" />
-            <circle cx="16" cy="16" r={RADIUS} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeDasharray={AROUND} strokeDashoffset={AROUND * (1 - update.percent / 100)}
-              className="transition-[stroke-dashoffset] duration-300 ease-out motion-reduce:transition-none" />
-          </svg>
-          <DownloadIcon className="enter size-3.5" />
-        </>
-      ) : state === 'ready' ? <RotateCwIcon className="enter" />
-        : state === 'manual' ? <DownloadIcon className="enter" />
-        : <Refresh looking={state === 'looking'} />}
-      {(state === 'ready' || state === 'manual') && <span className={cn(MARK, 'enter bg-sky-500 dark:bg-sky-300/80')} />}
-      {state === 'failed' && <span className={cn(MARK, 'enter bg-warning')} />}
-    </Button>
+    <div ref={box} className={cn('relative', className)}>
+      <Button ref={button} variant="ghost-muted" size="icon-sm" aria-label={text} title={open ? undefined : text} aria-expanded={open} aria-haspopup="dialog" data-update={update?.state ?? 'none'} data-updates={all.available}
+        className={cn('rounded-full', open && 'bg-accent text-foreground', all.available > 0 && 'text-foreground')}
+        // The second click of a double click does not close what the first opened.
+        onClick={event => { if (event.detail < 2) setOpen(!open); }}>
+        {downloading ? (
+          <>
+            <svg aria-hidden="true" viewBox="0 0 32 32" className="enter pointer-events-none absolute -inset-px size-7 -rotate-90">
+              <circle cx="16" cy="16" r={RADIUS} fill="none" strokeWidth="1.5" className="stroke-current/20" />
+              <circle cx="16" cy="16" r={RADIUS} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeDasharray={AROUND} strokeDashoffset={AROUND * (1 - downloading.percent / 100)}
+                className="transition-[stroke-dashoffset] duration-300 ease-out motion-reduce:transition-none" />
+            </svg>
+            <DownloadIcon className="enter size-3.5" />
+          </>
+        ) : !looking && update?.state === 'ready' ? <RotateCwIcon className="enter" />
+          : !looking && all.available ? <DownloadIcon className="enter" />
+          : <Refresh looking={looking} />}
+        {all.failed ? <span className={cn(MARK, 'enter bg-warning')} />
+          : all.available > 0 && <span className={cn(MARK, 'enter bg-sky-500 dark:bg-sky-300/80')} />}
+      </Button>
+      {open && (
+        <div ref={popover} role="dialog" aria-label="Updates" tabIndex={-1}
+          className={cn('enter enter-grow absolute left-0 z-50 w-[min(19rem,calc(100vw-1.5rem))] rounded-lg border bg-popover text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]',
+            below ? 'top-full mt-2 origin-top-left' : 'bottom-full mb-2 origin-bottom-left')}>
+          <p className="px-3 pt-2.5 pb-1 font-medium text-sm">Updates</p>
+          <ul className="px-1.5">
+            {all.lines.map(line => (
+              <li key={line.name} className="flex items-start gap-2 rounded-md px-1.5 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-baseline gap-2 text-sm"><span className="font-medium">{line.name}</span><span className="min-w-0 truncate text-muted-foreground text-xs tabular-nums">{line.says}</span></p>
+                  {line.percent !== undefined && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-foreground/60 transition-[width] duration-300" style={{ width: `${line.percent}%` }} /></span>}
+                  {line.note && <p className={cn('mt-0.5 line-clamp-3 break-words text-xs', line.failed ? 'text-error-foreground' : 'text-muted-foreground')}>{line.note}</p>}
+                </div>
+                {line.busy ? <Spinner className="mt-0.5 text-muted-foreground" /> : <Act line={line} disabled={all.installing} />}
+              </li>
+            ))}
+            {!all.lines.length && <li className="px-1.5 py-2 text-muted-foreground text-xs">Not known yet.</li>}
+          </ul>
+          <div className="mt-1 flex items-center gap-2 border-t px-1.5 py-1.5">
+            <Button variant="ghost-muted" size="xs" disabled={looking} onClick={check}>{checking ? <Spinner className="size-3" /> : <RefreshCwIcon />}Check for updates</Button>
+            <span className="flex-1" />
+            {all.available > 1 && <Button size="xs" disabled={all.installing} onClick={() => void app.updateAll()}>Update all</Button>}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

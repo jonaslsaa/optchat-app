@@ -1,0 +1,69 @@
+import type { Params, Setup, Updating } from '../protocol.ts';
+
+/** What the update button and its popover say, read from what the server last said (no DOM, tested): the app's own updater
+ * (`update`, where the app updates itself), and Pi and pi-optchat from the setup. One line for each, with what it can do
+ * now: nothing is updated until you ask. */
+
+type What = Exclude<Params<'install'>['what'], 'all'>;
+/** What a line's button does: install or update Pi or pi-optchat (`install`), restart into the app's update that is ready, or
+ * open the page of one you download yourself. */
+export type Action = { kind: 'install'; what: What; label: 'Install' | 'Update' } | { kind: 'restart' } | { kind: 'download' };
+export interface Line {
+  name: 'OptChat' | 'Pi' | 'pi-optchat';
+  /** Where it stands, in a few words: "1.5.2 → 1.6.0", "Up to date", "Downloading 1.4.0 · 40%". */
+  says: string;
+  /** A line under it: how an install goes or why it failed (`failed`), or what you do yourself. */
+  note?: string;
+  failed?: boolean;
+  busy?: boolean;
+  /** How far a download has come, in percent. */
+  percent?: number;
+  action?: Action;
+}
+
+function app(update: Updating): Line {
+  const name = 'OptChat';
+  switch (update.state) {
+    case 'idle': return { name, says: update.looked ? 'Up to date' : 'Not checked yet' };
+    case 'looking': return { name, says: 'Checking…', busy: true };
+    case 'downloading': return { name, says: `Downloading ${update.version} · ${update.percent}%`, busy: true, percent: update.percent };
+    case 'ready': return { name, says: `${update.version} is ready`, action: { kind: 'restart' } };
+    case 'manual': return { name, says: `${update.version} is out`, note: 'This copy cannot replace itself: download the new one.', action: { kind: 'download' } };
+    case 'failed': return { name, says: 'Could not check', note: update.error, failed: true };
+  }
+}
+function piece(what: What, need: Setup[What], job: Setup['job']): Line {
+  const name = what === 'pi' ? 'Pi' : 'pi-optchat', { state, version, latest, installable } = need;
+  const says = state === 'missing' ? 'Not installed'
+    : state === 'unknown' ? 'Not known yet'
+    : latest ? installable ? `${version} → ${latest}` : `${version} · ${latest} is out`
+    : state === 'old' ? `${version} · too old for this app`
+    : `${version} · Up to date`;
+  // Only what the app can change has a button; a pi-optchat that is a folder of yours is told of, quietly.
+  const line: Line = { name, says, ...installable && { action: { kind: 'install', what, label: state === 'missing' ? 'Install' : 'Update' } } };
+  if (!installable && latest) line.note = 'A folder of yours: update it there.';
+  else if (!installable && state === 'old') line.note = need.message;
+  if (job?.what !== what || job.state === 'done') return line;
+  if (job.state === 'running') return { ...line, busy: true, note: job.line, action: undefined };
+  // One that failed is said while there is still something to do: not once it was put right another way, as in a terminal.
+  return installable ? { ...line, failed: true, note: job.line } : line;
+}
+
+/** Every line, and what the button says of them all: how many can be updated now (`available`, which is what Update all does),
+ * what Update all installs (`installs`: Pi and pi-optchat, first), whether something is under way (`busy`) or failed. */
+export function updates({ setup, update }: { setup?: Setup; update?: Updating }) {
+  const lines = [...update ? [app(update)] : [], ...setup ? (['pi', 'optchat'] as const).map(what => piece(what, setup[what], setup.job)) : []];
+  return {
+    lines,
+    installs: lines.flatMap(({ action }) => action?.kind === 'install' ? [action.what] : []),
+    available: lines.filter(line => line.action).length,
+    busy: lines.some(line => line.busy),
+    failed: lines.some(line => line.failed),
+    installing: setup?.job?.state === 'running',
+  };
+}
+export type Updates = ReturnType<typeof updates>;
+/** The button's name, which its tooltip says too. */
+export function summary({ available, busy, failed }: Pick<Updates, 'available' | 'busy' | 'failed'>) {
+  return busy ? 'Updates: updating…' : available ? `Updates: ${available} available` : failed ? 'Updates: one failed' : 'Updates';
+}

@@ -111,12 +111,13 @@ export type Settings = Static<typeof Settings>;
 
 /** One thing the app needs before it can run a chat. `ok`: there and new enough. `missing`: not there. `old`: there, and too
  * old. `unknown`: could not be told (Pi itself is missing, or did not answer). `message` says what is wrong and what to do in
- * the other states, and `command` is the exact line that does it in a terminal; `path` is where it was found. `installable`:
- * the app can put it right itself (`install`), which it does only for what is its own to change: a Pi in its own folder, and
- * a pi-optchat that Pi installed from npm. Never a Pi of yours, nor a pi-optchat that is a folder on your disk. */
+ * the other states, and `command` is the exact line that does it in a terminal; `path` is where it was found. `latest`: a
+ * newer one that is out, which `message` tells of. `installable`: the app can put it right or update it itself (`install`),
+ * which it does only when you ask, and only for what it can change: Pi (the app's own with npm, one of yours with Pi's own
+ * `pi update self`), and a pi-optchat that Pi installed from npm. Never a pi-optchat that is a folder on your disk. */
 const Need = Type.Object({
   state: Type.Enum(['ok', 'missing', 'old', 'unknown']), version: Type.Optional(Type.String()), path: Type.Optional(Type.String()),
-  message: Type.Optional(Type.String()), command: Type.Optional(Type.String()), installable: Type.Optional(Type.Boolean()),
+  latest: Type.Optional(Type.String()), message: Type.Optional(Type.String()), command: Type.Optional(Type.String()), installable: Type.Optional(Type.Boolean()),
 });
 /** What the app can install. */
 const Installed = Type.Enum(['pi', 'optchat']);
@@ -124,15 +125,14 @@ const Installed = Type.Enum(['pi', 'optchat']);
  * A sign-in is only ever started for one of these. */
 const Account = Type.Enum(['anthropic', 'openai-codex', 'github-copilot']);
 /** What the app needs, and whether it is there: Pi (`shell`: for the Pi the app installed
- * into its own folder, the line that puts it on your PATH; `latest`: a newer Pi that is out, which `message` tells of), pi-optchat in that Pi, and a model provider that is logged in
+ * into its own folder, the line that puts it on your PATH), pi-optchat in that Pi, and a model provider that is logged in
  * (`providers`: those that are; `terminal`: the app can open a terminal here for Pi's sign-in, `signIn`). `job` is an install the app is running, or the last one it ran: `line` is the latest line it
- * printed, and `output` the end of everything it printed once it has failed; `auto`: no one asked for it, as a patch release
- * of its own Pi the app installs by itself. */
+ * printed, and `output` the end of everything it printed once it has failed. */
 export const Setup = Type.Object({
-  pi: Type.Intersect([Need, Type.Object({ shell: Type.Optional(Type.String()), latest: Type.Optional(Type.String()) })]),
+  pi: Type.Intersect([Need, Type.Object({ shell: Type.Optional(Type.String()) })]),
   optchat: Need,
   login: Type.Intersect([Need, Type.Object({ providers: Type.Array(Type.String()), terminal: Type.Optional(Type.Boolean()) })]),
-  job: Type.Optional(Type.Object({ what: Installed, state: Type.Enum(['running', 'done', 'failed']), line: Type.String(), output: Type.Optional(Type.String()), auto: Type.Optional(Type.Boolean()) })),
+  job: Type.Optional(Type.Object({ what: Installed, state: Type.Enum(['running', 'done', 'failed']), line: Type.String(), output: Type.Optional(Type.String()) })),
 });
 export type Setup = Static<typeof Setup>;
 
@@ -424,15 +424,17 @@ export const methods = {
   /** What the desktop app's updater is doing now. None where the app does not update itself: a server a browser is opened
    * on, or the app run from the checkout. */
   update: method(none, Type.Object({ update: Type.Optional(Updating) })),
-  /** What a click on the update button does, which depends on what the updater is doing: it looks now, asks whether to restart
-   * into an update that is ready, or opens the page of one you have to get yourself. Refused where there is no updater. */
-  updateNow: method(none, none),
+  /** What a click on the app's Update does, which depends on what the updater is doing: it looks now, asks whether to restart
+   * into an update that is ready, or opens the page of one you have to get yourself. `look`: it only looks, and says what it
+   * found in the update button alone, as Check for updates does. Refused where there is no updater. */
+  updateNow: method(Type.Object({ look: Type.Optional(Type.Boolean()) }), none),
   /** What the app needs and whether it is there, as last checked; `fresh` checks again now. */
   setup: method(Type.Object({ fresh: Type.Optional(Type.Boolean()) }), Setup),
-  /** Installs what is missing, or updates what is too old, where the setup says `installable`: Pi into the app's own folder,
-   * pi-optchat with Pi's `pi install`. It never changes a Pi the app did not install. Answers once it has started; its
-   * progress and its end come as `setup` pushes. */
-  install: method(Type.Object({ what: Installed }), none),
+  /** Installs what is missing, or updates what is too old or has a newer one out, where the setup says `installable`: Pi into
+   * the app's own folder (or a Pi of yours with `pi update self`), pi-optchat with Pi's `pi install` or `pi update`. `all`:
+   * each that is installable, Pi first, stopping at one that fails. Answers once it has started; its progress and its end come
+   * as `setup` pushes. */
+  install: method(Type.Object({ what: Type.Union([Installed, Type.Literal('all')]) }), none),
   /** Opens a terminal in which Pi signs you in to a provider with your account, in your browser (`pi auth login`). The sign-in
    * is between you, Pi and the provider: the app starts it, and sees nothing of it. */
   signIn: method(Type.Object({ provider: Account }), none),

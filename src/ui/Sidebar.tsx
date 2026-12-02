@@ -13,7 +13,7 @@ import { UpdateButton } from './Update.tsx';
 
 /** The profile's windows: its main chat on top, connected windows below, and at the foot the shelves of those being handed to
  * the main chat and those it has (`list`, from `shelved`: the profile's, as ⌥ and a digit pick them too), under a top row as high as the chat's, where a new window is opened, and over the
- * desktop app's update button. A row shows its ⌥ digit while ⌥ is
+ * update button. A row shows its ⌥ digit while ⌥ is
  * held. `onPick`: a window was picked or a new one asked for, which is what the sidebar was opened for where it lies over the
  * chat. A double-click on a connected window's name, F2 on its row, or the desktop app's right-click Rename, renames it (`Rename`), and its
  * right-click Remove removes it. The shelves are T3 Code's "Working" and "Settled" ones, and the row and its states are T3 Code's sidebar thread row (MIT, see THIRD_PARTY_NOTICES.md). */
@@ -84,8 +84,8 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
           {background.map(handoff => <Background key={handoff.id} handoff={handoff} />)}
         </Fragment>)}
       </ul>
-      {/* Where the app updates itself, its update button is at the sidebar's foot. */}
-      {state.update && <div className="flex shrink-0 px-2.5 pb-2.5"><UpdateButton update={state.update} /></div>}
+      {/* The update button is at the sidebar's foot: Pi's and pi-optchat's updates, and the app's own where it updates itself. */}
+      <div className="flex shrink-0 px-2.5 pb-2.5"><UpdateButton state={state} /></div>
     </nav>
   );
 }

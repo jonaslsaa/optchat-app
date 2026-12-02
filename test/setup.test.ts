@@ -8,6 +8,7 @@ import { connect } from '../src/client.ts';
 import type { Push, Setup } from '../src/protocol.ts';
 import { startServer, type ServerOptions } from '../src/server/server.ts';
 import { appHome, readSettings } from '../src/server/settings.ts';
+import { bundled, newest } from '../src/server/setup.ts';
 import { createProfile, temporaryHome } from './support.ts';
 
 const home = temporaryHome();
@@ -112,10 +113,9 @@ test('setup tells a Pi that is ready from one that lacks pi-optchat, has an old 
   assert.partialDeepStrictEqual(old, { pi: { state: 'old', version: '1.4.0' }, optchat: { state: 'old', version: '0.11.11', path: checkout }, login: { state: 'ok', providers: ['anthropic', 'openai'] } });
   assert.equal(old.optchat.installable, undefined);
   await assert.rejects(request('install', { what: 'optchat' }), /a folder of yours/);
-  // Nor is a Pi of yours the app's to change, too old or not: it says which command updates it, and runs none.
-  assert.equal(old.pi.installable, undefined);
+  // A Pi of yours that is too old updates itself when asked, and says which command does that in a terminal.
+  assert.equal(old.pi.installable, true);
   assert.match(old.pi.command ?? '', / update self$/);
-  await assert.rejects(request('install', { what: 'pi' }), /a Pi of yours/);
   assert.equal((await request('setup', { fresh: true })).job, undefined);
 });
 
@@ -279,65 +279,103 @@ test('an install that says all is well and leaves nothing there has failed', asy
   assert.match(job?.line ?? '', /ran to its end, but what it was to install is not there/);
 });
 
-test('a newer Pi that is out is told of beside a Pi of yours, and nothing is said while that cannot be learned', async t => {
+test('what is out is only told of, and nothing updates by itself: not a Pi of yours, not the app\'s own, not pi-optchat', async t => {
+  const app = mkdtempSync(join(home, 'app-')), npm = node('fake-npm.ts');
+  execFileSync(npm.command, [...npm.args, 'install', '--prefix', join(app, 'pi'), 'pi@latest']); // The app's own Pi 1.5.2.
+  process.env.FAKE_NPM_PUBLISHED = '1.5.2,1.5.3';
+  t.after(() => { delete process.env.FAKE_NPM_PUBLISHED; });
+  const out = { pi: '1.5.3', optchat: '0.12.8' }, optchat = join(home, 'optchat-from-npm');
+  mkdirSync(optchat, { recursive: true });
+  writeFileSync(join(optchat, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
+  for (const pi of [nowhere, undefined]) {
+    const { folder, heard } = await setup(t, { app, ...pi && { pi }, latest: async what => out[what] }, { version: '1.5.2', providers: [], packages: { 'npm:pi-optchat': optchat }, latest: '1.5.3', optchat: '0.12.8' });
+    const told = await heard(({ pi }) => pi.latest !== undefined);
+    assert.partialDeepStrictEqual(told.pi, { state: 'ok', version: '1.5.2', latest: '1.5.3', installable: true });
+    assert.equal(told.job, undefined);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(JSON.parse(readFileSync(pi ? join(app, 'pi', 'home', 'state.json') : join(folder, 'state.json'), 'utf8')).version, '1.5.2');
+    if (!pi) assert.partialDeepStrictEqual(told.optchat, { state: 'ok', version: '0.12.2', latest: '0.12.8', installable: true });
+  }
+  assert.equal(JSON.parse(readFileSync(join(optchat, 'package.json'), 'utf8')).version, '0.12.2');
+});
+
+test('a newer Pi of yours is told of, Update runs Pi\'s own updater, and nothing is said while what is out cannot be learned', async t => {
   let latest: string | undefined; // Offline: nothing is learned.
-  const { folder, request } = await setup(t, { latest: async () => latest }, { version: '1.5.2', providers: [], packages: {} });
+  const { folder, ended, heard, request } = await setup(t, { latest: async what => what === 'pi' ? latest : undefined }, { version: '1.5.2', providers: [], packages: {}, latest: '1.6.0', stuck: true });
   assert.partialDeepStrictEqual((await request('setup', {})).pi, { state: 'ok', version: '1.5.2' });
   assert.equal((await request('setup', { fresh: true })).pi.message, undefined);
   latest = '1.6.0';
-  const { pi, job } = await request('setup', { fresh: true });
-  // It stays fine, says what is out and which command updates it, and is not the app's to update.
-  assert.partialDeepStrictEqual(pi, { state: 'ok', version: '1.5.2', latest: '1.6.0', message: '1.6.0 is available. Update it in a terminal:' });
+  const { pi } = await request('setup', { fresh: true });
+  // It stays fine, says what is out, and can be updated here or with the command it shows.
+  assert.partialDeepStrictEqual(pi, { state: 'ok', version: '1.5.2', latest: '1.6.0', installable: true, message: '1.6.0 is available. Update it here, or in a terminal:' });
   assert.match(pi.command ?? '', / update self$/);
-  assert.equal(pi.installable, undefined);
-  assert.equal(job, undefined);
   // Gone offline since, the app keeps what it last heard.
   latest = undefined;
   assert.equal((await request('setup', { fresh: true })).pi.latest, '1.6.0');
-  assert.equal(JSON.parse(readFileSync(join(folder, 'state.json'), 'utf8')).version, '1.5.2');
+
+  // A Pi that cannot update itself says so, in its own words, and the command stays there to run.
+  await request('install', { what: 'pi' });
+  const failed = await ended();
+  assert.partialDeepStrictEqual(failed, { pi: { version: '1.5.2', installable: true }, job: { what: 'pi', state: 'failed' } });
+  assert.match(failed.job?.line ?? '', /ended with code 1: error: pi cannot self-update this installation\.$/);
+  writeFileSync(join(folder, 'state.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(folder, 'state.json'), 'utf8')), stuck: false }));
+  await request('install', { what: 'pi' });
+  assert.partialDeepStrictEqual(await heard(({ job }) => job?.state === 'done'), { pi: { state: 'ok', version: '1.6.0' }, job: { what: 'pi', state: 'done' } });
+  assert.equal((await request('setup', {})).pi.installable, undefined);
 });
 
-test('a Pi of yours is never updated by itself, not for a patch either: Pi\'s updater cannot be held to one', async t => {
-  for (const latest of ['1.5.3', '1.6.0']) {
-    const { folder, heard } = await setup(t, { latest: async () => latest }, { version: '1.5.2', providers: [], packages: {}, latest });
-    assert.equal((await heard(({ pi }) => pi.latest === latest)).job, undefined);
-    assert.equal(JSON.parse(readFileSync(join(folder, 'state.json'), 'utf8')).version, '1.5.2');
-  }
+test('a pi-optchat from npm that is behind has Update, a checkout of yours is only told of, and Update all does Pi first', async t => {
+  const checkout = join(home, 'optchat-checkout');
+  mkdirSync(checkout, { recursive: true });
+  writeFileSync(join(checkout, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
+  const ours = await setup(t, { latest: async what => ({ pi: '1.5.2', optchat: '0.12.8' })[what] }, { version: '1.5.2', providers: [], packages: { '../checkout': checkout } });
+  const { optchat } = await ours.request('setup', { fresh: true });
+  assert.partialDeepStrictEqual(optchat, { state: 'ok', version: '0.12.2', latest: '0.12.8', message: '0.12.8 is out. This is a folder of yours, so the app leaves it alone: update it there.' });
+  assert.equal(optchat.installable, undefined);
+  await assert.rejects(ours.request('install', { what: 'all' }), /up to date/);
+
+  // From npm: Pi's own `pi update` brings it to what is out. With Pi behind too, Update all does Pi, then pi-optchat on it.
+  const { folder, pushed, ended, heard, request } = await setup(t, { latest: async what => ({ pi: '1.6.0', optchat: '0.12.8' })[what] }, { version: '1.5.2', providers: [], packages: {}, latest: '1.6.0', optchat: '0.12.2' });
+  await request('install', { what: 'optchat' });
+  await ended();
+  writeFileSync(join(folder, 'state.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(folder, 'state.json'), 'utf8')), optchat: '0.12.8' }));
+  const behind = await request('setup', { fresh: true });
+  assert.partialDeepStrictEqual(behind, { pi: { latest: '1.6.0', installable: true }, optchat: { state: 'ok', version: '0.12.2', latest: '0.12.8', installable: true } });
+  assert.match(behind.optchat.command ?? '', / update npm:pi-optchat$/);
+  const from = pushed.length;
+  await request('install', { what: 'all' });
+  await heard(({ job }) => job?.what === 'pi');
+  const done = await heard(({ job }) => job?.what === 'optchat' && job.state !== 'running');
+  assert.partialDeepStrictEqual(done, { pi: { version: '1.6.0' }, optchat: { state: 'ok', version: '0.12.8' }, job: { state: 'done' } });
+  assert.equal(done.pi.installable ?? done.optchat.installable, undefined);
+  const ran = pushed.slice(from).map(({ job }) => job?.state === 'running' && job.line.startsWith('Running:') ? job.line.split(' ').slice(-2).join(' ') : undefined).filter(Boolean);
+  assert.deepEqual(ran, ['update self', 'update npm:pi-optchat']);
 });
 
-test('the app\'s own Pi takes a patch by itself from npm, a failed one is said quietly, and a new minor waits for Update', async t => {
+test('the app\'s own Pi updates with npm when asked, and a chat opened meanwhile waits for it', async t => {
   const app = mkdtempSync(join(home, 'app-')), npm = node('fake-npm.ts');
   execFileSync(npm.command, [...npm.args, 'install', '--prefix', join(app, 'pi'), 'pi@latest']); // Pi 1.5.2, put there before.
-  process.env.FAKE_NPM_PUBLISHED = '1.5.2,1.5.3';
-  process.env.FAKE_NPM_FAILS = '1';
-  t.after(() => { delete process.env.FAKE_NPM_PUBLISHED; delete process.env.FAKE_NPM_FAILS; });
-  const offline = await setup(t, { app, pi: nowhere, latest: async () => '1.5.3' });
-  const failed = await offline.ended();
-  assert.partialDeepStrictEqual(failed, { pi: { state: 'ok', version: '1.5.2' }, job: { what: 'pi', state: 'failed', auto: true } });
-  assert.match(failed.job?.line ?? '', /^Pi did not update itself, and 1\.5\.2 still runs: /);
-
-  delete process.env.FAKE_NPM_FAILS;
-  const { pushed, ended } = await setup(t, { app, pi: nowhere, latest: async () => '1.5.3' });
-  assert.partialDeepStrictEqual(await ended(), { pi: { state: 'ok', version: '1.5.3' }, job: { state: 'done', auto: true } });
-  assert.match(pushed[0].job?.line ?? '', /@~1\.5\.2'$/);
-
-  // A chat opened while a patch installs waits for it, and starts on the new Pi.
-  process.env.FAKE_NPM_PUBLISHED = '1.5.2,1.5.3,1.5.4';
+  process.env.FAKE_NPM_PUBLISHED = '1.5.2,1.6.0';
   process.env.FAKE_NPM_DELAY = '1000';
-  t.after(() => { delete process.env.FAKE_NPM_DELAY; });
-  const opening = await setup(t, { app, pi: nowhere, latest: async () => '1.5.4' });
-  await opening.heard(({ job }) => job?.state === 'running');
-  const { window } = await opening.request('open', { profile: 'work' });
-  assert.deepEqual(await opening.request('prompt', { window: window.id, text: 'hello' }), { disposition: 'started' });
-  assert.partialDeepStrictEqual(await opening.request('setup', {}), { pi: { version: '1.5.4' }, job: { state: 'done' } });
-  delete process.env.FAKE_NPM_DELAY;
+  t.after(() => { delete process.env.FAKE_NPM_PUBLISHED; delete process.env.FAKE_NPM_DELAY; });
+  const { pushed, heard, ended, request } = await setup(t, { app, pi: nowhere, latest: async what => what === 'pi' ? '1.6.0' : undefined });
+  const told = await heard(({ pi }) => pi.latest !== undefined);
+  assert.partialDeepStrictEqual(told.pi, { state: 'ok', version: '1.5.2', installable: true, message: '1.6.0 is available.' });
+  await request('install', { what: 'pi' });
+  await heard(({ job }) => job?.state === 'running');
+  assert.match(pushed.at(-1)?.job?.line ?? '', / install --prefix .*@latest'?$/);
+  const { window } = await request('open', { profile: 'work' });
+  assert.deepEqual(await request('prompt', { window: window.id, text: 'hello' }), { disposition: 'started' });
+  assert.partialDeepStrictEqual(await request('setup', {}), { pi: { version: '1.6.0' }, job: { state: 'done' } });
+  assert.partialDeepStrictEqual(await ended(), { pi: { state: 'ok', version: '1.6.0' }, job: { what: 'pi', state: 'done' } });
+});
 
-  // A new minor is the app's to install, when asked.
-  process.env.FAKE_NPM_PUBLISHED = '1.5.2,1.5.4,1.6.0';
-  const asked = await setup(t, { app, pi: nowhere, latest: async () => '1.6.0' });
-  const told = await asked.heard(({ pi }) => pi.latest !== undefined);
-  assert.partialDeepStrictEqual(told, { pi: { state: 'ok', version: '1.5.4', installable: true, message: '1.6.0 is available.' } });
-  assert.equal(told.job, undefined);
-  await asked.request('install', { what: 'pi' });
-  assert.partialDeepStrictEqual(await asked.ended(), { pi: { state: 'ok', version: '1.6.0' }, job: { state: 'done' } });
+test('the newest pi-optchat the app knows of is never older than the one it is built with, even offline', async t => {
+  const kept = process.env.PI_OFFLINE;
+  t.after(() => { if (kept === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = kept; });
+  process.env.PI_OFFLINE = '1';
+  const version = bundled();
+  assert.match(version ?? '', /^\d+\.\d+\.\d+/);
+  assert.equal(await newest('optchat'), version);
+  assert.equal(await newest('pi'), undefined);
 });

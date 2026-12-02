@@ -144,12 +144,13 @@ writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ n
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai', 'openai-codex', 'github-copilot', 'lab'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
 
 await build({ logLevel: 'warn' });
-// The editors it finds are these, whatever this machine has. A newer minor of Pi is out, which the setup tells of.
-const latest = async () => '1.6.0';
+// The editors it finds are these, whatever this machine has. What is out is what it has (the updates have pictures of their
+// own); on the machine with nothing on it yet, a newer minor of Pi is out, which the setup tells of.
+const latest = async (what: 'pi' | 'optchat') => ({ pi: '1.5.2', optchat: '0.12.2' })[what];
 const server = await startServer({ home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, gh, latest, now: () => NOW + 42_000, editors: () => new Map([['cursor', '/c'], ['vscode', '/v'], ['zed', '/z'], ['finder', '/usr/bin/open']]) });
 // A machine with nothing on it yet: no Pi, no profile.
 mkdirSync(join(home, 'new'));
-const fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, histories: join(home, 'mac'), pi: { command: join(home, 'no-such-pi'), args: [] }, npm: { command: process.execPath, args: [join(import.meta.dirname, '../test/fake-npm.ts')] }, latest,
+const fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, histories: join(home, 'mac'), pi: { command: join(home, 'no-such-pi'), args: [] }, npm: { command: process.execPath, args: [join(import.meta.dirname, '../test/fake-npm.ts')] }, latest: async what => ({ pi: '1.6.0', optchat: '0.12.2' })[what],
   opener: { command: process.execPath, args: ['-e', ''] } }); // In place of the terminal a sign-in opens: nothing.
 let control: Client | undefined, browser: Browser | undefined;
 // Whatever happens, nothing is left running: the browser, and the servers with their fake Pis.
@@ -1325,15 +1326,55 @@ async function pictures(browser: Browser, control: Client) {
     await shot(page, dark ? '297-window-handing-off-dark' : '297-window-handing-off');
     await page.close();
   }
-  // A patch of the app's own Pi that it tried by itself, and that failed: a grey line, and the Pi there still runs.
-  const patching = join(home, 'patching'), npm = { command: process.execPath, args: [join(import.meta.dirname, '../test/fake-npm.ts')] };
-  mkdirSync(join(patching, 'home'), { recursive: true });
-  execFileSync(npm.command, [...npm.args, 'install', '--prefix', join(patching, 'app', 'pi'), 'pi@latest']);
-  process.env.FAKE_NPM_FAILS = '1';
-  const patched = await startServer({ home: join(patching, 'home'), app: join(patching, 'app'), cwd: home, pi: { command: join(home, 'no-such-pi'), args: [] }, npm, latest: async () => '1.5.3' });
+  // The updates: a Pi of yours and a pi-optchat from npm that are behind what is out, and the app's own update ready. The
+  // popover the update button opens, Update all under way, one that failed, everything up to date, and a checkout of yours.
+  const updating = join(home, 'updating'), folder = join(updating, 'pi'), state = join(folder, 'state.json'), optchat = join(folder, 'pi-optchat');
+  const released = { pi: '1.6.0', optchat: '0.12.8' }, own = { command: join(updating, 'pi.sh'), args: [] }, write = (more: object) => writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), ...more }));
+  mkdirSync(optchat, { recursive: true });
+  createProfile(join(updating, 'home'), 'work');
+  writeFileSync(join(optchat, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
+  writeFileSync(state, JSON.stringify({ version: '1.5.2', latest: '1.6.0', optchat: '0.12.8', providers: ['anthropic'], packages: { 'npm:pi-optchat': optchat } }));
+  writeFileSync(own.command, `#!/bin/sh\nFAKE_PI_HOME="${folder}" exec "${process.execPath}" "${fake}" "$@"\n`);
+  chmodSync(own.command, 0o755);
+  const outdated = await startServer({ home: join(updating, 'home'), app: join(updating, 'app'), cwd: home, pi: own, latest: async what => released[what], update: () => {} });
   try {
-    const page = await open([], { at: patched.page, ready: '' });
-    await page.getByText(/Pi did not update itself/).waitFor();
-    await shot(page, '280-setup-patch-failed-quietly');
-  } finally { delete process.env.FAKE_NPM_FAILS; await patched.close(); }
+    outdated.updating({ state: 'ready', version: '1.4.0' });
+    const popover = async (page: Page) => { await page.getByRole('button', { name: /^Updates/ }).click(); return page.getByRole('dialog', { name: 'Updates' }); };
+    for (const dark of [false, true]) {
+      const page = await open(['work'], { at: outdated.page, width: 900, height: 520, dark: dark || allDark });
+      await (await popover(page)).getByText('0.12.2 → 0.12.8').waitFor();
+      await shot(page, dark ? '311-updates-available-dark' : '310-updates-available');
+      if (!dark) {
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: 'Settings' }).click();
+        await page.getByText('0.12.8 is available. Update it here, or in a terminal:').waitFor();
+        await shot(page, '312-updates-setup');
+      }
+      await page.context().close();
+    }
+    // Update all, under way: Pi first, then pi-optchat on the Pi that is there by then.
+    write({ slow: 1500 });
+    const page = await open(['work'], { at: outdated.page, width: 900, height: 520 }), shown = await popover(page);
+    await shown.getByRole('button', { name: 'Update all' }).click();
+    await shown.getByText(/^Running: .* update self$/).waitFor();
+    await shot(page, '313-updates-installing');
+    await shown.getByText('0.12.8 · Up to date').waitFor({ timeout: 15_000 });
+    outdated.updating({ state: 'idle', looked: true });
+    await shown.getByText('Up to date', { exact: true }).waitFor();
+    await shot(page, '314-updates-up-to-date');
+    // A Pi that cannot update itself says so in its own words.
+    released.pi = '1.7.0';
+    write({ latest: '1.7.0', stuck: true, slow: 0 });
+    await shown.getByRole('button', { name: 'Check for updates' }).click();
+    await shown.getByRole('button', { name: 'Update Pi' }).click();
+    await shown.getByText(/cannot self-update this installation/).waitFor();
+    await shot(page, '315-updates-failed');
+    // A pi-optchat that is a folder of yours is only told of: no button, no mark.
+    write({ version: '1.7.0', stuck: false, packages: { '../pi-optchat': optchat } });
+    writeFileSync(join(optchat, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
+    await shown.getByRole('button', { name: 'Check for updates' }).click();
+    await shown.getByText(/folder of yours/).waitFor();
+    await shot(page, '316-updates-checkout');
+    await page.context().close();
+  } finally { await outdated.close(); }
 }

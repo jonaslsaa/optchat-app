@@ -3,6 +3,7 @@ import { createContext, useEffect, useLayoutEffect, useRef, useState } from 'rea
 import { createPortal } from 'react-dom';
 import type { Piece, Skill } from './cite.ts';
 import { escapes } from './keys.ts';
+import { Markdown } from './Markdown.tsx';
 import { cn } from './ui.tsx';
 
 /** A skill as a message shows it: the box icon and its name in the skill's colour, in the words like one of them (T3 Code's
@@ -51,7 +52,7 @@ function SkillFile({ skill, chip, onClose }: { skill: Skill; chip: Element; onCl
         <p className="flex min-w-0 items-center gap-1.5 font-medium text-skill-ink text-sm"><BoxIcon aria-hidden className="size-3.5 shrink-0" /><span className="truncate">{skill.name}</span></p>
         {skill.path && <p title={skill.path} className="truncate font-mono text-2xs text-muted-foreground">{skill.path}</p>}
       </div>
-      <div tabIndex={0} className="min-h-0 overflow-y-auto whitespace-pre-wrap px-3 py-2.5 text-muted-foreground text-xs leading-relaxed outline-none [overflow-wrap:anywhere]">{skill.body}</div>
+      <div tabIndex={0} className="min-h-0 overflow-y-auto px-3 py-2.5 outline-none"><Markdown text={skill.body ?? ''} className="skill-file text-foreground/80 text-xs" /></div>
     </div>,
     document.body,
   );

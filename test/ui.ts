@@ -578,7 +578,7 @@ test('a message that runs a skill shows the skill by its name over what was type
   // The file opens by the chip, which stays where it is in the message, and Esc closes it with the focus on the chip again.
   await chip.click();
   const file = page.getByRole('dialog', { name: 'Skill sol-loop' });
-  assert.deepEqual(await lines(file), ['sol-loop', '/home/.agents/skills/sol-loop/SKILL.md', 'References are relative to /home/.agents/skills/sol-loop.', '# sol-loop', 'Review a code change in a loop with an OpenAI GPT Sol subagent and fix what it finds, before (or after) opening a PR. Use when the user says "sol loop".']);
+  assert.deepEqual(await lines(file), ['sol-loop', '/home/.agents/skills/sol-loop/SKILL.md', 'References are relative to /home/.agents/skills/sol-loop.', 'sol-loop', 'Review a code change in a loop with an OpenAI GPT Sol subagent and fix what it finds, before (or after) opening a PR. Use when the user says "sol loop".']);
   assert.deepEqual(await lines(bubble), ['sol-loop', 'the last commit']);
   await page.keyboard.press('Escape');
   await file.waitFor({ state: 'detached' });

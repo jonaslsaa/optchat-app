@@ -80,6 +80,7 @@ createProfile(home, 'first-pick');
 // Three profiles open as tabs, to drag about.
 for (const name of ['ant', 'bee', 'cat']) createProfile(home, name);
 createProfile(home, 'skills');
+createProfile(home, 'skills-anywhere');
 // Two things you said, the older with an `@` part of the way in, for ↑ to bring back.
 writeMemory(createProfile(home, 'picking'), 4, i => ['please open @src/ser now', 'Done.', 'ok and what is next?', 'Done.'][i]);
 // A chat to find in: a word in two cases, a line of code longer than the page is wide, and a long message of yours, which is
@@ -550,7 +551,7 @@ test('a message is in the chat the moment it is sent, with the agent at work und
   assert.deepEqual([await bubble.count(), await drawn?.evaluate(node => node.isConnected)], [1, true]);
 });
 
-test('a message that runs a skill shows the skill by its name over what was typed, from the moment it is sent and while it waits; its file only once the name is clicked; and it copies and comes back as it was typed', async () => {
+test('a message that runs a skill shows the skill by its name over what was typed, from the moment it is sent and while it waits; its file only once the name is clicked, by it; and it copies and comes back as it was typed', async () => {
   const page = await open('skills'), box = page.getByRole('textbox', { name: 'Message' }), bubble = page.locator('.bg-message').first(), chip = bubble.getByRole('button', { name: 'sol-loop' });
   const lines = async (of: Locator) => (await of.innerText()).split(/\n+/);
   const skill = async (key: string) => {
@@ -574,8 +575,14 @@ test('a message that runs a skill shows the skill by its name over what was type
   await page.keyboard.type('sol-loop');
   await page.getByRole('search', { name: 'Find in chat' }).locator('[aria-live]').getByText('1/1', { exact: true }).waitFor({ timeout: 3000 });
   await page.keyboard.press('Escape');
+  // The file opens by the chip, which stays where it is in the message, and Esc closes it with the focus on the chip again.
   await chip.click();
-  assert.deepEqual(await lines(bubble), ['sol-loop', 'References are relative to /home/.agents/skills/sol-loop.', '# sol-loop', 'Review a code change in a loop with an OpenAI GPT Sol subagent and fix what it finds, before (or after) opening a PR. Use when the user says "sol loop".', 'the last commit']);
+  const file = page.getByRole('dialog', { name: 'Skill sol-loop' });
+  assert.deepEqual(await lines(file), ['sol-loop', '/home/.agents/skills/sol-loop/SKILL.md', 'References are relative to /home/.agents/skills/sol-loop.', '# sol-loop', 'Review a code change in a loop with an OpenAI GPT Sol subagent and fix what it finds, before (or after) opening a PR. Use when the user says "sol loop".']);
+  assert.deepEqual(await lines(bubble), ['sol-loop', 'the last commit']);
+  await page.keyboard.press('Escape');
+  await file.waitFor({ state: 'detached' });
+  assert.equal(await focused(page), 'sol-loop');
   await bubble.hover();
   await page.getByRole('button', { name: 'Copy message' }).click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '/skill:sol-loop the last commit');
@@ -588,6 +595,66 @@ test('a message that runs a skill shows the skill by its name over what was type
   await page.keyboard.press('Alt+ArrowUp');
   await waiting.waitFor({ state: 'detached' });
   assert.equal(await box.inputValue(), '/skill:sol-loop the last commit');
+  await page.context().close();
+});
+
+test('a / further on in a message, or in one that cites, lists only skills; each one taken is its chip where it was named, in the chat and while it waits, its file opens by it, and the message copies as it was typed', async () => {
+  const page = await open('skills-anywhere'), box = page.getByRole('textbox', { name: 'Message' }), list = page.getByRole('listbox', { name: 'Skills' });
+  const bubble = page.locator('.bg-message').last(), options = () => list.getByRole('option').evaluateAll(rows => rows.map(row => row.children[1]?.textContent));
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await box.pressSequentially('review it with /');
+  await list.waitFor({ timeout: 5000 }).catch(() => assert.fail('No list of skills opened.'));
+  assert.deepEqual(await options(), ['sol-loop', 'use-codex', 'write-a-skill']);
+  await box.pressSequentially('so');
+  assert.deepEqual(await options(), ['sol-loop']);
+  await page.keyboard.press('Tab');
+  assert.equal(await box.inputValue(), 'review it with /skill:sol-loop ');
+  // A / of a path lists nothing; Enter takes a skill and does not send.
+  await box.pressSequentially('on /tmp');
+  assert.equal(await list.count(), 0);
+  await box.pressSequentially(', then check with /codex');
+  await list.waitFor();
+  await page.keyboard.press('Enter');
+  assert.equal(await box.inputValue(), 'review it with /skill:sol-loop on /tmp, then check with /skill:use-codex ');
+  // Esc closes it and nothing else, and it stays shut while the same name is typed on.
+  await box.pressSequentially('and /wri');
+  await list.waitFor();
+  await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'detached' });
+  await box.pressSequentially('te');
+  assert.equal(await list.count(), 0);
+  await box.fill('review it with /skill:sol-loop on /tmp, then check with /skill:use-codex about /skill:typo.');
+  await page.keyboard.press('Enter');
+  await bubble.getByRole('button', { name: 'use-codex' }).waitFor();
+  assert.equal(await bubble.locator('p').innerText(), 'review it with sol-loop on /tmp, then check with use-codex about /skill:typo.');
+  await bubble.getByRole('button', { name: 'sol-loop' }).click();
+  await page.getByRole('dialog', { name: 'Skill sol-loop' }).getByText('/home/.agents/skills/sol-loop/SKILL.md').waitFor();
+  await page.keyboard.press('Escape');
+  await bubble.hover();
+  await page.getByRole('button', { name: 'Copy message' }).last().click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'review it with /skill:sol-loop on /tmp, then check with /skill:use-codex about /skill:typo.');
+  // A message that cites begins with what it cites: a / at its start lists the skills, and its skill is one with what it cites.
+  await page.getByRole('button', { name: 'Cite message' }).last().click();
+  await page.keyboard.press('Enter');
+  await box.pressSequentially('/');
+  await list.waitFor();
+  await page.keyboard.press('Enter');
+  await box.pressSequentially('this once more');
+  await page.keyboard.press('Enter');
+  // At once, before Pi has it, the skill is its chip: the window's Pi listed it.
+  await bubble.locator('[data-cites]').waitFor();
+  assert.equal(await bubble.locator('p').last().innerText(), 'sol-loop this once more');
+  await bubble.getByRole('button', { name: 'sol-loop' }).waitFor();
+  assert.equal(await bubble.locator('p').last().innerText(), 'sol-loop this once more');
+  // Sent in a run, it waits as pi-optchat sends it, by its chips, and its file opens there too; Esc in that is not the chat's.
+  await run(page);
+  await box.fill('and use /skill:write-a-skill too');
+  await page.keyboard.press('Enter');
+  const waiting = page.getByLabel('Messages waiting for the agent');
+  await waiting.getByRole('button', { name: 'write-a-skill' }).click();
+  await page.getByRole('dialog', { name: 'Skill write-a-skill' }).waitFor();
+  await goesOn(page, 'in a skill\'s file');
+  await page.getByRole('dialog', { name: 'Skill write-a-skill' }).waitFor({ state: 'detached' });
   await page.context().close();
 });
 

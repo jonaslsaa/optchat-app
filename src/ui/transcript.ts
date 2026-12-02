@@ -275,7 +275,7 @@ export type Tool = Extract<Step, { type: 'tool' }>;
  * until it is written). `items` is what the part was made from. Your message is what you typed, apart from what it `cites` and
  * the `skill` it runs; an answer's `said` is the messages it is, one for each of its blocks. */
 export type Part = { key: number; items: readonly Item[] } & (
-  | { type: 'user'; date: string; text: string; cites: Cite[]; skill?: Skill; /** Each by its name in the profile, or as an address where it is not kept there. */ images: string[] }
+  | { type: 'user'; date: string; text: string; cites: Cite[]; skills: Skill[]; /** Each by its name in the profile, or as an address where it is not kept there. */ images: string[] }
   | { type: 'note'; text: string }
   | { type: 'work'; date: string; reports: Report[] }
   | { type: 'handoff'; date: string; body: string }
@@ -345,8 +345,8 @@ function part(items: readonly Item[]): Part {
   }
   if (first.kind === 'user') {
     // A picture is named under what was typed. One that is named in what the message cites is the cited message's.
-    const { skill, cites, text } = yours(first.text), { images, text: typed } = pictured(text, first.images);
-    return { ...common, type: 'user', date: first.date, cites, ...skill && { skill }, text: typed.trim(), images };
+    const { skills, cites, text } = yours(first.text), { images, text: typed } = pictured(text, first.images);
+    return { ...common, type: 'user', date: first.date, skills, cites, text: typed.trim(), images };
   }
   if (first.kind === 'note') return { ...common, type: 'note', text: first.text };
   if (first.kind === 'work') {

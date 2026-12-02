@@ -4,12 +4,13 @@ import { flushSync } from 'react-dom';
 import { working as agentWorks } from '../agent.ts';
 import type { Agent, WindowState } from '../protocol.ts';
 import { among, doing, named, stood } from './agents.ts';
-import { CiteButton, CiteGroup, SkillChip, type CiteMessage } from './Cite.tsx';
-import { asTyped, written, type Cite, type Place } from './cite.ts';
+import { CiteButton, CiteGroup, type CiteMessage } from './Cite.tsx';
+import { asTyped, inlined, written, type Cite, type Place } from './cite.ts';
 import { Markdown } from './Markdown.tsx';
 import { act, started, thoughtLine, took, worked, type Part, type Step, type Thinking, type Tool } from './transcript.ts';
 import { Button, cn, CopyButton, Spinner, StatusDot } from './ui.tsx';
 import { Picture } from './Picture.tsx';
+import { KnownSkills, Skills, Typed } from './Skill.tsx';
 import { called } from './store.ts';
 import { WorkLogDetails, WorkLogRow } from './WorkLog.tsx';
 
@@ -53,14 +54,14 @@ const BLEED = '-mx-1.5 first:-mt-1.5 last:-mb-1.5';
  * finds where the citation sends it. */
 export const UserRow = memo(function UserRow({ part, profile, onPlace, onFollow, onCite }: { part: Of<'user'>; profile: string; onPlace?: (at: Place) => void; onFollow?: (cite: Cite) => void; onCite?: CiteMessage }) {
   // The message as it was sent: copied, it is pasted into the box as it was, with what it cites and the skill as it was typed.
-  const sent = asTyped(part), typed = written(part), alone = !part.text && !part.skill && part.cites.length === 0;
+  const sent = asTyped(part), typed = written(part), alone = !part.text && !part.skills.length && part.cites.length === 0, { pieces, above } = inlined(part.text, part.skills, useContext(KnownSkills));
   return (
     <div className="group flex flex-col items-end gap-1 pt-2 pb-1">
       <div data-gallery="" className="relative min-w-0 max-w-[80%] rounded-2xl bg-message p-3 text-message-foreground">
         {part.images.length > 0 && <div className={cn(alone ? BLEED : 'mb-2', 'flex flex-wrap gap-2')}>{part.images.map((image, at) => <Picture key={at} src={source(profile, image)} className={cn('max-h-48', alone ? 'rounded-[10px]' : 'rounded-sm')} />)}</div>}
-        {part.skill && <SkillChip skill={part.skill} className={cn((part.text || part.cites.length > 0) && 'mb-1')} />}
+        <Skills skills={above} className={cn((part.text || part.cites.length > 0) && 'mb-1')} />
         {part.cites.length > 0 && <CiteGroup cites={part.cites} onOpen={onPlace} onFollow={onFollow} className={cn(BLEED, part.text && 'mb-2')} />}
-        {part.text && <Clamp text={part.text} lines={12}><p data-cite={part.key} className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{part.text}</p></Clamp>}
+        {part.text && <Clamp text={part.text} lines={12}><p data-cite={part.key} className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]"><Typed pieces={pieces} /></p></Clamp>}
       </div>
       <div className="flex max-w-[80%] items-center gap-1.5 pe-1 opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">{sent && <CopyButton text={sent} label="Copy message" />}{onCite && typed && <CiteButton label="Cite message" onCite={anchor => onCite(typed, { id: part.key, n: 1 }, anchor)} />}<Time date={part.date} /></div>
     </div>

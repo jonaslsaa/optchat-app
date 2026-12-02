@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { connect } from '../src/client.ts';
 import type { Command, Push } from '../src/protocol.ts';
 import { startServer } from '../src/server/server.ts';
-import { asked, matching, offered } from '../src/ui/commands.ts';
+import { asked, matching, named, naming, offered, skilling, skillsOf } from '../src/ui/commands.ts';
 import { createProfile, temporaryHome } from './support.ts';
 
 const pi = { command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] };
@@ -37,4 +37,21 @@ test('the commands are the window\'s Pi\'s, which is started for them; a window 
   // A name typed in full is first, before a longer one that begins with it: Enter then sends it.
   const two: Command[] = [{ name: 'mcp-tools', source: 'prompt' }, { name: 'mcp', source: 'extension' }];
   assert.deepEqual(matching(two, 'mcp').map(command => command.name), ['mcp', 'mcp-tools']);
+});
+
+test('a / further on in a message lists only skills, by their names, and the one taken is named where the / was', () => {
+  const commands: Command[] = [{ name: 'fix-tests', source: 'prompt' }, { name: 'skill:sol-loop', source: 'skill' }, { name: 'skill:use-codex', source: 'skill' }, { name: 'mcp', source: 'extension' }];
+  const skills = skillsOf(commands), at = (text: string, caret = text.length) => naming(text, caret);
+  assert.deepEqual(skills.map(skill => skill.name), ['sol-loop', 'use-codex']);
+  assert.deepEqual(at('review it with /So'), { start: 15, query: 'so' });
+  assert.deepEqual(at('/'), { start: 0, query: '' });
+  // Only after a space, and not in a path or a fraction, nor once a space was typed after it.
+  assert.deepEqual([at('and/or'), at('see /usr/bin'), at('1/2'), at('/sol now')], [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(skilling(skills, 'codex').map(skill => skill.name), ['use-codex']);
+  assert.deepEqual(skilling(skills, 'skill:sol').map(skill => skill.name), ['sol-loop']);
+  assert.deepEqual(skilling(skills, 'xyz'), []);
+  // What the name had after the caret goes with it, and so does the space after it.
+  const text = 'review /so and then', caret = 'review /so'.length;
+  assert.deepEqual(named(text, caret, at(text, caret)!, 'sol-loop'), { text: 'review /skill:sol-loop and then', caret: 'review /skill:sol-loop '.length });
+  assert.deepEqual(named('ask /us', 7, at('ask /us')!, 'use-codex'), { text: 'ask /skill:use-codex ', caret: 21 });
 });

@@ -1,7 +1,7 @@
-import { FileIcon, FolderIcon } from 'lucide-react';
+import { BoxIcon, FileIcon, FolderIcon } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { Command, Mention, WindowState } from '../protocol.ts';
-import { asked, matching, offered, SOURCES } from './commands.ts';
+import { asked, matching, named, naming, offered, skilling, skillsOf, SOURCES } from './commands.ts';
 import { mention, mentioned } from './mentions.ts';
 import { useOverlay } from './keys.ts';
 import { app, type State } from './store.ts';
@@ -44,7 +44,7 @@ export function useCommands(state: State, window: WindowState, text: string, cha
       </Options>
     </Popup>
   );
-  return { menu, keyed, field: { 'aria-controls': open ? `${id}-list` : undefined, 'aria-activedescendant': open && rows[at] ? `${id}-${at}` : undefined } };
+  return { open, asked: typed !== undefined, menu, keyed, field: { 'aria-controls': open ? `${id}-list` : undefined, 'aria-activedescendant': open && rows[at] ? `${id}-${at}` : undefined } };
 }
 
 /** The list over the composer that a `/` or an `@` opens. */
@@ -105,4 +105,52 @@ export function useMentions(window: WindowState, text: string, caret: number, ch
     </Popup>
   );
   return { active: !!at, menu, keyed, field: { 'aria-controls': open ? `${id}-list` : undefined, 'aria-activedescendant': open && rows[index] ? `${id}-${index}` : undefined } };
+}
+
+/** The list a `/` opens further on in a message, or in one that cites: only the skills the window's Pi knows, by their names,
+ * fewer as one is typed, and only while one has what was typed (a `/` in a path or a fraction opens nothing). A skill taken
+ * is put in the message as `/skill:name` and a space, which pi-optchat sends wherever it is named, and the message shows as
+ * the skill's chip. Its keys are those of the `@` list, and so is its caret (`caret`, and `change` is given where it goes). A
+ * `/` at the start of a message that cites nothing is the list of commands' (`commands`), which has the skills too, and so is
+ * any `/` while that list is open; `off` while the `@` list is. */
+export function useSkills(state: State, window: WindowState, text: string, caret: number, commands: { open: boolean; asked: boolean }, off: boolean, change: (text: string, caret: number) => void, area: RefObject<HTMLTextAreaElement | null>, root: RefObject<HTMLDivElement | null>) {
+  const found = naming(text, caret), at = off || commands.open || found?.start === 0 && commands.asked ? undefined : found, known = state.commands[window.id], id = useId();
+  const [shut, setShut] = useState<number>(), [moved, setMoved] = useState<{ query: string; at: number }>(), placed = useRef<number>(undefined), latest = useRef(at);
+  latest.current = at;
+  const rows = useMemo(() => at ? skilling(skillsOf(known ?? []), at.query) : [], [known, at?.query]);
+  const open = !!at && shut !== at.start && rows.length > 0, index = moved && moved.query === at?.query ? Math.min(moved.at, rows.length - 1) : 0;
+  // Asked once, when a `/` is first typed where a skill could be named: the list of commands asks each time it opens.
+  useEffect(() => { if (at && !known) void app.readCommands(window.id); }, [!!at, !!known, window.id]);
+  useEffect(() => { if (!found) setShut(undefined); }, [!found]);
+  useOverlay(open, () => setShut(latest.current?.start), root, area);
+  const pick = (row: { name: string }) => {
+    if (!at) return;
+    const next = named(text, caret, at, row.name);
+    area.current?.focus();
+    placed.current = next.caret;
+    change(next.text, next.caret);
+  };
+  useLayoutEffect(() => {
+    if (placed.current === undefined) return;
+    area.current?.setSelectionRange(placed.current, placed.current);
+    placed.current = undefined;
+  }, [text]);
+  const keyed = (event: KeyboardEvent) => {
+    const { key } = event, row = rows[index], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+    if (!open || !at || !plain || event.nativeEvent.isComposing) return false;
+    if (key === 'ArrowDown' || key === 'ArrowUp') setMoved({ query: at.query, at: stepped(key, index, rows.length) });
+    else if (row && (key === 'Tab' || key === 'Enter')) pick(row);
+    else return false;
+    event.preventDefault();
+    return true;
+  };
+  const menu = open && (
+    <Popup>
+      <Options id={id} label="Skills" rows={rows} at={index} onPick={pick} empty={null}
+        head={(_, k) => k === 0 && <p className="px-2 pt-2 pb-1 font-medium text-2xs text-muted-foreground select-none">Skills</p>}>
+        {row => <><BoxIcon className="size-3.5 shrink-0 text-skill-ink" /><span className="shrink-0">{row.name}</span><span className="min-w-0 truncate text-muted-foreground text-xs">{row.description}</span></>}
+      </Options>
+    </Popup>
+  );
+  return { open, menu, keyed, field: { 'aria-controls': open ? `${id}-list` : undefined, 'aria-activedescendant': open && rows[index] ? `${id}-${index}` : undefined } };
 }

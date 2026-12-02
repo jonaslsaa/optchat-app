@@ -16,7 +16,8 @@ import { clamp, levels, type Thinking } from '../src/models.ts';
  * - A prompt holding "wait" stays mid-reply until a `release` command or an abort, and one holding "think" thinks before it answers; "ask" asks a dialog first and replies with its
  *   answer; "crash" kills it without an answer; after one holding "hold Complete" a window never answers `/complete`. A message sent during a run waits in the queue it was sent to: one that steers
  *   is answered next, one for later after those.
- * - `/skill:name …` of a skill it lists (`get_commands`) is sent as Pi sends it: the skill's file, with what was typed under it.
+ * - `/skill:name …` of a skill it lists (`get_commands`) is sent as Pi sends it: the skill's file, with what was typed under it;
+ *   a message that names such skills further on, or several, as pi-optchat sends it: their files in front of it as it was typed.
  * - FAKE_PI_SCRIPT names a JSON file of longer replies (`Script`), for the screenshots: a prompt holding one of its words gets
  *   that word's turns and answer.
  * - Profile `busy` fails as a profile another Pi owns, `stuck` ignores the request to shut down, `mute` never answers a command,
@@ -150,12 +151,17 @@ function ended(message: Said) {
 }
 const SKILLS: Record<string, string> = { 'sol-loop': 'Review a code change in a loop with an OpenAI GPT Sol subagent and fix what it finds, before (or after) opening a PR. Use when the user says "sol loop".', 'use-codex': 'Run the Codex CLI (a separate OpenAI coding agent) headlessly as an independent second opinion.', 'write-a-skill': 'Create new agent skills with proper structure, progressive disclosure, and bundled resources.' };
 const skillFile = (name: string) => `/home/.agents/skills/${name}/SKILL.md`;
-/** As Pi sends `/skill:name what was typed` for a skill it knows: the skill's file, and what was typed under it. */
+const skillBlock = (name: string) => `<skill name="${name}" location="${skillFile(name)}">\nReferences are relative to /home/.agents/skills/${name}.\n\n# ${name}\n\n${SKILLS[name]}\n</skill>`;
+/** As Pi sends `/skill:name what was typed` for a skill it knows: the skill's file, and what was typed under it. And as
+ * pi-optchat sends a message that names skills it knows further on, or several: each skill's file in front of it, once, and
+ * the message as it was typed under them. */
 function expanded(text: string) {
-  const [, name = '', typed] = /^\/skill:(\S+)(?: ([\s\S]*))?$/.exec(text) ?? [];
-  if (!Object.hasOwn(SKILLS, name)) return text;
-  const skill = `<skill name="${name}" location="${skillFile(name)}">\nReferences are relative to /home/.agents/skills/${name}.\n\n# ${name}\n\n${SKILLS[name]}\n</skill>`;
-  return typed?.trim() ? `${skill}\n\n${typed.trim()}` : skill;
+  // Named in what was typed, not in what it cites (`citing` in the app's cite.ts: the citations, a blank line, then the words).
+  const typed = text.replace(/^(?:<cite[\s\S]*?(?:\/>|<\/cite>)(?:\n<comment>[\s\S]*?<\/comment>)?\n)+\n/, '');
+  const named = [...new Set([...typed.matchAll(/(?<=^|\s)\/skill:([a-z0-9][a-z0-9-]*)(?![\w-])/g)].map(match => match[1]).filter(name => Object.hasOwn(SKILLS, name)))];
+  const [, name = '', words] = /^\/skill:(\S+)(?: ([\s\S]*))?$/.exec(text) ?? [];
+  if (Object.hasOwn(SKILLS, name) && named.length <= 1) return words?.trim() ? `${skillBlock(name)}\n\n${words.trim()}` : skillBlock(name);
+  return named.length ? `${named.map(skillBlock).join('\n\n')}\n\n${text}` : text;
 }
 const user = (text: string, images: Image[] = []) => { const message: Said = { role: 'user', content: [{ type: 'text', text }, ...images], timestamp: now() }; write({ type: 'message_start', message }); ended(message); };
 

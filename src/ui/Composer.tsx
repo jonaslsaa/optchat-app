@@ -1,10 +1,10 @@
 import { CircleAlertIcon, CornerUpRightIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, QuoteIcon, XIcon } from 'lucide-react';
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
+import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import type { PiRecord, WindowState } from '../protocol.ts';
-import { anchorOf, CiteCommentPopover, CiteGroup, SkillChip, useMarks, type CiteAnchor } from './Cite.tsx';
-import { called, cited, citing, commented, joined, paired, yours, type Cite } from './cite.ts';
-import { useCommands, useMentions } from './Commands.tsx';
+import { anchorOf, CiteCommentPopover, CiteGroup, useMarks, type CiteAnchor } from './Cite.tsx';
+import { called, cited, citing, commented, inlined, joined, paired, yours, type Cite } from './cite.ts';
+import { useCommands, useMentions, useSkills } from './Commands.tsx';
 import { address, image, KINDS, sorted } from './images.ts';
 import { escapes, label, matches, useHeld, useShortcuts } from './keys.ts';
 import { Model } from './Model.tsx';
@@ -12,6 +12,7 @@ import { app, type State } from './store.ts';
 import { failure, news, recalled, type Item, type Live, type Notice } from './transcript.ts';
 import { Button, cn, Kbd, Spinner } from './ui.tsx';
 import { Picture } from './Picture.tsx';
+import { KnownSkills, Skills, Typed } from './Skill.tsx';
 
 /** A question from Pi or one of its extensions (`extension_ui_request`): a choice, a yes or no, or a line of text. Esc in it
  * says no, or cancels, as its first button does and as Esc does in Pi's terminal; the run it belongs to goes on. */
@@ -72,22 +73,23 @@ function Said({ notice: { text, kind }, onDismiss }: { notice: Notice; onDismiss
  * ones (16 = 10 + 5 + the 1px border); the text keeps its padding. */
 const QUEUED_BLEED = '-mx-[7px] first:-mt-[3px] last:-mb-[3px]';
 /** Your messages an agent has not read yet, under its chat: the last `later` of them wait for its run to end. Where ⌥↑ takes
- * them back into the box (`editable`), the first says so. */
+ * them back into the box (`editable`), the first says so. A skill is named by its chip. */
 export function Queued({ messages, later = 0, editable = false }: { messages: readonly string[]; later?: number; editable?: boolean }) {
+  const known = useContext(KnownSkills);
   if (!messages.length) return null;
   return (
     <ol aria-label="Messages waiting for the agent" className="flex flex-col items-end gap-2 pb-1">
-      {messages.map(yours).map(({ skill, cites, text }, index) => (
+      {messages.map(yours).map(({ skills, cites, text }, index) => { const { pieces, above } = inlined(text, skills, known); return (
         <li key={index} className="flex min-w-0 max-w-[80%] flex-col items-end gap-0.5">
           <span className="me-1 flex items-center gap-1 text-muted-foreground text-xs leading-none">
             {index < messages.length - later ? <><CornerUpRightIcon className="size-3" />Steer · waiting to be read</> : <><ListPlusIcon className="size-3" />Queued for after this run</>}
             {editable && !index && <> · <Kbd>{label('alt+↑')}</Kbd> edit</>}
           </span>
           <div className="flex min-w-0 flex-col gap-1.5 rounded-2xl border border-muted-foreground/40 border-dashed px-3 py-2 text-muted-foreground text-sm [overflow-wrap:anywhere]">
-            {skill && <SkillChip skill={skill} />}{cites.length > 0 && <CiteGroup cites={cites} queued className={QUEUED_BLEED} />}{(text || !cites.length && !skill) && <p className="whitespace-pre-wrap">{text || 'Image'}</p>}
+            <Skills skills={above} />{cites.length > 0 && <CiteGroup cites={cites} queued className={QUEUED_BLEED} />}{(text || !cites.length && !skills.length) && <p className="whitespace-pre-wrap">{text ? <Typed pieces={pieces} /> : 'Image'}</p>}
           </div>
         </li>
-      ))}
+      ); })}
     </ol>
   );
 }
@@ -160,6 +162,8 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   useLayoutEffect(() => { if (area.current) setCaret(area.current.selectionStart); }, [text]);
   // A message that cites begins with what it cites, which is no command to Pi: a `/` is then a letter, and lists nothing.
   const commands = useCommands(state, window, cites.length || mentions.active ? '' : text, change, area, root);
+  // A `/` further on, or in a message that cites, lists the skills, which can be named anywhere in it.
+  const skills = useSkills(state, window, text, caret, commands, mentions.active, (typed, at) => { change(typed); setCaret(at); }, area, root);
   // What was cited in the chat or in the memory view is one more chip, and opens its comment popover. Words selected are right
   // where the Cite button was, marked, so the popover opens there, under them. A thing cited whole by its button (a message, a
   // line of the memory) has nothing marked to point at, and that button is small and far from the box: its popover opens over
@@ -294,9 +298,9 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
           )}
           {refused && <p role="alert" className="px-4 pt-3 text-error-foreground text-xs">{refused}</p>}
           <div ref={root} className="relative px-4 pt-3.5 pb-2">
-            {commands.menu}{mentions.menu}
+            {commands.menu}{mentions.menu}{skills.menu}
             <textarea
-              ref={area} value={text} rows={1} aria-label="Message" {...mentions.active ? mentions.field : commands.field}
+              ref={area} value={text} rows={1} aria-label="Message" {...mentions.active ? mentions.field : skills.open ? skills.field : commands.field}
               placeholder={running ? 'Steer the agent, or queue a message for later' : window.role === 'main' ? 'Message the main chat' : window.completed ? 'A message starts a new connected window' : 'Message this window'}
               onChange={event => { change(event.target.value); setCaret(event.target.selectionStart); }}
               onSelect={event => setCaret(event.currentTarget.selectionStart)}
@@ -305,7 +309,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
               onPaste={event => { const { files, types } = event.clipboardData; if (files.length && !(types.includes('text/plain') && types.includes('text/html'))) { event.preventDefault(); void add(files); } }}
               onKeyDown={event => {
                 // The list a `/` or an `@` opens gets its keys first: the arrows, Tab and Enter.
-                if (mentions.keyed(event) || commands.keyed(event)) return;
+                if (mentions.keyed(event) || commands.keyed(event) || skills.keyed(event)) return;
                 // Backspace in an empty box takes the last citation off, as it would the letter before the caret.
                 if (event.key === 'Backspace' && !text && cites.length) { event.preventDefault(); unmark(cites.length - 1); keep(citing(cites.slice(0, -1), '')); return; }
                 // ⌥↑ takes the messages still waiting back into the box, to be edited and sent again; the run goes on.

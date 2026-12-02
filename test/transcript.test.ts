@@ -99,10 +99,10 @@ test('the chat is drawn in parts: your message with its images, a report by its 
   ));
   assert.deepEqual(parts(items).map(({ items: _, ...part }) => part), [
     { key: 0, type: 'note', text: 'Prefers short answers.' },
-    { key: 1, type: 'user', date: at(0), text: 'look at this', cites: [], images: ['0123456789abcdef'] },
+    { key: 1, type: 'user', date: at(0), text: 'look at this', skills: [], cites: [], images: ['0123456789abcdef'] },
     { key: 2, type: 'work', date: at(0), reports: [{ agent: '1a2b3c4d', body: '**Done.** All green.' }] },
     { key: 3, type: 'work', date: at(0), reports: [{ body: 'A report without a name' }] },
-    { key: 4, type: 'user', date: at(1), text: 'check both', cites: [], images: [] },
+    { key: 4, type: 'user', date: at(1), text: 'check both', skills: [], cites: [], images: [] },
     {
       key: 5, type: 'reply', from: at(2), to: at(5), stopped: false, answer: { text: 'One failed.', said: [items[10]] },
       steps: [
@@ -111,7 +111,7 @@ test('the chat is drawn in parts: your message with its images, a report by its 
         { key: 7, type: 'tool', name: 'bash', args: { command: 'two' }, call: 'c2', output: 'Error: no such file', failed: true },
       ],
     },
-    { key: 11, type: 'user', date: at(6), text: 'and again', cites: [], images: [] },
+    { key: 11, type: 'user', date: at(6), text: 'and again', skills: [], cites: [], images: [] },
     {
       key: 12, type: 'reply', from: at(7), to: at(7), stopped: true,
       steps: [{ key: 12, type: 'tool', name: 'bash', args: { command: 'three' }, call: 'c3', failed: false }, { key: 13, type: 'fault', text: 'Agent aborted: No further details' }],

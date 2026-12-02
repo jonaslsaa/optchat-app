@@ -10,7 +10,7 @@ import { startServer } from '../src/server/server.ts';
 import { defaults, describeOwner, lockProfile } from 'pi-optchat/files';
 import { createProfile, give, png, writeRun } from '../test/support.ts';
 import { chatgptExport, writeHistories } from '../test/histories.ts';
-import { agents, ALERT, CHANGES, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, spend, TEAM, WINDOWED } from './seed.ts';
+import { agents, ALERT, CHANGES, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, WINDOWED } from './seed.ts';
 
 /** `npm run screenshots [directory] [--dark]`: a PNG of every main state of the UI, in /tmp/optchat-app-shots unless a directory
  * is named, and all of them in dark mode with `--dark`. It builds the UI, serves it against throwaway profiles under /tmp with
@@ -97,6 +97,7 @@ seed(sent, 1, NOW, SENT);
 mkdirSync(join(sent, 'images'));
 writeFileSync(join(sent, 'images', `${SENT_IMAGE}.png`), png(120, [38, 99, 235]));
 seed(createProfile(home, 'skills'), 1, NOW, SKILLED);
+seed(createProfile(home, 'skills-anywhere'), 1, NOW, SKILLS_ANYWHERE);
 // Four agents that reported together: two long reviews, one that failed and one that was stopped.
 const together = createProfile(home, 'grouped');
 seed(together, 1, NOW, GROUPED);
@@ -821,6 +822,19 @@ async function pictures(browser: Browser, control: Client) {
   await steering.keyboard.press('Enter');
   await steering.getByLabel('Messages waiting for the agent').getByRole('button', { name: 'use-codex' }).waitFor();
   await shot(steering, '165-skill-waiting');
+  // A `/` further on in a message lists the skills alone; messages that name skills there, and several, show each as its chip
+  // where it was named, with what one cites; a chip opens its skill's file by it.
+  for (const [suffix, options] of [['', {}], ['-dark', { dark: true }]] as const) {
+    const page = await open(['skills-anywhere'], options), box = page.getByRole('textbox', { name: 'Message' });
+    await shot(page, `165-skills-inline${suffix}`);
+    await page.locator('.bg-message').first().getByRole('button', { name: 'use-codex' }).click();
+    await page.getByRole('dialog', { name: 'Skill use-codex' }).waitFor();
+    await shot(page, `165-skills-inline-opened${suffix}`);
+    await page.keyboard.press('Escape');
+    await box.pressSequentially('Then run the full suite and /');
+    await page.getByRole('listbox', { name: 'Skills' }).waitFor();
+    await shot(page, `165-skill-picker${suffix}`);
+  }
   // Formulas in a reply, a price beside them as written, and a table with its copy buttons.
   for (const [name, options] of [['91-formulas-and-table', {}], ['92-formulas-and-table-dark', { dark: true }], ['93-formulas-and-table-narrow', { width: 420 }]] as const) {
     const page = await open(['formulas'], options);

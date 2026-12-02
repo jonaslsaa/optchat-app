@@ -94,7 +94,7 @@ test('the server reads a profile\'s ledger without writing to it, and the page k
   assert.equal(headline(app.state.usage.work), terminal['All time'].said);
 });
 
-test('a subscription\'s limits are shown as pi-optchat saved them: how full, when they reset, how old, and what has to be said', async t => {
+test('a subscription\'s limits are shown as pi-optchat saved them: how much is left, when they reset, how old, and what has to be said', async t => {
   // What pi-optchat saved from a real answer of Anthropic's: past the five hours, and let through as extra usage.
   const saved = { at: '2026-11-16T13:12:51.000Z', overage: true, limits: [
     { window: '5h' as const, used: 1.01, resets: '2026-11-16T16:30:00.000Z', reached: true },
@@ -110,8 +110,8 @@ test('a subscription\'s limits are shown as pi-optchat saved them: how full, whe
   assert.equal((await client.request('usage', { profile: 'limited' })).limits, undefined, 'a file that is not one is none, not an error');
 
   assert.deepEqual(words(saved, at('16T13:16')), { age: 'As of 3 min ago', notes: ['Past the 5-hour limit: running on extra usage until it resets 16:30.'], rows: [
-    { ...saved.limits[0], name: '5-hour limit', reset: false, percent: 101, text: '101% used · resets 16:30' },
-    { ...saved.limits[1], name: 'Weekly limit', reset: false, percent: 40, text: '40% used · resets 20 Nov, 04:00' },
+    { ...saved.limits[0], name: '5-hour limit', noun: '5-hour limit', reset: false, left: 0, out: 'extra', text: 'resets 16:30' },
+    { ...saved.limits[1], name: 'Weekly limit', noun: 'weekly limit', reset: false, left: 60, out: undefined, text: 'resets 20 Nov, 04:00' },
   ] });
   // Without extra usage a reached limit refuses requests, and says nothing more with that: the count is from before it.
   const near = { ...saved, overage: false, limits: [{ ...saved.limits[0], used: 0.98, reached: false }, saved.limits[1]] }, refused = '2026-11-16T13:20:00.000Z';
@@ -119,14 +119,22 @@ test('a subscription\'s limits are shown as pi-optchat saved them: how full, whe
   assert.deepEqual(words(near, at('16T13:21')).notes, []);
   assert.deepEqual(words({ ...saved, limits: [{ ...saved.limits[0], reached: false }, saved.limits[1]] }, at('16T13:16')).notes, ['Running on extra usage.']);
   // A refusal is said alone, with the fullest window as it was: what else was counted (extra usage, reached) is from before it.
-  assert.deepEqual(words({ ...near, refused }, at('16T13:21')).notes, ['A request was refused for a rate limit at 13:20. The 5-hour limit was at 98% and resets 16:30.']);
-  assert.deepEqual(words({ ...saved, refused }, at('16T13:21')).notes, ['A request was refused for a rate limit at 13:20. The 5-hour limit was at 101% and resets 16:30.'], 'not also "running on extra usage"');
+  assert.deepEqual(words({ ...near, refused }, at('16T13:21')).notes, ['A request was refused for a rate limit at 13:20. The 5-hour limit had 2% left and resets 16:30.']);
+  assert.deepEqual(words({ ...saved, refused }, at('16T13:21')).notes, ['A request was refused for a rate limit at 13:20. The 5-hour limit had 0% left and resets 16:30.'], 'not also "running on extra usage"');
   // A refusal after the window began again is not that window's, and is still said.
   assert.deepEqual(words({ ...near, refused: '2026-11-16T17:20:00.000Z' }, at('16T17:21')).notes, ['A request was refused for a rate limit at 17:20.']);
   // Once a window has begun again its count is gone, and so is what was said of it.
   const later = words(saved, at('16T17:00'));
-  assert.deepEqual([later.age, later.notes, later.rows.map(row => [row.percent, row.text])], ['As of 3 h ago', [], [[undefined, 'Reset 16:30, not counted since'], [40, '40% used · resets 20 Nov, 04:00']]]);
+  assert.deepEqual([later.age, later.notes, later.rows.map(row => [row.left, row.text])], ['As of 3 h ago', [], [[undefined, 'Reset 16:30, not counted since'], [60, 'resets 20 Nov, 04:00']]]);
   const gone = words({ ...saved, refused }, at('21T09:00'));
-  assert.deepEqual([gone.age, gone.notes, gone.rows.map(row => row.text)], ['As of 4 days ago', ['A request was refused for a rate limit at 16 Nov, 13:20. The 5-hour limit was at 101% and reset 16 Nov, 16:30.'], ['Reset 16 Nov, 16:30, not counted since', 'Reset 20 Nov, 04:00, not counted since']]);
+  assert.deepEqual([gone.age, gone.notes, gone.rows.map(row => row.text)], ['As of 4 days ago', ['A request was refused for a rate limit at 16 Nov, 13:20. The 5-hour limit had 0% left and reset 16 Nov, 16:30.'], ['Reset 16 Nov, 16:30, not counted since', 'Reset 20 Nov, 04:00, not counted since']]);
+  // An account on a monthly spending cap alone: the bar of the monthly spend says it runs on extra usage, so no note does.
+  const spend = { at: saved.at, overage: true, limits: [{ window: 'overage' as const, used: 0.06, resets: '2027-01-01T00:00:00.000Z', reached: false }] };
+  assert.deepEqual(limits(spend, at('16T13:16'), 'en-GB', 'UTC'), { age: 'As of 3 min ago', notes: [], rows: [
+    { ...spend.limits[0], name: 'Monthly spend', noun: 'monthly spend limit', reset: false, left: 94, out: undefined, text: 'resets 1 Jan, 00:00' },
+  ] });
+  // Past the monthly spend there is no extra usage left to run on, whatever else is passed.
+  const spent = limits({ ...saved, limits: [...saved.limits, { ...spend.limits[0], used: 1, reached: true }] }, at('16T13:16'), 'en-GB', 'UTC');
+  assert.deepEqual([spent.notes, spent.rows.map(row => row.out)], [['Past the 5-hour limit: running on extra usage until it resets 16:30.', 'The monthly spend limit is reached: it resets 1 Jan, 00:00.'], ['extra', undefined, 'reached']]);
   assert.deepEqual([0, 59_000, 60_000, 3_599_000, 3_600_000, 86_400_000, 172_800_000].map(ago), ['just now', 'just now', '1 min ago', '59 min ago', '1 h ago', '1 day ago', '2 days ago']);
 });

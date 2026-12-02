@@ -184,12 +184,12 @@ const used = {
  * by how long ago the first was), with its cost by role. `warnings` are pi-optchat's, about lines of the ledger it could not read.
  * `limits` are the subscription's, whatever the range, where pi-optchat has saved them. */
 /** How much of a subscription's limits is used, as its provider said with its latest answer to the profile (pi-optchat's
- * `Limits`, which only Anthropic gives): when that was (`at`), each window it counts in (five hours, seven days) with the
- * share `used` (1 is all of it), when it `resets` and whether it is `reached`; whether requests past a reached limit go
+ * `Limits`, which only Anthropic gives): when that was (`at`), each window it counts in (five hours, seven days, and the
+ * extra usage a month may spend, `overage`) with the share `used` (1 is all of it), when it `resets` and whether it is `reached`; whether requests past a reached limit go
  * through as extra usage (`overage`); and when a request was last `refused` for a rate limit since. Dates are ISO. */
 export const Limits = Type.Object({
   at: Type.String(), overage: Type.Boolean(), refused: Type.Optional(Type.String()),
-  limits: Type.Array(Type.Object({ window: Type.Enum(['5h', '7d']), used: amount, resets: Type.String(), reached: Type.Boolean() })),
+  limits: Type.Array(Type.Object({ window: Type.Enum(['5h', '7d', 'overage']), used: amount, resets: Type.String(), reached: Type.Boolean() })),
 });
 export type Limits = Static<typeof Limits>;
 export const Usage = Type.Object({

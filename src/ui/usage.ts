@@ -59,33 +59,48 @@ export function chart({ bars, step }: Pick<Usage, 'bars' | 'step'>, locale?: str
 }
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
-/** What a window of a subscription is called. */
-const WINDOWS = { '5h': '5-hour limit', '7d': 'Weekly limit' } as const satisfies Record<NonNullable<Usage['limits']>['limits'][number]['window'], string>;
+type Window = NonNullable<Usage['limits']>['limits'][number]['window'];
+/** What a window of a subscription is called on its row (`name`) and in a sentence (`noun`). `overage` is the extra usage a
+ * month may spend once the others are passed, which an account on a spending cap alone is counted in. */
+const WINDOWS = {
+  '5h': { name: '5-hour limit', noun: '5-hour limit' },
+  '7d': { name: 'Weekly limit', noun: 'weekly limit' },
+  overage: { name: 'Monthly spend', noun: 'monthly spend limit' },
+} as const satisfies Record<Window, { name: string; noun: string }>;
 /** How long ago: "just now", "3 min ago", "2 h ago", "4 days ago". */
 export function ago(ms: number) {
   const [count, unit] = ms < MINUTE ? [0, ''] : ms < HOUR ? [ms / MINUTE, 'min'] : ms < DAY ? [ms / HOUR, 'h'] : [ms / DAY, ms < 2 * DAY ? 'day' : 'days'];
   return unit ? `${Math.floor(count)} ${unit} ago` : 'just now';
 }
-/** A subscription's limits in words, at `now`: a row for each window, how old the count is, and what has to be said plainly.
- * A window that has reset since it was counted has no figure: its count began again and nothing has said how far it is.
- * The notes: that requests go through as extra usage, that a limit is reached, or, in place of both, that a request was refused. */
+/** The share of a window that is left, in whole percents from 0 to 100: one used past all of it has none left. */
+const left = (used: number) => Math.min(100, Math.max(0, Math.round(100 * (1 - used))));
+/** A subscription's limits in words, at `now`: a row for each window with the percent `left` and when it resets, how old the
+ * count is, and what has to be said plainly. A window that has reset since it was counted has no figure: its count began
+ * again and nothing has said how far it is. The notes: that requests go through as extra usage (unless the monthly spend is
+ * shown, which says it), that a limit is reached, or, in place of both, that a request was refused. */
 export function limits({ at: counted, limits, overage, refused }: NonNullable<Usage['limits']>, now: number, locale?: string, timeZone?: string) {
   const time = (date: string) => new Date(date).toLocaleString(locale, { hour: '2-digit', minute: '2-digit', timeZone });
   const day = (date: string) => new Date(date).toLocaleDateString(locale, { day: 'numeric', month: 'short', timeZone });
   // The time alone for today, and the day with it for another day.
   const at = (date: string) => day(date) === day(new Date(now).toISOString()) ? time(date) : `${day(date)}, ${time(date)}`;
+  // A window with none left is `reached`, or on `extra` usage where that is on and the window is not the extra usage itself.
   const rows = limits.map(limit => {
-    const name = WINDOWS[limit.window], percent = Math.round(100 * limit.used), reset = Date.parse(limit.resets) <= now;
-    return { ...limit, name, reset, percent: reset ? undefined : percent, text: reset ? `Reset ${at(limit.resets)}, not counted since` : `${percent}% used · resets ${at(limit.resets)}` };
+    const reset = Date.parse(limit.resets) <= now, out = !reset && (limit.reached || left(limit.used) === 0);
+    return {
+      ...limit, ...WINDOWS[limit.window], reset, left: reset ? undefined : left(limit.used), out: !out ? undefined : overage && limit.window !== 'overage' ? 'extra' as const : 'reached' as const,
+      text: reset ? `Reset ${at(limit.resets)}, not counted since` : `resets ${at(limit.resets)}`,
+    };
   });
   // What was said of a window is over once it has begun again. A refusal is said alone: the windows, and whether requests went
   // through as extra usage, were counted before it. The fullest window is named with it, unless it had begun again by then.
+  // Past the monthly spend there is no more extra usage to run on: it is only reached.
   const reached = rows.filter(row => row.reached && !row.reset), fullest = rows.toSorted((a, b) => b.used - a.used).at(0);
+  const spending = rows.some(row => row.window === 'overage' && !row.reset);
   const notes = refused
-    ? [`A request was refused for a rate limit at ${at(refused)}.${fullest && Date.parse(fullest.resets) > Date.parse(refused) ? ` The ${fullest.name} was at ${Math.round(100 * fullest.used)}% and ${fullest.reset ? 'reset' : 'resets'} ${at(fullest.resets)}.` : ''}`]
+    ? [`A request was refused for a rate limit at ${at(refused)}.${fullest && Date.parse(fullest.resets) > Date.parse(refused) ? ` The ${fullest.noun} had ${left(fullest.used)}% left and ${fullest.reset ? 'reset' : 'resets'} ${at(fullest.resets)}.` : ''}`]
     : [
-      ...reached.map(row => overage ? `Past the ${row.name}: running on extra usage until it resets ${at(row.resets)}.` : `The ${row.name} is reached: it resets ${at(row.resets)}.`),
-      ...overage && !reached.length && rows.every(row => !row.reset) ? ['Running on extra usage.'] : [],
+      ...reached.map(row => overage && row.window !== 'overage' ? `Past the ${row.noun}: running on extra usage until it resets ${at(row.resets)}.` : `The ${row.noun} is reached: it resets ${at(row.resets)}.`),
+      ...overage && !spending && !reached.length && rows.every(row => !row.reset) ? ['Running on extra usage.'] : [],
     ];
   return { rows, notes, age: `As of ${ago(now - Date.parse(counted))}` };
 }

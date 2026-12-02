@@ -13,7 +13,7 @@ import { Button, cn, Switch } from './ui.tsx';
  * own parts are the first page (`Welcome`), with what a chat needs first. The first profile can be made in either
  * (`onMade`). */
 
-export function Section({ title, hint, className, children }: { title: string; hint?: string; className?: string; children: ReactNode }) {
+export function Section({ title, hint, className, children }: { title: ReactNode; hint?: string; className?: string; children: ReactNode }) {
   return (
     <section className={cn('border-b py-5 last:border-b-0', className)}>
       <h2 className="font-medium text-sm">{title}</h2>

@@ -23,7 +23,7 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
-for (const name of ['bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'finish', 'renames', 'queues', 'picker']) {
+for (const name of ['bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'finish', 'renames', 'queues', 'picker', 'front', 'back']) {
   const profile = createProfile(home, name);
   if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'arrows', 'unread', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
   seed(profile, TEAM.length, Date.now(), TEAM);
@@ -2895,4 +2895,33 @@ test('after a restart one bar offers to resume the agents Pi\'s close cut off, a
   await page.getByRole('textbox', { name: 'Message' }).waitFor();
   await page.waitForTimeout(300);
   assert.equal(await lines.count(), 0, 'a dismissed line stays away when the app opens again');
+});
+
+// Last, as it moves the pi-optchat installed on from under every Pi the server has.
+test('a Pi at work on an older pi-optchat has its line only in its own profile: no name, and Restart restarts that one alone', async t => {
+  const control = await connect(server.url), version = join(home, 'pi', 'pi-optchat', 'package.json');
+  const stale = async (profile: string) => (await control.request('windows', {})).windows.find(window => window.id === `${profile}/main`)?.stale;
+  const context = await browser.newContext({ viewport: WIDE, reducedMotion: 'reduce' });
+  t.after(async () => { writeFileSync(version, JSON.stringify({ name: 'pi-optchat', version: '0.12.2' })); await context.close(); control.close(); });
+  await context.addInitScript(() => localStorage.setItem('optchat-app', JSON.stringify({ tabs: ['front', 'back'], profile: 'front', selected: {} })));
+  const page = await context.newPage(), lines = page.getByRole('status').filter({ hasText: 'was installed' });
+  await page.goto(server.page);
+  await page.getByRole('textbox', { name: 'Message' }).waitFor();
+  for (const profile of ['front', 'back']) {
+    await control.request('open', { profile, cwd: home });
+    await control.request('prompt', { window: `${profile}/main`, text: 'wait' });
+  }
+  writeFileSync(version, JSON.stringify({ name: 'pi-optchat', version: '0.12.3' }));
+  await control.request('setup', { fresh: true });
+  for (let tries = 0; (await stale('front') === undefined || await stale('back') === undefined) && tries < 250; tries++) await page.waitForTimeout(20);
+  await lines.first().waitFor();
+  assert.deepEqual(await lines.allTextContents(), ['Started before pi-optchat 0.12.3 was installed.Restart'], 'one line, for the profile in front');
+  await page.getByRole('button', { name: 'Restart Pi' }).click();
+  await lines.first().waitFor({ state: 'detached' });
+  assert.deepEqual([await stale('front'), await stale('back')], [undefined, 'pi-optchat 0.12.3'], 'the profile behind is still at work');
+  // back's line is there once it is in front.
+  await page.getByRole('tablist', { name: 'Profiles' }).getByRole('tab', { name: 'back' }).click();
+  await lines.first().waitFor();
+  assert.deepEqual(await lines.allTextContents(), ['Started before pi-optchat 0.12.3 was installed.Restart']);
+  await control.request('restart', { profile: 'back' });
 });

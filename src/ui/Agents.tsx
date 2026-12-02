@@ -1,5 +1,5 @@
 import { ArrowLeftIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { working } from '../agent.ts';
 import type { Agent } from '../protocol.ts';
 import { controls, doing, handingOff, listed, named, ownAtWork, polled, stood, transcript } from './agents.ts';
@@ -100,8 +100,9 @@ function Control({ profile, agent, owner, queued = [], onDone }: { profile: stri
  * the chat of the one that is opened in its place.
  * It is read again when the main chat changes (`pulse`: that is when an agent starts or reports), and every two
  * seconds while one of them works, or while a Pi outside the app has the chat (`outside`), which tells the app nothing of what
- * it starts, and while a handoff is written (for the sidebar's shelf). Under an agent's chat is where you tell it, interrupt it and stop it (`Control`). */
-export function Agents({ state, profile, agent: id, pulse, outside, onAgent }: { state: State; profile: string; agent?: string; pulse: string; outside: boolean; onAgent: (id?: string) => void }) {
+ * it starts, and while a handoff is written (for the sidebar's shelf). Under an agent's chat is where you tell it, interrupt it and stop it (`Control`).
+ * `timeline` is the opened agent's chat, for its find. */
+export function Agents({ state, profile, agent: id, pulse, outside, onAgent, timeline }: { state: State; profile: string; agent?: string; pulse: string; outside: boolean; onAgent: (id?: string) => void; timeline?: Ref<ComponentRef<typeof Timeline>> }) {
   const [limit, setLimit] = useState(SHOWN);
   const list = state.agents[profile], agents = list?.agents ?? [], active = polled(agents, outside) || handingOff(undefined, list);
   const agent = agents.find(agent => agent.id === id), chat = id === undefined ? undefined : state.chats[`${profile}/${id}`];
@@ -122,7 +123,7 @@ export function Agents({ state, profile, agent: id, pulse, outside, onAgent }: {
   );
   return (
     <>
-      {items.length > 0 ? <Timeline key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && agent.state !== 'paused'} profile={profile} onAgent={onAgent} />
+      {items.length > 0 ? <Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && agent.state !== 'paused'} profile={profile} onAgent={onAgent} />
         : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
       {agent ? <Control key={id} profile={profile} agent={agent} owner={agents.find(other => other.id === agent.parent)} queued={chat?.queued} onDone={read} />
         : <p className="shrink-0 truncate border-border/70 border-t px-4 py-2.5 text-center text-muted-foreground text-xs">An agent of the main chat</p>}

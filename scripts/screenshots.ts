@@ -54,8 +54,6 @@ seed(picks, 4, NOW);
 keeps(picks, { provider: 'anthropic', model: 'claude-opus-5-5', thinking: 'high' }, { provider: 'openai', model: 'gpt-6-sol', thinking: 'medium' });
 seed(createProfile(home, 'work'), 95, NOW); // Ends with the turn that ran the tests.
 seed(createProfile(home, 'notes'), 2, NOW);
-// Two chats at work when a newer pi-optchat is installed, for the line that offers to restart the one in front.
-for (const name of ['older', 'aside']) seed(createProfile(home, name), 2, NOW);
 // A chat that runs in a project of its own, a git repository, for the files an `@` lists.
 seed(createProfile(home, 'mentions'), 2, NOW);
 const project = join(home, 'optchat');
@@ -1066,7 +1064,7 @@ async function pictures(browser: Browser, control: Client) {
     await asked.request('setup', { fresh: true }); // The setup's "Check again", as after a pull.
     for (const [name, dark] of [['230-older-pi-at-work', false], ['231-older-pi-at-work-dark', true]] as const) {
       const page = await open(['work'], { at: behind.page, dark });
-      await page.getByRole('button', { name: 'Restart the Pi of work' }).waitFor();
+      await page.getByRole('button', { name: 'Restart Pi' }).waitFor();
       await shot(page, name);
     }
   } finally { asked.close(); await behind.close(); }
@@ -1326,20 +1324,6 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByText('What I found').waitFor();
     await page.getByRole('navigation', { name: 'Windows' }).getByRole('button', { name: 'Handing off 1' }).waitFor();
     await shot(page, dark ? '297-window-handing-off-dark' : '297-window-handing-off');
-    await page.close();
-  }
-  // Two chats at work when a newer pi-optchat is installed: a line for the one in front, with no name, and none for the other.
-  // Last on the shared server, as it moves the pi-optchat installed on from under every Pi that server has.
-  for (const profile of ['older', 'aside']) {
-    await control.request('open', { profile, cwd: home });
-    await control.request('prompt', { window: `${profile}/main`, text: 'wait for me' });
-  }
-  writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.3' }));
-  await control.request('setup', { fresh: true });
-  for (const dark of [false, true]) {
-    const page = await open(['older', 'aside'], { dark: dark || allDark });
-    await page.getByText('Started before pi-optchat 0.12.3 was installed.').waitFor();
-    await shot(page, dark ? '298-stale-pi-dark' : '298-stale-pi');
     await page.close();
   }
   // The updates: a Pi of yours and a pi-optchat from npm that are behind what is out, and the app's own update ready. The

@@ -224,6 +224,16 @@
 :is(.dark, .dark *)::highlight(find) { color: oklch(0.97 0 0); background-color: oklch(0.55 0.1 85); }
 ::highlight(find-at) { color: oklch(0.216 0.028 77.4); background-color: oklch(0.774 0.152 74.3); }
 
+/* The message a citation was followed to (`jump` in find.ts) is lit for a moment: the words it quotes in it, else the whole of
+   it, washed in the primary colour, which fades out. The fade is of `--jumped`, which the words' highlight reads from the
+   message they are in. For whoever asked for less motion the light does not fade: it is there, and then gone. */
+@property --jumped { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+@keyframes jumped { 0%, 40% { --jumped: 24%; } to { --jumped: 0%; } }
+[data-jumped] { --jumped: 24%; animation: jumped 1.8s ease-out forwards; }
+[data-jumped=""] { border-radius: 6px; background-color: color-mix(in srgb, var(--primary) var(--jumped), transparent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) var(--jumped), transparent); }
+::highlight(jumped) { background-color: color-mix(in srgb, var(--primary) calc(var(--jumped) * 1.2), transparent); }
+@media (prefers-reduced-motion: reduce) { [data-jumped] { animation: none; } }
+
 @utility surface-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { CiteSelection, type CiteAnchor, type CiteMessage } from './Cite.tsx';
 import { cite, type Cite, type Place } from './cite.ts';
 import { Find } from './Find.tsx';
+import { jump } from './find.ts';
 import type { Agent, Handing, WindowState } from '../protocol.ts';
 import { AgentsInChat, Doing, HandoffRow, NoteRow, ReplyRow, UserRow, WindowRow, type Working } from './Rows.tsx';
 import { ReportRow } from './Reports.tsx';
@@ -18,7 +19,8 @@ const EDGE = 48, NONE: readonly Agent[] = [], NO_WINDOWS: readonly WindowState[]
  * there is a composer to cite into (`onCite`), a "Cite" button stands by what is selected in a message, a reply or a report,
  * and one by its Copy button cites it whole;
  * `logged` is the last message of the chat that the profile's log has, where the chat is the log. `onPlace` shows what a
- * message cites in the memory view. `ref.find` shows the bar that finds in the chat (`Find`), with the way on to a search of
+ * message cites in the memory view; a click on a quote in your message goes to what it quotes (`follow`), here where the chat
+ * has it, and else there. `ref.find` shows the bar that finds in the chat (`Find`), with the way on to a search of
  * the memory where it can be searched from (`onMemory`). `agents` are the profile's as the panel lists them, which the calls that started them show
  * under them, and `windows` its windows, which the lines that say a connected window was opened open (`onWindow`), and say
  * when its handoff is being written (`handing`). */
@@ -27,7 +29,8 @@ export function Timeline({ items, live, running, starting = false, profile, olde
   const atEnd = useRef(true), before = useRef({ first: items[0]?.key, height: 0, top: 0, sent: -1 });
   // Find scrolls the chat to what it found (`found` is where it put it), which is not you reading back to the top: no older
   // page is read for it.
-  const [away, setAway] = useState(false), [finding, setFinding] = useState(0), found = useRef(NaN);
+  // Following a citation scrolls it too (`moving`, while the chat goes there).
+  const [away, setAway] = useState(false), [finding, setFinding] = useState(0), found = useRef(NaN), moving = useRef(false);
   useImperativeHandle(ref, () => ({ find: () => setFinding(asked => asked + 1) }), []);
   // The parts drawn last time are kept where their items did not change, so their rows are not drawn again.
   const drawn = useRef<Part[]>([]);
@@ -38,10 +41,21 @@ export function Timeline({ items, live, running, starting = false, profile, olde
   const working = useMemo((): Working => ({ thinking: thinking(live), activity: live.activity, tools: live.tools }), [live]);
   // A message cited whole keeps its place only where the log has it, as a selection does. The rows are drawn again only when
   // their part changes, so they are given one function for good, which reads what is current when it is pressed.
-  const now = useRef({ onCite, logged });
-  now.current = { onCite, logged };
+  const now = useRef({ onCite, logged, onPlace });
+  now.current = { onCite, logged, onPlace };
   const whole = useCallback<CiteMessage>((text, at, anchor) => { const { onCite, logged = -1 } = now.current; onCite?.(cite(text, at.id + at.n - 1 <= logged ? at : undefined), anchor); }, []);
   const citeWhole = onCite && whole;
+  // A quote of one message goes to it where the chat has it on the page, where the chat is the log (a connected window's rows
+  // are numbered in its own conversation): lit up, and the words it quotes in it. A line of several, and a message the chat
+  // does not show (further back than it has read, a tool call), are in the memory view.
+  const followed = useCallback(({ text, at }: Cite) => {
+    const { logged, onPlace } = now.current, element = scroller.current;
+    if (!at || !element) return;
+    const target = at.n === 1 && logged !== undefined && at.id <= logged ? content.current?.querySelector<HTMLElement>(`[data-cite="${at.id}"]`) : undefined;
+    if (!target) return onPlace?.(at);
+    jump(target, element, text, on => { moving.current = on; if (on) atEnd.current = false; });
+  }, []);
+  const follow = onPlace && followed;
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -71,7 +85,7 @@ export function Timeline({ items, live, running, starting = false, profile, olde
     if (near || element.scrollTop < before.current.top) atEnd.current = near;
     before.current.top = element.scrollTop;
     setAway(!atEnd.current);
-    if (element.scrollTop < 200 && !loading && element.scrollTop !== found.current) older?.();
+    if (element.scrollTop < 200 && !loading && !moving.current && element.scrollTop !== found.current) older?.();
     found.current = NaN;
   };
   const toEnd = () => { atEnd.current = true; setAway(false); scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' }); };
@@ -87,7 +101,7 @@ export function Timeline({ items, live, running, starting = false, profile, olde
               <span className="h-px flex-1 bg-border/70" />{loading ? 'Loading earlier messages…' : 'Load earlier messages'}<span className="h-px flex-1 bg-border/70" />
             </button>
           )}
-          <AgentsInChat value={inChat}>{blocks.map(part => part.type === 'user' ? <UserRow key={part.key} part={part} profile={profile} onPlace={onPlace} onCite={citeWhole} />
+          <AgentsInChat value={inChat}>{blocks.map(part => part.type === 'user' ? <UserRow key={part.key} part={part} profile={profile} onPlace={onPlace} onFollow={follow} onCite={citeWhole} />
             : part.type === 'work' ? <ReportRow key={part.key} part={part} onAgent={onAgent} onCite={citeWhole} />
             : part.type === 'note' ? <NoteRow key={part.key} part={part} />
             : part.type === 'window' ? <WindowRow key={part.key} part={part} window={windows.find(window => window.agent === part.agent)} handing={handing.some(({ id }) => id === part.agent)} onWindow={onWindow} />

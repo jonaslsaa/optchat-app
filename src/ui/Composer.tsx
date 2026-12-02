@@ -1,5 +1,6 @@
 import { CircleAlertIcon, CornerUpRightIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, QuoteIcon, XIcon } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
+import { flushSync } from 'react-dom';
 import type { PiRecord, WindowState } from '../protocol.ts';
 import { anchorOf, CiteCommentPopover, CiteGroup, SkillChip, useMarks, type CiteAnchor } from './Cite.tsx';
 import { called, cited, citing, commented, joined, paired, yours, type Cite } from './cite.ts';
@@ -136,7 +137,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     setEditing({ index, anchor, fresh: false, above: false });
   });
   const images = state.attached[window.id] ?? [], [refused, setRefused] = useState<string>(), [reading, setReading] = useState(0);
-  const area = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null), [caret, setCaret] = useState(0);
+  const area = useRef<HTMLTextAreaElement>(null), chips = useRef<HTMLUListElement>(null), picker = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null), [caret, setCaret] = useState(0);
   const running = window.status === 'running', queued = [...live.queued.steering, ...live.queued.followUp];
   // ⌘ or Ctrl down while it runs: the button, as ⌘↵, queues the message for after the run.
   const queueing = useHeld(event => event.metaKey || event.ctrlKey) && running;
@@ -159,13 +160,18 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   useLayoutEffect(() => { if (area.current) setCaret(area.current.selectionStart); }, [text]);
   // A message that cites begins with what it cites, which is no command to Pi: a `/` is then a letter, and lists nothing.
   const commands = useCommands(state, window, cites.length || mentions.active ? '' : text, change, area, root);
-  // What was cited in the chat or in the memory view is one more chip, and opens its comment popover where the Cite trigger was.
+  // What was cited in the chat or in the memory view is one more chip, and opens its comment popover. Words selected are right
+  // where the Cite button was, marked, so the popover opens there, under them. A thing cited whole by its button (a message, a
+  // line of the memory) has nothing marked to point at, and that button is small and far from the box: its popover opens over
+  // the new chip, with the quote in it, as the chip's pencil opens it, and is still a fresh one (↵ cite, Esc takes it off).
   useImperativeHandle(ref, () => ({
     cite: (cite, anchor) => {
-      const next = [...cites, cite];
+      const next = [...cites, cite], index = next.length - 1;
       if (anchor?.range) marks.current.push({ cite, range: anchor.range });
-      keep(citing(next, text));
-      if (anchor) setEditing({ index: next.length - 1, anchor, fresh: true, above: false });
+      flushSync(() => keep(citing(next, text)));
+      const chip = anchor && !anchor.range ? chips.current?.children[index] : undefined;
+      if (chip) setEditing({ index, anchor: anchorOf(chip), fresh: true, above: true, opener: chip.querySelector('[data-cite-action]') });
+      else if (anchor) setEditing({ index, anchor, fresh: true, above: false });
       else area.current?.focus();
     },
     closeComment: () => {
@@ -252,7 +258,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
             </ul>
           )}
           {cites.length > 0 && (
-            <ul aria-label="Cited in the message" className="flex flex-wrap gap-1.5 px-4 pt-3.5">
+            <ul ref={chips} aria-label="Cited in the message" className="flex flex-wrap gap-1.5 px-4 pt-3.5">
               {cites.map((cite, at) => (
                 <li key={at} title={cite.text ? cite.text : undefined} className="enter flex h-6.5 min-w-0 max-w-64 items-center gap-1.5 rounded-[7px] border border-border bg-background ps-2 pe-[3px] text-xs dark:border-white/12">
                   <QuoteIcon className="size-3 shrink-0 text-cite-ink" />
@@ -261,7 +267,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
                     onClick={event => {
                       if (editing?.index === at) { popover.current?.commit(); area.current?.focus(); return; }
                       popover.current?.commit();
-                      setEditing({ index: at, anchor: { ...anchorOf(event.currentTarget), range: ranges[at] }, fresh: false, above: true, opener: event.currentTarget });
+                      setEditing({ index: at, anchor: { ...anchorOf(event.currentTarget.closest('li') ?? event.currentTarget), range: ranges[at] }, fresh: false, above: true, opener: event.currentTarget });
                     }}
                     className={cn(CHIP_ACTION, editing?.index === at && 'bg-accent text-foreground dark:bg-white/9')}><PencilIcon className="size-3" /></button>
                   <button type="button" data-cite-action aria-label="Remove the citation" onClick={() => {

@@ -53,6 +53,9 @@ remember(gutter, 4);
 const citedComments = createProfile(home, 'cited-comments');
 seed(citedComments, TEAM.length, Date.now(), TEAM);
 remember(citedComments, 4);
+const follow = createProfile(home, 'follow');
+seed(follow, TEAM.length, Date.now(), TEAM);
+remember(follow, 4);
 const citeMarks = createProfile(home, 'cite-marks');
 seed(citeMarks, TEAM.length, Date.now(), TEAM);
 remember(citeMarks, 4);
@@ -1453,7 +1456,8 @@ test('what is selected in a reply, a report or a message is cited in the message
   assert.equal(messages.findLast(message => message.kind === 'user')?.text, sent);
   // A quote from the chat is its words: no message number on it, and one that fits is no button.
   assert.deepEqual(await page.locator('[data-cited]').allInnerTexts(), ['Started two agents. I\'ll tell you when they report.', 'Nothing is replayed twice']);
-  assert.deepEqual([await page.getByText(/^Memory · /).count(), await page.locator('[data-cited][role=button]').count(), await page.getByText('Citing 2').count()], [0, 0, 1]);
+  // Both have a place, so each goes to the message it quotes, and says so.
+  assert.deepEqual([await page.getByText(/^Memory · /).count(), await page.locator('[data-cited][title="Go to the message"]').count(), await page.getByText('Citing 2').count()], [0, 2, 1]);
   assert.ok(!(await page.locator('main').innerText()).includes('<cite'), 'the chat shows a citation as it is written');
   // The card's corner follows the bubble's: its radius and its gap to the bubble's edges make the bubble's radius.
   const corners = await page.locator('[data-cites]').last().evaluate(card => {
@@ -1498,7 +1502,7 @@ test('what is selected in a reply, a report or a message is cited in the message
   assert.equal(await draft(), '<cite>wait</cite>\n\n');
 });
 
-test('a reply, a report or a message of yours is cited whole by the button beside its Copy: all of its words, at its message, with the comment popover at the button', async () => {
+test('a reply, a report or a message of yours is cited whole by the button beside its Copy: all of its words, at its message, with the comment popover over its chip, quote and all', async () => {
   const page = await open('whole'), box = page.getByRole('textbox', { name: 'Message' }), commentBox = page.getByRole('textbox', { name: 'Comment on cited text' });
   const draft = async () => cited(await page.evaluate((): string => JSON.parse(localStorage.getItem('optchat-app-drafts') ?? '{}')['whole/main'] ?? '')).cites;
   const { messages } = await (await connect(server.url)).request('history', { profile: 'whole' });
@@ -1529,13 +1533,22 @@ test('a reply, a report or a message of yours is cited whole by the button besid
   await send('', 'Hold it.');
   [cites, id] = await last();
   assert.deepEqual(cites, [{ text: 'Hold it.', at: { id, n: 1 } }]);
-  // A reply: its whole answer, at the message it begins with, and the popover right under the button, with the keys in it.
-  const button = page.getByRole('button', { name: 'Cite reply' }).first();
+  // A reply: its whole answer, at the message it begins with. Nothing is marked to point at, so the popover opens over its new
+  // chip, as the chip's pencil opens it, with the quote in it and the keys in its box; it is still a fresh one: Esc takes it off.
+  const button = page.getByRole('button', { name: 'Cite reply' }).first(), dialog = page.getByRole('dialog', { name: 'Comment on citation' });
+  const chip = page.getByRole('list', { name: 'Cited in the message' }).getByRole('listitem').last();
   await button.click();
   await commentBox.waitFor();
-  const [pressed, popover] = [await button.boundingBox(), await page.getByRole('dialog', { name: 'Comment on citation' }).boundingBox()];
-  assert.ok(pressed && popover && popover.y >= pressed.y + pressed.height && popover.y - pressed.y - pressed.height < 16, 'the popover is not at the button');
+  const [over, popover] = [await chip.boundingBox(), await dialog.boundingBox()];
+  assert.ok(over && popover && popover.y + popover.height <= over.y && over.y - popover.y - popover.height < 16, 'the popover is not over the chip');
+  assert.ok(Math.abs(popover.x - over.x) < 2, 'the popover is not aligned with the chip');
+  assert.match(await dialog.innerText(), /^Done: the test waits ten seconds/);
+  assert.match(await dialog.innerText(), /cite & send/);
   assert.equal(await focused(page), 'Comment on cited text');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await draft(), []);
+  await button.click();
+  await commentBox.waitFor();
   await page.keyboard.press('Enter');
   assert.deepEqual(await draft(), [{ text: done, at: at('Done: the test') }]);
   // A report, as it is copied, with a comment.
@@ -1850,25 +1863,69 @@ test('in the memory view a line is cited whole by its button, and the words sele
   await box.press('Enter');
   await page.locator('[data-cited]').nth(3).waitFor();
   assert.equal(await page.getByRole('heading', { name: 'Memory view' }).count(), 0);
-  // Four quotes are cut at a line each: the line's, which is longer, unfolds on a click and folds again, and a short one is no
-  // button. Only the line of eight messages has its place on it, which opens the memory view at that line.
+  // Four quotes are cut at a line each, and each has a place, so each goes to what it quotes: no chevron, nothing to unfold.
+  // ⌘F at a match in the part of the line's quote that is cut off unfolds it all the same, and its chevron folds it again.
   const quotes = page.locator('[data-cited]'), line = quotes.first();
   assert.match(await line.innerText(), /^user: The shutdown test fails on Windows\./);
-  assert.deepEqual([await line.getAttribute('aria-expanded'), await quotes.nth(1).getAttribute('role')], ['false', null]);
-  await line.click();
-  assert.equal(await line.getAttribute('aria-expanded'), 'true');
-  await line.press('Enter');
-  assert.equal(await line.getAttribute('aria-expanded'), 'false');
-  // ⌘F at a match in the part of the quote that is cut off unfolds it.
+  assert.deepEqual([await line.getAttribute('aria-expanded'), await line.getAttribute('title'), await line.locator('svg').count()], [null, 'Show it in the memory view', 0]);
   await page.keyboard.press('ControlOrMeta+f');
   await page.keyboard.type('the first to edit');
   const count = Number((await page.getByRole('search', { name: 'Find in chat' }).locator('[aria-live]').getByText(/^\d+\/\d+$/).innerText()).split('/')[1]);
-  for (let step = 0; step < count && await line.getAttribute('aria-expanded') === 'false'; step++) await page.keyboard.press('Enter');
-  assert.equal(await line.getAttribute('aria-expanded'), 'true');
+  const fold = page.locator('[data-cites]').last().getByRole('button', { name: 'Show less' });
+  for (let step = 0; step < count && !await fold.count(); step++) await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
+  await fold.click();
+  assert.equal(await fold.count(), 0);
   assert.deepEqual(await page.getByText(/^Memory · /).allInnerTexts(), ['Memory · 0+8']);
   await page.getByRole('button', { name: 'Memory · 0+8' }).click();
   assert.equal(await page.locator('[data-found]').getByTitle('8 messages').innerText(), '8');
+});
+
+test('a quote in your message goes to what it quotes: the message in the chat, lit up, or the memory view; one with no place unfolds', async () => {
+  const page = await open('follow', { width: 1280, height: 560 }), box = page.getByRole('textbox', { name: 'Message' }), scroller = page.locator('main [tabindex="-1"]').first();
+  const { messages } = await (await connect(server.url)).request('history', { profile: 'follow' });
+  const id = (start: string) => messages.find(message => message.text.startsWith(start))!.i;
+  const asked = 'The shutdown test fails on Windows. Can you fix', tool = id('edit '), report = id('[ce3d516d');
+  await box.fill(`<cite zoom="${id(asked)}">fix the timeout</cite>\n<cite zoom="${report}">**T3 Code replays by sequence number.**</cite>\n<cite zoom="0+8">user: The shutdown test fails on Windows.</cite>\n<cite zoom="${tool}">edit test/pi.test.ts</cite>\n<cite>${'A reply cited while it ran, with no place in the log yet. '.repeat(3)}</cite>\n\nWhich of these?`);
+  await box.press('Enter');
+  await page.getByText('reply', { exact: true }).waitFor();
+  const quotes = page.locator('[data-cites]').last().locator('[data-cited]');
+  // What can be followed is a button that says where it goes, with no chevron; the one with no place unfolds, as before.
+  assert.deepEqual(await quotes.evaluateAll(all => all.map(quote => [quote.getAttribute('title'), quote.getAttribute('aria-expanded'), quote.querySelectorAll('svg').length])),
+    [['Go to the message', null, 0], ['Go to the message', null, 0], ['Show it in the memory view', null, 0], ['Go to the message', null, 0], ['Show the whole quote', 'false', 1]]);
+  const lit = () => page.evaluate(() => {
+    const [range] = [...CSS.highlights.get('jumped')?.values() ?? []];
+    const element = document.querySelector<HTMLElement>('[data-jumped]');
+    return { words: range instanceof Range ? range.toString() : undefined, at: element?.dataset.cite ?? element?.closest<HTMLElement>('[data-cite]')?.dataset.cite, how: element?.dataset.jumped };
+  });
+  const inSight = async (start: string) => page.locator('[data-cite]', { hasText: start }).first().evaluate((row, frame) => { const [a, b] = [row.getBoundingClientRect(), frame!.getBoundingClientRect()]; return a.bottom > b.top && a.top < b.bottom; }, await scroller.elementHandle());
+  // Your first message is at the top of the chat, out of sight: the chat goes there, and the words quoted in it are lit.
+  assert.equal(await inSight(asked), false);
+  await quotes.nth(0).click();
+  await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+  assert.deepEqual(await lit(), { words: 'fix the timeout', at: String(id(asked)), how: 'words' });
+  assert.equal(await inSight(asked), true);
+  // The light goes on its own.
+  await page.waitForFunction(() => !document.querySelector('[data-jumped]') && !CSS.highlights.has('jumped'), undefined, { timeout: 4000 });
+  // A report quoted as it is written (its Markdown) is not found in the words the page draws: the whole report is lit. Enter
+  // follows a quote as a click does.
+  await quotes.nth(1).press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+  assert.deepEqual(await lit(), { words: undefined, at: String(report), how: '' });
+  // The quote with no place unfolds and folds; the memory view is not opened for it.
+  await quotes.nth(4).click();
+  assert.equal(await quotes.nth(4).getAttribute('aria-expanded'), 'true');
+  await quotes.nth(4).click();
+  assert.equal(await quotes.nth(4).getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.getByRole('heading', { name: 'Memory view' }).count(), 0);
+  // A line of eight messages is in the memory view, pointed out there; so is a message the chat does not show (a tool call).
+  await quotes.nth(2).click();
+  assert.equal(await page.locator('[data-found]').getByTitle('8 messages').innerText(), '8');
+  await page.keyboard.press('Alt+m');
+  await page.locator('[data-cites]').last().locator('[data-cited]').nth(3).click();
+  await page.locator('[data-found]').waitFor();
+  assert.match(await page.locator('[data-found]').innerText(), /test\/pi\.test\.ts/);
+  await page.context().close();
 });
 
 test('a memory line says who said it by an icon in place of its tag, selected whole it is its words alone, and the pointer on it moves none of them', async () => {

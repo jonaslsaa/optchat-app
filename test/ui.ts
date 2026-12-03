@@ -661,7 +661,7 @@ test('Esc in the panel as a sheet goes back from an agent to the list, then clos
   assert.equal(await focused(page), 'Agents and GitHub');
 });
 
-test('⌘F in an agent\'s chat in the panel finds in that chat, with no way on to the memory; one bar is open at a time, Esc closes it before it goes back, and leaving the agent closes it', async () => {
+test('⌘F in an agent\'s chat in the panel finds in that chat, with no way on to the memory; one bar is open at a time, Esc closes it before it goes back, and leaving the agent closes it; an agent opened straight from another has the keys, for ⌘F and the menu\'s Find alike', async () => {
   const page = await open('agent-finds');
   await run(page);
   const inPanel = panel(page).getByRole('search', { name: 'Find in chat' }), inChat = page.getByRole('main').getByRole('search', { name: 'Find in chat' });
@@ -707,6 +707,27 @@ test('⌘F in an agent\'s chat in the panel finds in that chat, with no way on t
   await agent(page, 'Draft the release notes').click();
   await back(page).waitFor();
   assert.deepEqual([await bars(), await page.evaluate(() => CSS.highlights.size)], [0, 0]);
+  // Straight from one agent to another, by the line under the call that started it in the main chat: the way back has the
+  // focus again, so ⌘F at once finds in the agent now open, and so does the menu bar's Find while the keys are the panel's.
+  await page.getByRole('list', { name: 'The agents it started' }).getByRole('button', { name: /Run the shutdown test on Windows/ }).click();
+  await panel(page).getByRole('heading', { name: 'Run the shutdown test on Windows' }).waitFor();
+  await panel(page).getByText('ten-second grace', { exact: false }).first().waitFor();
+  assert.equal(await focused(page), 'Back to the lists');
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('grace');
+  await inPanel.locator('[aria-live]').getByText(/^[1-9]\d*\/\d+$/).waitFor({ timeout: 3000 });
+  assert.deepEqual([await bars(), await marks()], [1, ['ASIDE']]);
+  await page.keyboard.press('Escape');
+  await inPanel.waitFor({ state: 'detached' });
+  const menuFind = () => page.evaluate(() => { dispatchEvent(new CustomEvent('optchat-menu', { detail: 'find' })); });
+  await menuFind();
+  await inPanel.waitFor({ timeout: 3000 });
+  assert.deepEqual([await focused(page), await bars()], ['Find in chat', 1]);
+  // From the main chat the menu's Find is the main chat's, and the panel's bar closes.
+  await page.getByText('Started two agents.').click();
+  await menuFind();
+  await inChat.waitFor({ timeout: 3000 });
+  assert.equal(await bars(), 1);
   // As a sheet over a narrow chat, Esc in the bar closes the bar, and neither the agent's chat nor the sheet.
   const narrow = await open('agent-finds', NARROW);
   await narrow.getByRole('button', { name: 'Agents and GitHub' }).click();

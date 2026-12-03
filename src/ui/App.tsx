@@ -9,7 +9,7 @@ import type { CiteAnchor } from './Cite.tsx';
 import { Composer } from './Composer.tsx';
 import { CutOff, Stale } from './CutOff.tsx';
 import type { MenuAction } from '../menu.ts';
-import { label, useMenu, useOverlay, useShortcuts } from './keys.ts';
+import { keysOf, label, useMenu, useOverlay, useShortcuts } from './keys.ts';
 import { InWindow } from './Markdown.tsx';
 import { MemoryView } from './Memory.tsx';
 import { NO_TREE } from './memory.ts';
@@ -95,7 +95,10 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   }), [profile, ids, own, wide]);
   // The menu bar runs the same, from wherever the focus is. The panel as a sheet lies over all of it, and is closed first.
   const sheet = !useMedia(BESIDE), under = (run: () => void) => () => { if (sheet) setPanel(undefined); run(); };
-  useImperativeHandle(ref, () => ({ newWindow: under(newWindow), sidebar: under(toggle), memory: under(remember), find: under(find), search: under(search) }));
+  // Its Find is the panel's while the keys are, with an agent's chat open there.
+  const agentChat = useRef<ComponentRef<typeof Timeline>>(null);
+  const findHere = () => keysOf(document.activeElement) === 'panel' && agentChat.current ? agentChat.current.find() : under(find)();
+  useImperativeHandle(ref, () => ({ newWindow: under(newWindow), sidebar: under(toggle), memory: under(remember), find: findHere, search: under(search) }));
   // What of the main chat says its agents changed: its Pi started or stopped, an agent was started or ended, a report came.
   const pulse = [window?.status, live.status.optchat, live.messages.length, log?.total].join(' ');
   // What says a turn of it began or ended, for what reads the whole log: that is too much to do at every message.
@@ -167,7 +170,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
           {fresh && !memory && <div className="flex-[1.6]" />}
         </Fragment>
       </main>
-      {panel && !own && <Panel state={state} profile={profile} shown={panel} pulse={pulse} turn={turn} outside={window.outside !== undefined} onShow={setPanel} />}
+      {panel && !own && <Panel state={state} profile={profile} shown={panel} pulse={pulse} turn={turn} outside={window.outside !== undefined} chat={agentChat} onShow={setPanel} />}
     </div></InWindow>
   );
 }

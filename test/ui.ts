@@ -659,7 +659,7 @@ test('a / further on in a message, or in one that cites, lists only skills; each
   // At once, before Pi has it, the skill is its chip: the window's Pi listed it.
   await bubble.locator('[data-cites]').waitFor();
   assert.equal(await bubble.locator('p').last().innerText(), 'sol-loop this once more');
-  await bubble.getByRole('button', { name: 'sol-loop' }).waitFor();
+  await bubble.getByRole('button', { name: 'sol-loop', exact: true }).waitFor();
   assert.equal(await bubble.locator('p').last().innerText(), 'sol-loop this once more');
   // Sent in a run, it waits as pi-optchat sends it, by its chips, and its file opens there too; Esc in that is not the chat's.
   await stop(page).waitFor({ state: 'detached' });

@@ -1,6 +1,7 @@
 import { RefreshCwIcon, XIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Usage } from '../protocol.ts';
+import { Mark } from './Mark.tsx';
 import { Page, Section } from './Settings.tsx';
 import { app, mainOf, profileName, type State } from './store.ts';
 import { Button, Choice, cn } from './ui.tsx';
@@ -8,7 +9,7 @@ import { breakdown, chart, dollars, headline, limits, short } from './usage.ts';
 
 /** The usage page, in place of the chat as the settings are: what the profile in front used in a range, from pi-optchat's
  * ledger ([ui.md](../../docs/ui.md#usage)). The layout is T3 Code's usage page (its totals, its share bar and its table),
- * without its providers, its prices and its limits. */
+ * without its providers and its prices; its limits are Claude's alone, with the percent left as T3 Code shows it. */
 
 /** A figure with what it is over it, as in T3 Code's totals. */
 const Metric = ({ label, value, more }: { label: string; value: string; more?: string }) => (
@@ -91,23 +92,31 @@ function Table({ rows }: { rows: Rows }) {
     </table>
   );
 }
-/** How much of the subscription is used, whatever the period: a bar for each window its provider counts in, and in plain
- * words what cannot be missed (extra usage, a limit that is reached, a request that was refused). The count is the one that
- * came with the latest answer, so it says how old it is, by a clock of the page's own: nothing is asked for it. */
+/** How much of the Claude subscription is left, whatever the period: a bar for each window it is counted in, filled to what
+ * is left in Claude's own orange, with when it resets, and in plain words what cannot be missed (extra usage, a limit that is
+ * reached, a request that was refused). Only Anthropic reports limits, so the section is Claude's by name and mark. The count
+ * is the one that came with the latest answer, so it says how old it is, by a clock of the page's own: nothing is asked for it. */
 function Limits({ saved }: { saved: Usage['limits'] }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
-  if (!saved) return <Section title="Limits"><p className="text-muted-foreground text-sm">No data yet. Only an Anthropic subscription reports its limits (pi-optchat 0.11.15 or newer).</p></Section>;
+  const title = <span className="flex items-center gap-1.5"><Mark provider="anthropic" className="size-3.5" />Claude limits</span>;
+  if (!saved) return <Section title={title}><p className="text-muted-foreground text-sm">No data yet. Only a Claude subscription reports its limits (pi-optchat 0.11.15 or newer).</p></Section>;
   const { rows, notes, age } = limits(saved, now);
   return (
-    <Section title="Limits" hint={age}>
+    <Section title={title} hint={age}>
       {notes.map(note => <p key={note} role="status" className="mb-3 rounded-md bg-warning-surface px-3 py-2 text-sm text-warning-foreground">{note}</p>)}
       <ul className="flex flex-col gap-3">
         {rows.map(row => (
           <li key={row.window}>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm"><span>{row.name}</span><span className="text-muted-foreground text-xs tabular-nums">{row.text}</span></div>
-            <div aria-hidden="true" className="mt-1.5 h-2 overflow-hidden rounded-full bg-foreground/10">
-              <div className={cn('h-full rounded-full', row.reached || row.used >= 1 ? 'bg-destructive' : row.used >= 0.8 ? 'bg-warning' : 'bg-foreground/60')} style={{ width: `${Math.min(100, row.percent ?? 0)}%` }} />
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+              <span>{row.name}</span>
+              <span className="text-muted-foreground text-xs tabular-nums">
+                {row.left && <><span className={cn('font-medium text-foreground text-sm', row.out === 'extra' && 'text-warning-foreground', row.out === 'reached' && 'text-error-foreground')}>{row.left}</span> · </>}{row.text}
+              </span>
+            </div>
+            {/* A window that began again since is not counted: its bar is the track alone. */}
+            <div aria-hidden="true" className={cn('mt-1.5 h-2 overflow-hidden rounded-full bg-foreground/10', row.out === 'extra' && 'bg-warning/25', row.out === 'reached' && 'bg-destructive/20')}>
+              {row.fill !== undefined && <div className="h-full rounded-full bg-[#d97757]" style={{ width: `${row.fill}%` }} />}
             </div>
           </li>
         ))}

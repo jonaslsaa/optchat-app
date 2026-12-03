@@ -409,11 +409,12 @@ export function spend(directory: string, now: number, days = 10) {
 }
 
 /** A subscription's limits as pi-optchat saves them (`limits.json`): counted `ago` before `now`, with the five hours ending
- * some three hours after that and the week some four days after. A window used up is reached. */
-export function limited(directory: string, now: number, { five, week, ago = 3 * 60_000, overage = false, refused }: { five: number; week: number; ago?: number; overage?: boolean; refused?: number }) {
+ * some three hours after that and the week some four days after, and the monthly `spend` of extra usage at the new year.
+ * Only the windows given are counted, as an account on a spending cap alone has only the monthly spend. A window used up is
+ * reached. */
+export function limited(directory: string, now: number, { five, week, spend, ago = 3 * 60_000, overage = false, refused }: { five?: number; week?: number; spend?: number; ago?: number; overage?: boolean; refused?: number }) {
   const at = now - ago, date = (time: number) => new Date(time).toISOString();
-  writeFileSync(join(directory, 'limits.json'), JSON.stringify({ at: date(at), overage, ...refused !== undefined && { refused: date(now - refused) }, limits: [
-    { window: '5h', used: five, resets: date(at + 178 * 60_000), reached: five >= 1 },
-    { window: '7d', used: week, resets: date(at + 86 * 3600_000), reached: week >= 1 },
-  ] }));
+  const windows = [['5h', five, at + 178 * 60_000], ['7d', week, at + 86 * 3600_000], ['overage', spend, Date.parse('2027-01-01T00:00:00.000Z')]] as const;
+  writeFileSync(join(directory, 'limits.json'), JSON.stringify({ at: date(at), overage, ...refused !== undefined && { refused: date(now - refused) },
+    limits: windows.flatMap(([window, used, resets]) => used === undefined ? [] : [{ window, used, resets: date(resets), reached: used >= 1 }]) }));
 }

@@ -102,13 +102,15 @@ seed(createProfile(home, 'skills-anywhere'), 1, NOW, SKILLS_ANYWHERE);
 const together = createProfile(home, 'grouped');
 seed(together, 1, NOW, GROUPED);
 grouped(together, NOW);
-// The subscription's limits as they were with the latest answer: well within them, past the five hours and on extra usage,
-// a request refused a moment ago, and a count from before the five hours began again. `empty` has none.
+// The subscription's limits as they were with the latest answer: well within them, past the five hours and on extra usage
+// (with its monthly spend), a request refused a moment ago, a count from before the five hours began again, and an account on
+// a monthly spending cap alone (`files`). `empty` has none.
 limited(long, NOW, { five: 0.62, week: 0.18 });
-limited(join(home, 'profiles', 'notes'), NOW, { five: 1.01, week: 0.4, overage: true });
+limited(join(home, 'profiles', 'notes'), NOW, { five: 1.01, week: 0.4, spend: 0.23, overage: true });
 limited(join(home, 'profiles', 'work'), NOW, { five: 0.98, week: 0.71, ago: 4 * 60_000, refused: 60_000 });
 limited(join(home, 'profiles', 'links'), NOW, { five: 0.35, week: 0.52, ago: 6 * 3600_000 });
 seed(createProfile(home, 'files'), 1, NOW, NAMED);
+limited(join(home, 'profiles', 'files'), NOW, { spend: 0.06, overage: true });
 // A reply whose work read a screenshot: the picture is the narrow chat's, once it is taken.
 const seen = createProfile(home, 'seen');
 seed(seen, 1, NOW, SEEN);
@@ -513,7 +515,7 @@ async function pictures(browser: Browser, control: Client) {
   }
 
   // What a profile used, under its subscription's limits: today's, the week's (light, dark, narrow), a profile that has used
-  // nothing and has no limits saved, and a ledger with a line that cannot be read.
+  // nothing and has no limits saved, a ledger with a line that cannot be read, and an account on a monthly spending cap alone, and with that cap reached.
   const usage = async (profile: string, options?: Parameters<typeof open>[1], range?: string) => {
     const page = await open([profile], options);
     await page.getByRole('button', { name: 'Usage' }).click();
@@ -531,6 +533,11 @@ async function pictures(browser: Browser, control: Client) {
   await shot(await usage('notes', { dark: true, width: 420, height: 700 }), '79-usage-extra-dark-narrow');
   await shot(await usage('work', { height: 700 }), '80-usage-refused');
   await shot(await usage('links', { height: 700 }), '81-usage-limits-old');
+  await shot(await usage('files', { height: 520 }), '81b-usage-monthly-spend');
+  await shot(await usage('files', { dark: true, height: 520 }), '81c-usage-monthly-spend-dark');
+  // The month's spend used up as well as the five hours: nothing is left to run on, so both are only reached.
+  limited(join(home, 'profiles', 'files'), NOW, { five: 1.01, week: 0.4, spend: 1, overage: true });
+  await shot(await usage('files', { height: 600 }), '81d-usage-monthly-spend-reached');
 
   // Talking to an agent, under its chat. A message is worth a Pi: the app's own is started on the chat for the first one, and
   // its agents are at work with it. One at work keeps the message until it reads it.

@@ -1064,7 +1064,7 @@ async function pictures(browser: Browser, control: Client) {
     await asked.request('setup', { fresh: true }); // The setup's "Check again", as after a pull.
     for (const [name, dark] of [['230-older-pi-at-work', false], ['231-older-pi-at-work-dark', true]] as const) {
       const page = await open(['work'], { at: behind.page, dark });
-      await page.getByRole('button', { name: 'Restart the Pi of work' }).waitFor();
+      await page.getByRole('button', { name: 'Restart Pi' }).waitFor();
       await shot(page, name);
     }
   } finally { asked.close(); await behind.close(); }

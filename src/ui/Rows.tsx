@@ -5,7 +5,7 @@ import { working as agentWorks } from '../agent.ts';
 import type { Agent, WindowState } from '../protocol.ts';
 import { among, doing, named, stood } from './agents.ts';
 import { CiteButton, CiteGroup, SkillChip, type CiteMessage } from './Cite.tsx';
-import { asTyped, written, type Place } from './cite.ts';
+import { asTyped, written, type Cite, type Place } from './cite.ts';
 import { Markdown } from './Markdown.tsx';
 import { act, started, thoughtLine, took, worked, type Part, type Step, type Thinking, type Tool } from './transcript.ts';
 import { Button, cn, CopyButton, Spinner, StatusDot } from './ui.tsx';
@@ -48,9 +48,10 @@ const source = (profile: string, image: string) => image.startsWith('data:') ? i
  * corners follow the bubble's 16px ones (16 = 10 + 6). Images with words keep to the words' 12px edge, and their corners to
  * 4px (16 = 4 + 12). A message that only cites is its card, which the bubble hugs. */
 const BLEED = '-mx-1.5 first:-mt-1.5 last:-mb-1.5';
-/** Your message: a bubble on the right, with the images you sent. Where it can be cited (`onCite`), it is cited as what you
- * wrote (`written`): what it cites itself the agent finds where the citation sends it. */
-export const UserRow = memo(function UserRow({ part, profile, onPlace, onCite }: { part: Of<'user'>; profile: string; onPlace?: (at: Place) => void; onCite?: CiteMessage }) {
+/** Your message: a bubble on the right, with the images you sent, and what it cites, whose quotes go to what they quote
+ * (`onFollow`). Where it can be cited (`onCite`), it is cited as what you wrote (`written`): what it cites itself the agent
+ * finds where the citation sends it. */
+export const UserRow = memo(function UserRow({ part, profile, onPlace, onFollow, onCite }: { part: Of<'user'>; profile: string; onPlace?: (at: Place) => void; onFollow?: (cite: Cite) => void; onCite?: CiteMessage }) {
   // The message as it was sent: copied, it is pasted into the box as it was, with what it cites and the skill as it was typed.
   const sent = asTyped(part), typed = written(part), alone = !part.text && !part.skill && part.cites.length === 0;
   return (
@@ -58,7 +59,7 @@ export const UserRow = memo(function UserRow({ part, profile, onPlace, onCite }:
       <div data-gallery="" className="relative min-w-0 max-w-[80%] rounded-2xl bg-message p-3 text-message-foreground">
         {part.images.length > 0 && <div className={cn(alone ? BLEED : 'mb-2', 'flex flex-wrap gap-2')}>{part.images.map((image, at) => <Picture key={at} src={source(profile, image)} className={cn('max-h-48', alone ? 'rounded-[10px]' : 'rounded-sm')} />)}</div>}
         {part.skill && <SkillChip skill={part.skill} className={cn((part.text || part.cites.length > 0) && 'mb-1')} />}
-        {part.cites.length > 0 && <CiteGroup cites={part.cites} onOpen={onPlace} className={cn(BLEED, part.text && 'mb-2')} />}
+        {part.cites.length > 0 && <CiteGroup cites={part.cites} onOpen={onPlace} onFollow={onFollow} className={cn(BLEED, part.text && 'mb-2')} />}
         {part.text && <Clamp text={part.text} lines={12}><p data-cite={part.key} className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{part.text}</p></Clamp>}
       </div>
       <div className="flex max-w-[80%] items-center gap-1.5 pe-1 opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">{sent && <CopyButton text={sent} label="Copy message" />}{onCite && typed && <CiteButton label="Cite message" onCite={anchor => onCite(typed, { id: part.key, n: 1 }, anchor)} />}<Time date={part.date} /></div>

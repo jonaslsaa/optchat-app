@@ -704,8 +704,8 @@ async function pictures(browser: Browser, control: Client) {
   await citing.getByText('reply', { exact: true }).waitFor();
   await shot(citing, '151-cited-message');
   await shot(await open(['cites'], { dark: true }), '152-cited-message-dark');
-  // A reply, a report and a message of yours cited whole: the button beside Copy under the pointer, the comment popover at it,
-  // and the message that cites a report whole once it is sent; light and dark.
+  // A reply, a report and a message of yours cited whole: the button beside Copy under the pointer, the comment popover over
+  // its chip, the message that cites a report whole once it is sent, and the report lit up from its quote; light and dark.
   for (const dark of [true, false]) {
     const whole = await open(['cite-whole'], { dark }), suffix = dark ? '-dark' : '';
     await shot(whole, `300-cite-whole-reply${suffix}`, whole.getByRole('button', { name: 'Cite reply' }).first());
@@ -719,11 +719,19 @@ async function pictures(browser: Browser, control: Client) {
     await say(whole, 'Check this against ours.');
     await whole.getByText('reply', { exact: true }).waitFor();
     await shot(whole, '303-cite-whole-sent');
-    await shot(await open(['cite-whole'], { dark: true }), '303-cite-whole-sent-dark');
+    const night = await open(['cite-whole'], { dark: true });
+    await shot(night, '303-cite-whole-sent-dark');
+    // A click on its quote goes to the report: its Markdown is not the words the page draws, so all of it is lit.
+    for (const [page, name] of [[whole, '304-cite-whole-followed'], [night, '304-cite-whole-followed-dark']] as const) {
+      await page.locator('[data-cited][role=button]').last().click();
+      await page.locator('[data-jumped]').waitFor();
+      await shot(page, name);
+    }
   }
   await shot(await open(['cites'], { width: 420, height: 800 }), '153-cited-message-narrow');
-  // A message that is only a long quote with a comment: the bubble hugs its card, the quote is cut at two lines, and a click
-  // unfolds it; the same cited while the agent runs, waiting under the chat.
+  // A message that is only a long quote with a comment: the bubble hugs its card, and the quote is cut at two lines; a click on
+  // it goes to the report it quotes, lit up there with the words it quotes (light and dark); the same cited while the agent
+  // runs, waiting under the chat.
   await citing.locator('[data-cite] p', { hasText: 'replays by sequence number' }).first().click({ clickCount: 3 });
   await cite.click();
   await commentBox.waitFor();
@@ -731,8 +739,13 @@ async function pictures(browser: Browser, control: Client) {
   await citing.keyboard.press('ControlOrMeta+Enter');
   await citing.getByText('reply', { exact: true }).nth(1).waitFor();
   await shot(citing, '283-cited-alone');
-  await citing.locator('[data-cited][role=button]').last().click();
-  await shot(citing, '284-cited-unfolded');
+  const follow = async (page: Page, name: string) => {
+    await page.locator('[data-cited][role=button]').last().click();
+    await page.locator('[data-jumped]').waitFor();
+    await shot(page, name);
+  };
+  await follow(citing, '284-cited-followed');
+  await follow(await open(['cites'], { dark: true }), '284-cited-followed-dark');
   await say(citing, 'wait');
   await citing.getByRole('button', { name: 'Stop the agent' }).waitFor();
   await citing.locator('[data-cite] li', { hasText: 'Nothing is replayed twice' }).first().click({ clickCount: 3 });

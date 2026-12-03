@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { cite, citing, whole } from '../src/ui/cite.ts';
 import type { Message, PiRecord } from '../src/protocol.ts';
-import { act, apply, chat, closed, failure, idle, logged, merged, news, paced, parts, plainly, quiet, recalled, reported, replay, spoken, stopped, thinking, thoughtLine, took, without, worked, LAG, type Item, type PiMessage, type Tool } from '../src/ui/transcript.ts';
+import { act, apply, chat, closed, failure, idle, logged, merged, news, paced, parts, plainly, quiet, quoting, recalled, reported, replay, spoken, stopped, thinking, thoughtLine, took, without, worked, LAG, type Item, type PiMessage, type Tool } from '../src/ui/transcript.ts';
 
 const T = Date.UTC(2026, 0, 1), at = (seconds: number) => new Date(T + seconds * 1000).toISOString();
 const user = (seconds: number, text: string): PiMessage => ({ role: 'user', timestamp: T + seconds * 1000, content: [{ type: 'text', text }] });
@@ -215,6 +215,17 @@ test('the reports of one spawn that arrive together are each one report, without
   const start = [entry(0, 'tool', 0, 'spawn {"tasks":[{"title":"Why it flakes","task":"Look."},{"title":"Retries","task":"Read."}]}'), entry(1, 'echo', 1, 'spawn: Started: 1a2b3c4d, 5e6f7a8b. Reports will arrive automatically.')];
   const both = parts(logged([...start, entry(2, 'work', 2, `${report('1a2b3c4d', 'A timer.', '1a2b3c4d')}\n\n${report('5e6f7a8b · Own title', 'Capped.', '5e6f7a8b')}`)]));
   assert.deepEqual(both.at(-1)?.type === 'work' && both.at(-1), { key: 2, type: 'work', date: at(2), items: both.at(-1)?.items, reports: [{ agent: '1a2b3c4d', title: 'Why it flakes', body: 'A timer.' }, { agent: '5e6f7a8b', title: 'Own title', body: 'Capped.' }] });
+});
+
+test('a report cited whole is told from the others of its message by how it is copied, whole or cut', () => {
+  const reports = [{ body: '**Security review.** One HIGH.' }, { body: '**Round-2 review.** No blockers.' }, { body: 'Task error: 503 Service Unavailable' }, { body: '**Round-2 review.** No blockers.' }];
+  assert.deepEqual(quoting(reports.slice(0, 3), '**Round-2 review.** No blockers.'), [1]);
+  // As it is copied: the page's words for how it ended over what the agent wrote.
+  assert.deepEqual(quoting(reports, 'Failed.\n\n503 Service Unavailable'), [2]);
+  assert.deepEqual(quoting(reports, '**Security review.** O…'), [0]);
+  // Two that say the same are both it; words selected in one are none of them.
+  assert.deepEqual(quoting(reports, '**Round-2 review.** No blockers.'), [1, 3]);
+  assert.deepEqual(quoting(reports, 'No blockers.'), []);
 });
 
 test('a stopped, deleted or failed report is said to you in a few words, and what the agent last wrote', () => {

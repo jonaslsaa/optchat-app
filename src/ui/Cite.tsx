@@ -103,11 +103,12 @@ export function useMarks(ranges: readonly (Range | undefined)[], onOpen: (index:
 }
 
 const KEY = 'h-4 min-w-4 text-2xs';
-/** Where the comment popover sits on screen: under `anchor` (or over it if `above`, or when there is no room below), aligned to
- * its right edge and clamped inside the viewport with a small margin. */
+/** Where the comment popover sits on screen: under `anchor` (or over it if `above`, or when there is no room below), clamped
+ * inside the viewport with a small margin. Under words it is aligned to their right edge, where the Cite button stood; over a
+ * chip in the composer to the chip's left edge, so it stays over the composer. */
 function placePopover(anchor: CiteAnchor, width: number, height: number, above: boolean) {
   const gap = 6, edge = 12, maxLeft = Math.max(edge, innerWidth - width - edge);
-  const left = Math.min(Math.max(anchor.right - width, edge), maxLeft);
+  const left = Math.min(Math.max(above ? anchor.left : anchor.right - width, edge), maxLeft);
   const below = anchor.bottom + gap, over = anchor.top - height - gap;
   const fitsBelow = below + height <= innerHeight - edge, fitsAbove = over >= edge;
   const top = above ? (fitsAbove ? over : fitsBelow ? below : Math.max(edge, over))
@@ -240,10 +241,13 @@ export function CiteCommentPopover({ item, anchor, above = false, showQuote = fa
   );
 }
 
-/** One citation in a message: its words beside the blue bar, cut at `lines` and unfolded by a click only when they are cut (find
- * in the chat unfolds them too, `beforematch`, when what it found is in the part cut off), the place where a number says
- * something (`placed`), which opens the memory view there, and your comment under it. */
-function Cited({ cite, lines, under, onOpen }: { cite: Cite; lines: 1 | 2; under?: 'head' | 'cite'; onOpen?: (at: Place) => void }) {
+/** One citation in a message: its words beside the blue bar, cut at `lines`, the place where a number says something
+ * (`placed`), which opens the memory view there, and your comment under it. A click on the words goes to what they quote
+ * (`onFollow`), where the citation has a place: the message in the chat, lit up, or the memory view there. One without a place
+ * (a reply cited while it ran, a connected window's words), or that goes nowhere from where it is (a message waiting in a
+ * queue), unfolds instead, when it is cut. Find in the chat unfolds a quote too (`beforematch`), when what it found is in the
+ * part cut off, and the chevron folds it again. */
+function Cited({ cite, lines, under, onOpen, onFollow }: { cite: Cite; lines: 1 | 2; under?: 'head' | 'cite'; onOpen?: (at: Place) => void; onFollow?: (cite: Cite) => void }) {
   const [open, setOpen] = useState(false), [cut, setCut] = useState(false), words = useRef<HTMLSpanElement>(null), at = placed(cite);
   useLayoutEffect(() => {
     const element = words.current;
@@ -254,23 +258,32 @@ function Cited({ cite, lines, under, onOpen }: { cite: Cite; lines: 1 | 2; under
     observer.observe(element);
     return () => observer.disconnect();
   }, [open, cite.text, lines]);
-  const folds = cut || open, toggle = () => { if (!getSelection()?.toString()) setOpen(!open); };
+  const goes = cite.at && onFollow, folds = !goes && (cut || open), pressable = goes || folds;
+  // A click that ends a selection of the words is no click on them.
+  const press = () => { if (getSelection()?.toString()) return; if (goes) onFollow(cite); else setOpen(!open); };
   const place = at && (onOpen
     ? <button type="button" data-no-find title="Show it in the memory view" onClick={() => onOpen(at)} className="flex items-center gap-1 rounded-sm text-muted-foreground text-xs tabular-nums outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70"><HistoryIcon className="size-3 text-cite-ink" />Memory · {named(at)}</button>
     : <span data-no-find className="flex items-center gap-1 text-muted-foreground text-xs tabular-nums"><HistoryIcon className="size-3 text-cite-ink" />Memory · {named(at)}</span>);
   return (
     <div className={cn('px-3 py-2', under === 'head' && 'pt-1.5', under === 'cite' && 'shadow-[inset_0_1px_0_var(--cite-line)]')}>
       {cite.text ? (
-        <div data-cited role={folds ? 'button' : undefined} tabIndex={folds ? 0 : undefined} aria-expanded={folds ? open : undefined} title={folds ? open ? 'Show less' : 'Show the whole quote' : undefined}
-          onClick={folds ? toggle : undefined} onKeyDown={folds ? event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen(!open); } } : undefined}
-          className={cn('relative border-primary border-s-2 ps-2.5 text-[0.8125rem] text-muted-foreground leading-normal', folds && 'cursor-pointer pe-4.5 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70')}>
-          <span ref={element => {
-            words.current = element;
-            const found = () => flushSync(() => setOpen(true));
-            element?.addEventListener('beforematch', found);
-            return () => element?.removeEventListener('beforematch', found);
-          }} data-clamp={cut && !open ? 'lines' : undefined} className={cn('whitespace-pre-wrap [overflow-wrap:anywhere]', open ? 'block' : lines === 1 ? 'line-clamp-1' : 'line-clamp-2')}>{cite.text}</span>
-          {folds && <ChevronDownIcon aria-hidden className={cn('absolute end-0 bottom-1 size-3 transition-transform duration-150', open && 'rotate-180')} />}
+        <div className="relative">
+          <div data-cited role={pressable ? 'button' : undefined} tabIndex={pressable ? 0 : undefined} aria-expanded={folds ? open : undefined}
+            title={goes ? cite.at!.n === 1 ? 'Go to the message' : 'Show it in the memory view' : folds ? open ? 'Show less' : 'Show the whole quote' : undefined}
+            onClick={pressable ? press : undefined} onKeyDown={pressable ? event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (goes) onFollow(cite); else setOpen(!open); } } : undefined}
+            className={cn('border-primary border-s-2 ps-2.5 text-[0.8125rem] text-muted-foreground leading-normal', pressable && 'cursor-pointer outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70', (folds || goes && open) && 'pe-4.5')}>
+            <span ref={element => {
+              words.current = element;
+              const found = () => flushSync(() => setOpen(true));
+              element?.addEventListener('beforematch', found);
+              return () => element?.removeEventListener('beforematch', found);
+            }} data-clamp={cut && !open ? 'lines' : undefined} className={cn('whitespace-pre-wrap [overflow-wrap:anywhere]', open ? 'block' : lines === 1 ? 'line-clamp-1' : 'line-clamp-2')}>{cite.text}</span>
+            {folds && <ChevronDownIcon aria-hidden className={cn('absolute end-0 bottom-1 size-3 transition-transform duration-150', open && 'rotate-180')} />}
+          </div>
+          {goes && open && (
+            <button type="button" data-no-find aria-label="Show less" title="Show less" onClick={() => setOpen(false)}
+              className="absolute end-0 bottom-0.5 flex rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70"><ChevronDownIcon aria-hidden className="size-3 rotate-180" /></button>
+          )}
         </div>
       ) : at && <div className="border-primary border-s-2 py-px ps-2.5">{place}</div>}
       {cite.text && place && <div className="mt-1 ms-3">{place}</div>}
@@ -280,13 +293,13 @@ function Cited({ cite, lines, under, onOpen }: { cite: Cite; lines: 1 | 2; under
 }
 /** What a message cites, as one card at the top of it: made like the chip it was in the composer (the page's surface, a hairline,
  * squarer corners), a quote each, and over several of them a quiet line that says how many. One that waits in a queue is not
- * the chat's yet: its card is see-through, and its places open nothing. */
-export function CiteGroup({ cites, onOpen, queued = false, className }: { cites: readonly Cite[]; onOpen?: (at: Place) => void; queued?: boolean; className?: string }) {
+ * the chat's yet: its card is see-through, and its quotes and places go nowhere. */
+export function CiteGroup({ cites, onOpen, onFollow, queued = false, className }: { cites: readonly Cite[]; onOpen?: (at: Place) => void; onFollow?: (cite: Cite) => void; queued?: boolean; className?: string }) {
   const many = cites.length > 1;
   return (
     <div data-cites className={cn('min-w-0 text-start shadow-[inset_0_0_0_1px_var(--cite-line)] rounded-[10px]', queued ? 'bg-transparent' : 'bg-cite-card', className)}>
       {many && <p data-no-find className="flex items-center gap-1.5 px-3 pt-2 font-medium text-muted-foreground text-xs leading-snug"><QuoteIcon className="size-3 text-cite-ink" />Citing {cites.length}</p>}
-      {cites.map((cite, at) => <Cited key={`${at}:${cite.text}`} cite={cite} lines={many ? 1 : 2} under={at ? 'cite' : many ? 'head' : undefined} onOpen={queued ? undefined : onOpen} />)}
+      {cites.map((cite, at) => <Cited key={`${at}:${cite.text}`} cite={cite} lines={many ? 1 : 2} under={at ? 'cite' : many ? 'head' : undefined} onOpen={queued ? undefined : onOpen} onFollow={queued ? undefined : onFollow} />)}
     </div>
   );
 }

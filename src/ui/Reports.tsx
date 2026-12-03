@@ -8,7 +8,7 @@ import { CiteButton, type CiteMessage } from './Cite.tsx';
 import { Markdown } from './Markdown.tsx';
 import { AgentsInChat, Clamp, Mark, Time, Took, TONES } from './Rows.tsx';
 import { app } from './store.ts';
-import { plainly, type Part, type Report } from './transcript.ts';
+import { copied, plainly, type Part, type Report } from './transcript.ts';
 import { cn, CopyButton } from './ui.tsx';
 
 /** What OptChat itself puts in the chat: the reports of subagents. One report is a card named by the title its agent was started
@@ -31,7 +31,7 @@ function shown(report: Report, agents: readonly Agent[]): Shown {
   const from = report.agent === undefined ? undefined : agents.find(agent => agent.id === report.agent && !working(agent) && agent.headline === headline);
   return {
     ...report, ...said, from, state: from?.state ?? said.ended,
-    name: report.title ?? (report.agent ? `Report from ${report.agent}` : 'Report'), copy: [said.lead, said.text].filter(Boolean).join('\n\n'),
+    name: report.title ?? (report.agent ? `Report from ${report.agent}` : 'Report'), copy: copied(report.body),
   };
 }
 
@@ -75,13 +75,16 @@ function State({ report: { state } }: { report: Shown }) {
   return <><span>·</span><span className={cn(tone && TONES[tone])}>{word}</span></>;
 }
 /** The report's words, cut short when long (`short`: shorter, where there are many). Its `lead` is the page's few words for how it
- * ended; the rest is the agent's, and is cited as the report's entry in the log (`at`). */
-function Body({ report: { lead, text, state }, at, short = false }: { report: Shown; at: number; short?: boolean }) {
+ * ended; the rest is the agent's, and is cited as the report's entry in the log (`at`). Both are cited as the report, so both are
+ * where a quote of it is followed to. The reports of one message share its place, and each says which of them it is (`index`,
+ * `data-report`), so a quote of one is followed to it and not to the first. */
+function Body({ report: { lead, text, state }, at, index, short = false }: { report: Shown; at: number; index?: number; short?: boolean }) {
+  if (!lead && !text) return null;
   return (
-    <>
+    <div data-cite={at} data-report={index}>
       {lead && <p className={cn('text-sm leading-relaxed', text && 'mb-1', state === 'failed' ? 'text-destructive-foreground' : 'text-muted-foreground')}>{lead}</p>}
-      {text && <div data-cite={at}><Clamp text={text} lines={short ? 9 : 14} short={short}><Markdown text={text} className={cn(lead && state !== 'failed' && 'text-muted-foreground')} /></Clamp></div>}
-    </>
+      {text && <Clamp text={text} lines={short ? 9 : 14} short={short}><Markdown text={text} className={cn(lead && state !== 'failed' && 'text-muted-foreground')} /></Clamp>}
+    </div>
   );
 }
 /** The card's head: how many reports, which of them did not end well, all of them to copy, and when they came. */
@@ -138,7 +141,7 @@ function Tabs({ part, reports, onAgent, onCite }: { part: Work; reports: Shown[]
             <Hover><CopyButton text={report.copy} label="Copy this report" /><Cites report={report} at={part.key} onCite={onCite} /></Hover>
             <Worked report={report} />
           </div>
-          <Body report={report} at={part.key} />
+          <Body report={report} at={part.key} index={index} />
         </div>
       ))}
     </Card>
@@ -159,7 +162,7 @@ function Sections({ part, reports, onAgent, onCite }: { part: Work; reports: Sho
             <Hover within="group-hover/report:opacity-100"><CopyButton text={report.copy} label="Copy this report" /><Cites report={report} at={part.key} onCite={onCite} /></Hover>
             <Worked report={report} />
           </div>
-          <Body report={report} at={part.key} short={reports.length >= 3} />
+          <Body report={report} at={part.key} index={index} short={reports.length >= 3} />
         </section>
       ))}
     </Card>

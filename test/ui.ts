@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
 import { build } from 'vite';
-import { agents, CHANGES, FILES, FORMULAS, GONE, grouped, GROUPED, handing, HANDING, NAMED, PICTURED, remember, seed, SEEN, SEEN_IMAGE, TEAM } from '../scripts/seed.ts';
+import { agents, CHANGES, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, remember, seed, SEEN, SEEN_IMAGE, TEAM } from '../scripts/seed.ts';
 import type { Launch } from '../src/server/files.ts';
 import { connect } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
 import { startServer } from '../src/server/server.ts';
-import { cited, named } from '../src/ui/cite.ts';
+import { cite, cited, citing, named } from '../src/ui/cite.ts';
+import { copied } from '../src/ui/transcript.ts';
 import { describeOwner, lockProfile } from 'pi-optchat/files';
 import { writeHistories } from './histories.ts';
 import { createProfile, give, png, temporaryHome, writeMemory, writeRun, type Given } from './support.ts';
@@ -42,6 +43,17 @@ seed(createProfile(home, 'handoff-later'), 1, Date.now(), HANDING);
 const together = createProfile(home, 'grouped');
 seed(together, 1, Date.now(), GROUPED);
 grouped(together, Date.now());
+// Two cards of reports that came together: one whose reports begin alike, and one whose second report is only that it was stopped.
+const STOPPED_BY_YOU = 'Stopped by the user. They ended it on purpose, so it did not fail: do not redo or delegate this task again unless they ask. Its chat is kept, so tell resumes it where it stopped.';
+const together2 = (reports: [string, string, string][]) => reports.map(([id, title, body]) => `[${id} · ${title}] ${body}\n\nFull chat: zoom("${id}")`).join('\n\n');
+seed(createProfile(home, 'groups-alike'), 2, Date.now(), [
+  [['user', 'Review it twice.'], ['talk', 'Started two reviews.'], ['work', together2([['a1a1a1a1', 'Review A', 'LGTM'], ['b2b2b2b2', 'Review B', 'LGTM for release. No issues.']])]],
+  [['user', 'Run both checks.'], ['talk', 'Started two checks.'], ['work', together2([['c3c3c3c3', 'Finish', 'Completed normally.'], ['d4d4d4d4', 'Stop me', STOPPED_BY_YOU]])]],
+]);
+// The same, for following the quotes of a message that cites them.
+const groupedFollow = createProfile(home, 'grouped-follow');
+seed(groupedFollow, 1, Date.now(), GROUPED);
+grouped(groupedFollow, Date.now());
 // A chat with its memory as pi-optchat would have left it: the last four messages a line each, and those before them folded.
 const lines = createProfile(home, 'lines');
 seed(lines, TEAM.length, Date.now(), TEAM);
@@ -53,6 +65,9 @@ remember(gutter, 4);
 const citedComments = createProfile(home, 'cited-comments');
 seed(citedComments, TEAM.length, Date.now(), TEAM);
 remember(citedComments, 4);
+const follow = createProfile(home, 'follow');
+seed(follow, TEAM.length, Date.now(), TEAM);
+remember(follow, 4);
 const citeMarks = createProfile(home, 'cite-marks');
 seed(citeMarks, TEAM.length, Date.now(), TEAM);
 remember(citeMarks, 4);
@@ -1453,7 +1468,8 @@ test('what is selected in a reply, a report or a message is cited in the message
   assert.equal(messages.findLast(message => message.kind === 'user')?.text, sent);
   // A quote from the chat is its words: no message number on it, and one that fits is no button.
   assert.deepEqual(await page.locator('[data-cited]').allInnerTexts(), ['Started two agents. I\'ll tell you when they report.', 'Nothing is replayed twice']);
-  assert.deepEqual([await page.getByText(/^Memory · /).count(), await page.locator('[data-cited][role=button]').count(), await page.getByText('Citing 2').count()], [0, 0, 1]);
+  // Both have a place, so each goes to the message it quotes, and says so.
+  assert.deepEqual([await page.getByText(/^Memory · /).count(), await page.locator('[data-cited][title="Go to the message"]').count(), await page.getByText('Citing 2').count()], [0, 2, 1]);
   assert.ok(!(await page.locator('main').innerText()).includes('<cite'), 'the chat shows a citation as it is written');
   // The card's corner follows the bubble's: its radius and its gap to the bubble's edges make the bubble's radius.
   const corners = await page.locator('[data-cites]').last().evaluate(card => {
@@ -1498,7 +1514,7 @@ test('what is selected in a reply, a report or a message is cited in the message
   assert.equal(await draft(), '<cite>wait</cite>\n\n');
 });
 
-test('a reply, a report or a message of yours is cited whole by the button beside its Copy: all of its words, at its message, with the comment popover at the button', async () => {
+test('a reply, a report or a message of yours is cited whole by the button beside its Copy: all of its words, at its message, with the comment popover over its chip, quote and all', async () => {
   const page = await open('whole'), box = page.getByRole('textbox', { name: 'Message' }), commentBox = page.getByRole('textbox', { name: 'Comment on cited text' });
   const draft = async () => cited(await page.evaluate((): string => JSON.parse(localStorage.getItem('optchat-app-drafts') ?? '{}')['whole/main'] ?? '')).cites;
   const { messages } = await (await connect(server.url)).request('history', { profile: 'whole' });
@@ -1529,13 +1545,22 @@ test('a reply, a report or a message of yours is cited whole by the button besid
   await send('', 'Hold it.');
   [cites, id] = await last();
   assert.deepEqual(cites, [{ text: 'Hold it.', at: { id, n: 1 } }]);
-  // A reply: its whole answer, at the message it begins with, and the popover right under the button, with the keys in it.
-  const button = page.getByRole('button', { name: 'Cite reply' }).first();
+  // A reply: its whole answer, at the message it begins with. Nothing is marked to point at, so the popover opens over its new
+  // chip, as the chip's pencil opens it, with the quote in it and the keys in its box; it is still a fresh one: Esc takes it off.
+  const button = page.getByRole('button', { name: 'Cite reply' }).first(), dialog = page.getByRole('dialog', { name: 'Comment on citation' });
+  const chip = page.getByRole('list', { name: 'Cited in the message' }).getByRole('listitem').last();
   await button.click();
   await commentBox.waitFor();
-  const [pressed, popover] = [await button.boundingBox(), await page.getByRole('dialog', { name: 'Comment on citation' }).boundingBox()];
-  assert.ok(pressed && popover && popover.y >= pressed.y + pressed.height && popover.y - pressed.y - pressed.height < 16, 'the popover is not at the button');
+  const [over, popover] = [await chip.boundingBox(), await dialog.boundingBox()];
+  assert.ok(over && popover && popover.y + popover.height <= over.y && over.y - popover.y - popover.height < 16, 'the popover is not over the chip');
+  assert.ok(Math.abs(popover.x - over.x) < 2, 'the popover is not aligned with the chip');
+  assert.match(await dialog.innerText(), /^Done: the test waits ten seconds/);
+  assert.match(await dialog.innerText(), /cite & send/);
   assert.equal(await focused(page), 'Comment on cited text');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await draft(), []);
+  await button.click();
+  await commentBox.waitFor();
   await page.keyboard.press('Enter');
   assert.deepEqual(await draft(), [{ text: done, at: at('Done: the test') }]);
   // A report, as it is copied, with a comment.
@@ -1850,25 +1875,155 @@ test('in the memory view a line is cited whole by its button, and the words sele
   await box.press('Enter');
   await page.locator('[data-cited]').nth(3).waitFor();
   assert.equal(await page.getByRole('heading', { name: 'Memory view' }).count(), 0);
-  // Four quotes are cut at a line each: the line's, which is longer, unfolds on a click and folds again, and a short one is no
-  // button. Only the line of eight messages has its place on it, which opens the memory view at that line.
+  // Four quotes are cut at a line each, and each has a place, so each goes to what it quotes: no chevron, nothing to unfold.
+  // ⌘F at a match in the part of the line's quote that is cut off unfolds it all the same, and its chevron folds it again.
   const quotes = page.locator('[data-cited]'), line = quotes.first();
   assert.match(await line.innerText(), /^user: The shutdown test fails on Windows\./);
-  assert.deepEqual([await line.getAttribute('aria-expanded'), await quotes.nth(1).getAttribute('role')], ['false', null]);
-  await line.click();
-  assert.equal(await line.getAttribute('aria-expanded'), 'true');
-  await line.press('Enter');
-  assert.equal(await line.getAttribute('aria-expanded'), 'false');
-  // ⌘F at a match in the part of the quote that is cut off unfolds it.
+  assert.deepEqual([await line.getAttribute('aria-expanded'), await line.getAttribute('title'), await line.locator('svg').count()], [null, 'Show it in the memory view', 0]);
   await page.keyboard.press('ControlOrMeta+f');
   await page.keyboard.type('the first to edit');
   const count = Number((await page.getByRole('search', { name: 'Find in chat' }).locator('[aria-live]').getByText(/^\d+\/\d+$/).innerText()).split('/')[1]);
-  for (let step = 0; step < count && await line.getAttribute('aria-expanded') === 'false'; step++) await page.keyboard.press('Enter');
-  assert.equal(await line.getAttribute('aria-expanded'), 'true');
+  const fold = page.locator('[data-cites]').last().getByRole('button', { name: 'Show less' });
+  for (let step = 0; step < count && !await fold.count(); step++) await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
+  await fold.click();
+  assert.equal(await fold.count(), 0);
   assert.deepEqual(await page.getByText(/^Memory · /).allInnerTexts(), ['Memory · 0+8']);
   await page.getByRole('button', { name: 'Memory · 0+8' }).click();
   assert.equal(await page.locator('[data-found]').getByTitle('8 messages').innerText(), '8');
+});
+
+test('a quote in your message goes to what it quotes: the message in the chat, lit up, or the memory view; one with no place unfolds', async () => {
+  const page = await open('follow', { width: 1280, height: 560 }), box = page.getByRole('textbox', { name: 'Message' }), scroller = page.locator('main [tabindex="-1"]').first();
+  const { messages } = await (await connect(server.url)).request('history', { profile: 'follow' });
+  const id = (start: string) => messages.find(message => message.text.startsWith(start))!.i;
+  const asked = 'The shutdown test fails on Windows. Can you fix', tool = id('edit '), report = id('[ce3d516d');
+  await box.fill(`<cite zoom="${id(asked)}">fix the timeout</cite>\n<cite zoom="${report}">**T3 Code replays by sequence number.**</cite>\n<cite zoom="0+8">user: The shutdown test fails on Windows.</cite>\n<cite zoom="${tool}">edit test/pi.test.ts</cite>\n<cite>${'A reply cited while it ran, with no place in the log yet. '.repeat(3)}</cite>\n\nWhich of these?`);
+  await box.press('Enter');
+  await page.getByText('reply', { exact: true }).waitFor();
+  const quotes = page.locator('[data-cites]').last().locator('[data-cited]');
+  // What can be followed is a button that says where it goes, with no chevron; the one with no place unfolds, as before.
+  assert.deepEqual(await quotes.evaluateAll(all => all.map(quote => [quote.getAttribute('title'), quote.getAttribute('aria-expanded'), quote.querySelectorAll('svg').length])),
+    [['Go to the message', null, 0], ['Go to the message', null, 0], ['Show it in the memory view', null, 0], ['Go to the message', null, 0], ['Show the whole quote', 'false', 1]]);
+  const lit = () => page.evaluate(() => {
+    const [range] = [...CSS.highlights.get('jumped')?.values() ?? []];
+    const element = document.querySelector<HTMLElement>('[data-jumped]');
+    return { words: range instanceof Range ? range.toString() : undefined, at: element?.dataset.cite ?? element?.closest<HTMLElement>('[data-cite]')?.dataset.cite, how: element?.dataset.jumped };
+  });
+  const inSight = async (start: string) => page.locator('[data-cite]', { hasText: start }).first().evaluate((row, frame) => { const [a, b] = [row.getBoundingClientRect(), frame!.getBoundingClientRect()]; return a.bottom > b.top && a.top < b.bottom; }, await scroller.elementHandle());
+  // Your first message is at the top of the chat, out of sight: the chat goes there, and the words quoted in it are lit.
+  assert.equal(await inSight(asked), false);
+  await quotes.nth(0).click();
+  await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+  assert.deepEqual(await lit(), { words: 'fix the timeout', at: String(id(asked)), how: 'words' });
+  assert.equal(await inSight(asked), true);
+  // The light goes on its own.
+  await page.waitForFunction(() => !document.querySelector('[data-jumped]') && !CSS.highlights.has('jumped'), undefined, { timeout: 4000 });
+  // A report quoted as it is written (its Markdown) is not found in the words the page draws: the whole report is lit. Enter
+  // follows a quote as a click does.
+  await quotes.nth(1).press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+  assert.deepEqual(await lit(), { words: undefined, at: String(report), how: '' });
+  // The quote with no place unfolds and folds; the memory view is not opened for it.
+  await quotes.nth(4).click();
+  assert.equal(await quotes.nth(4).getAttribute('aria-expanded'), 'true');
+  await quotes.nth(4).click();
+  assert.equal(await quotes.nth(4).getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.getByRole('heading', { name: 'Memory view' }).count(), 0);
+  // A line of eight messages is in the memory view, pointed out there; so is a message the chat does not show (a tool call).
+  await quotes.nth(2).click();
+  assert.equal(await page.locator('[data-found]').getByTitle('8 messages').innerText(), '8');
+  await page.keyboard.press('Alt+m');
+  await page.locator('[data-cites]').last().locator('[data-cited]').nth(3).click();
+  await page.locator('[data-found]').waitFor();
+  assert.match(await page.locator('[data-found]').innerText(), /test\/pi\.test\.ts/);
+  // A quote of several lines is lit from its first line to its last after it, through the report's blocks; one whose last line
+  // is not on the page as it is written (Markdown), or not after the first, lights the whole report, never its first line alone.
+  await page.keyboard.press('Alt+m');
+  await box.fill(citing([
+    cite('Each thread keeps a numbered event log\n\nNothing is replayed twice', { id: report, n: 1 }),
+    cite('Each thread keeps a numbered event log\n\n- Sequence numbers are per thread', { id: report, n: 1 }),
+    cite('Sequence numbers are per thread\nThe snapshot is the fallback\nSequence numbers are per thread', { id: report, n: 1 }),
+  ], 'And these?'));
+  await box.press('Enter');
+  await page.getByText('reply', { exact: true }).nth(1).waitFor();
+  const more = page.locator('[data-cites]').last().locator('[data-cited]');
+  const followed = async (at: number) => {
+    await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+    await more.nth(at).click();
+    await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+    return lit();
+  };
+  const across = await followed(0);
+  assert.ok(across.words?.startsWith('Each thread keeps a numbered event log') && across.words.endsWith('Nothing is replayed twice') && across.how === 'words', `lit: ${JSON.stringify(across)}`);
+  assert.deepEqual(await followed(1), { words: undefined, at: String(report), how: '' });
+  assert.deepEqual(await followed(2), { words: undefined, at: String(report), how: '' });
+  await page.context().close();
+});
+
+test('a quote of one of the reports that came together goes to that report, in its tab, and one that could be any of them to the memory view', async () => {
+  const page = await open('grouped-follow', { width: 1280, height: 560 }), box = page.getByRole('textbox', { name: 'Message' });
+  const { messages } = await (await connect(server.url)).request('history', { profile: 'grouped-follow' });
+  const work = { id: messages.find(message => message.kind === 'work')!.i, n: 1 }, general = copied(GROUPED_REPORTS[1][2]);
+  await box.fill(citing([cite('All four round-1 MUSTs are fixed', work), cite(general, work), cite('review of #11952', work)], 'Which?'));
+  await box.press('Enter');
+  await page.getByText('reply', { exact: true }).waitFor();
+  const quotes = page.locator('[data-cites]').last().locator('[data-cited]'), tab = (name: string) => page.getByRole('tab', { name });
+  const lit = () => page.evaluate(() => {
+    const [range] = [...CSS.highlights.get('jumped')?.values() ?? []], element = document.querySelector<HTMLElement>('[data-jumped]');
+    return { words: range instanceof Range ? range.toString() : undefined, report: element?.dataset.report, how: element?.dataset.jumped };
+  });
+  const follow = async (at: number) => {
+    await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+    await quotes.nth(at).click();
+    await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+    return lit();
+  };
+  // Words of the second report, whose tab is not shown: its tab is shown, and they are lit in it.
+  assert.equal(await tab('Security review #11952').getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await follow(0), { words: 'All four round-1 MUSTs are fixed', report: '1', how: 'words' });
+  assert.equal(await tab('General review #11952').getAttribute('aria-selected'), 'true');
+  // The second report cited whole, as it is copied (its Markdown): back on the first tab, it shows the second and lights all of it.
+  await tab('Security review #11952').click();
+  assert.deepEqual(await follow(1), { words: undefined, report: '1', how: '' });
+  assert.equal(await tab('General review #11952').getAttribute('aria-selected'), 'true');
+  // Words that two of the reports have go to the message in the memory view, not to one of them.
+  await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+  await quotes.nth(2).click();
+  await page.getByRole('heading', { name: 'Memory view' }).waitFor();
+  await page.locator('[data-found]').waitFor();
+  await page.context().close();
+});
+
+test('a quote of reports that came together goes to one only where it is of that one alone: not to a report that only begins like it, nor past one that is only how it ended', async () => {
+  const page = await open('groups-alike', { width: 1280, height: 560 }), box = page.getByRole('textbox', { name: 'Message' });
+  const { messages } = await (await connect(server.url)).request('history', { profile: 'groups-alike' });
+  const [alike, checks] = messages.filter(message => message.kind === 'work').map(({ i }) => ({ id: i, n: 1 }));
+  await box.fill(citing([cite('Stopped by you.', checks), cite('LGTM for release. No issues.', alike), cite('LGTM', alike)], 'Which?'));
+  await box.press('Enter');
+  await page.getByText('reply', { exact: true }).waitFor();
+  const quotes = page.locator('[data-cites]').last().locator('[data-cited]'), tab = (name: string) => page.getByRole('tab', { name });
+  const follow = async (at: number) => {
+    await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+    await quotes.nth(at).click();
+    await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+    return page.evaluate(() => {
+      const [range] = [...CSS.highlights.get('jumped')?.values() ?? []], element = document.querySelector<HTMLElement>('[data-jumped]');
+      return { words: range instanceof Range ? range.toString() : undefined, report: element?.dataset.report };
+    });
+  };
+  // A report that is only how it ended is where it is cited from: its tab, not the other one's.
+  assert.equal(await tab('Finish').getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await follow(0), { words: 'Stopped by you.', report: '1' });
+  assert.equal(await tab('Stop me').getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await follow(1), { words: 'LGTM for release. No issues.', report: '1' });
+  assert.equal(await tab('Review B').getAttribute('aria-selected'), 'true');
+  // "LGTM" is one report whole and the start of the other: it could be either, so it is the message in the memory view.
+  await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+  await quotes.nth(2).click();
+  await page.getByRole('heading', { name: 'Memory view' }).waitFor();
+  await page.locator('[data-found]').waitFor();
+  await page.context().close();
 });
 
 test('a memory line says who said it by an icon in place of its tag, selected whole it is its words alone, and the pointer on it moves none of them', async () => {

@@ -109,7 +109,7 @@ export function finding(content: HTMLElement, scroller: HTMLElement, says: (foun
       const tall = box.scrollHeight > box.clientHeight, wide = box.scrollWidth > box.clientWidth;
       if (!tall && !wide) continue;
       const scrolls = getComputedStyle(box), match = range.getBoundingClientRect(), frame = box.getBoundingClientRect(), margin = Math.min(MARGIN, frame.height / 4);
-      if (wide && /auto|scroll/.test(scrolls.overflowX) && (match.left < frame.left || match.right > frame.right)) box.scrollLeft += match.left - frame.left - frame.width / 3;
+      if (wide) sideways(box, scrolls, match, frame);
       if (!tall || box !== scroller && !/auto|scroll/.test(scrolls.overflowY) || match.top >= frame.top + margin && match.bottom <= frame.bottom - margin) continue;
       const top = box.scrollTop;
       box.scrollTop += match.top - frame.top - frame.height / 3;
@@ -161,4 +161,71 @@ export function finding(content: HTMLElement, scroller: HTMLElement, says: (foun
     },
     end,
   };
+}
+
+/** Scrolls `box` sideways to what is at `match`, when it scrolls so and that is out of its sight: a block of code or a table
+ * whose lines are longer than the page is wide. */
+function sideways(box: Element, scrolls: CSSStyleDeclaration, match: DOMRect, frame: DOMRect) {
+  if (/auto|scroll/.test(scrolls.overflowX) && (match.left < frame.left || match.right > frame.right)) box.scrollLeft += match.left - frame.left - frame.width / 3;
+}
+
+/** What of a quote is looked for where it was cited from: its lines as the page has them, without the blank ones between
+ * paragraphs and list items, which it draws as blocks of their own. A quote that was cut ends in "…", which is not in the
+ * message. */
+export const lines = (quote: string) => quote.replace(/…$/, '').split('\n').map(line => line.trim()).filter(Boolean);
+/** Where the words a citation quotes are in the message they were cited from (`under`): a quote of one line where it is, and
+ * one of several from where its first line is to where its last is after that, so it may run through several blocks. None
+ * where the page writes them another way than the quote does, as it does the Markdown of a reply cited whole: then a quote
+ * of several lines is not found, though its first line may be, rather than be lit in part. */
+export function located(under: Element, quote: string): Range | undefined {
+  const all = lines(quote), [start] = all.length ? places(under, finder(all[0])) : [];
+  if (!start) return;
+  const range = live(start);
+  if (all.length === 1) return range;
+  const end = places(under, finder(all.at(-1)!)).find(found => range.comparePoint(found.startContainer, found.startOffset) > 0);
+  if (!end) return;
+  range.setEnd(end.endContainer, end.endOffset);
+  return range;
+}
+
+/** How long the message a citation was followed to stays lit, in ms: as long as its fade in index.css. */
+const LIT = 1800;
+let unlit: (() => void) | undefined;
+/** What the chat hears of a jump: that it is taken off its end, which it keeps to as it grows, once what is opened or the
+ * scroll would move what is shown (`away`); and while it scrolls (`moving`), which is not you reading back to its top, so no
+ * older page is read for it. */
+export interface Jumping { away: () => void; moving: (on: boolean) => void }
+/** Takes the chat that `scroller` scrolls to `target`, the message a citation was cited from, and lights it up for a moment:
+ * the words it quotes where they are found in it (`located`), and else the whole of it. What hides them is opened first, as
+ * find opens it: a report in a tab not shown, a long message cut short over them, and a block of code or a table is scrolled
+ * sideways to them. The chat is moved only where they are out of sight, smoothly unless you asked for less motion. The light
+ * comes once the chat is there. One message is lit at a time. */
+export function jump(target: HTMLElement, scroller: HTMLElement, quote: string, { away, moving }: Jumping) {
+  unlit?.();
+  const folded = target.closest('[data-folded]');
+  if (folded) { away(); folded.dispatchEvent(new Event('beforematch')); }
+  const words = located(target, quote), within = words?.startContainer.parentElement, cut = (within ?? target).closest('[data-clamp]');
+  if (words && cut && words.getBoundingClientRect().bottom > cut.getBoundingClientRect().top + cut.clientHeight * 0.6) { away(); cut.dispatchEvent(new Event('beforematch')); }
+  for (let box = within; words && box && box !== scroller; box = box.parentElement) if (box.scrollWidth > box.clientWidth) sideways(box, getComputedStyle(box), words.getBoundingClientRect(), box.getBoundingClientRect());
+  const light = () => {
+    target.setAttribute('data-jumped', words ? 'words' : '');
+    if (words && typeof Highlight !== 'undefined') CSS.highlights.set('jumped', new Highlight(words));
+    const timer = setTimeout(() => unlit?.(), LIT);
+    unlit = () => { clearTimeout(timer); target.removeAttribute('data-jumped'); if (typeof Highlight !== 'undefined') CSS.highlights.delete('jumped'); unlit = undefined; };
+  };
+  const shown = (words ?? target).getBoundingClientRect(), frame = scroller.getBoundingClientRect(), margin = Math.min(MARGIN, frame.height / 4);
+  if (shown.top >= frame.top + margin && shown.bottom <= frame.bottom - margin) return light();
+  // In the middle of the chat, or its top just under the fade when it is taller than that.
+  const by = shown.height > frame.height - 2 * margin ? shown.top - frame.top - margin : shown.top - frame.top - (frame.height - shown.height) / 2;
+  const top = Math.max(0, Math.min(scroller.scrollTop + by, scroller.scrollHeight - scroller.clientHeight));
+  if (Math.abs(top - scroller.scrollTop) < 1) return light();
+  away();
+  moving(true);
+  let timer = 0;
+  const stop = () => { clearTimeout(timer); scroller.removeEventListener('scrollend', there); moving(false); unlit = undefined; };
+  const there = () => { stop(); light(); };
+  unlit = stop;
+  scroller.addEventListener('scrollend', there);
+  timer = window.setTimeout(there, 1500);
+  scroller.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
 }

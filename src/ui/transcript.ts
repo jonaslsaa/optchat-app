@@ -398,6 +398,14 @@ export function plainly(body: string): { ended?: 'failed' | 'stopped'; lead?: st
   if (cut) return { ended: how === 'aborted' || how === 'stopped' ? 'stopped' : 'failed', lead: how === 'aborted' || how === 'stopped' ? 'Stopped.' : 'Failed.', text: body.slice(cut.length) };
   return { text: body };
 }
+/** A report as it is copied, and cited whole: the page's words for how it ended over what the agent wrote. */
+export const copied = (body: string) => { const { lead, text } = plainly(body); return [lead, text].filter(Boolean).join('\n\n'); };
+/** Which of the reports of one message a quote is of, where it was cited whole: as it is copied, or the start of that when the
+ * quote was cut (it ends in "…"). Words selected in a report are looked for on the page instead (`located` in find.ts). */
+export function quoting(reports: readonly Report[], quote: string): number[] {
+  const cut = quote.endsWith('…') ? quote.slice(0, -1).trimEnd() : undefined;
+  return reports.flatMap(({ body }, at) => { const copy = copied(body).trim(); return copy === quote || cut && copy.startsWith(cut) ? [at] : []; });
+}
 /** pi-optchat's words for a stop (its `STOPPED`, and what a deleted agent reports), and how they are said to you. */
 const STOPPED = [
   ['Stopped by the user. They ended it on purpose, so it did not fail: do not redo or delegate this task again unless they ask. Its chat is kept, so tell resumes it where it stopped.', 'Stopped by you.'],

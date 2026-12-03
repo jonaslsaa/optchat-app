@@ -3,11 +3,11 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { CiteSelection, type CiteAnchor, type CiteMessage } from './Cite.tsx';
 import { cite, type Cite, type Place } from './cite.ts';
 import { Find } from './Find.tsx';
-import { jump } from './find.ts';
+import { jump, located } from './find.ts';
 import type { Agent, Handing, WindowState } from '../protocol.ts';
 import { AgentsInChat, Doing, HandoffRow, NoteRow, ReplyRow, UserRow, WindowRow, type Working } from './Rows.tsx';
 import { ReportRow } from './Reports.tsx';
-import { parts, thinking, type Item, type Live, type Part } from './transcript.ts';
+import { parts, quoting, thinking, type Item, type Live, type Part } from './transcript.ts';
 import { Button, cn } from './ui.tsx';
 
 /** How near the end counts as at the end, in pixels. */
@@ -41,19 +41,24 @@ export function Timeline({ items, live, running, starting = false, profile, olde
   const working = useMemo((): Working => ({ thinking: thinking(live), activity: live.activity, tools: live.tools }), [live]);
   // A message cited whole keeps its place only where the log has it, as a selection does. The rows are drawn again only when
   // their part changes, so they are given one function for good, which reads what is current when it is pressed.
-  const now = useRef({ onCite, logged, onPlace });
-  now.current = { onCite, logged, onPlace };
+  const now = useRef({ onCite, logged, onPlace, blocks });
+  now.current = { onCite, logged, onPlace, blocks };
   const whole = useCallback<CiteMessage>((text, at, anchor) => { const { onCite, logged = -1 } = now.current; onCite?.(cite(text, at.id + at.n - 1 <= logged ? at : undefined), anchor); }, []);
   const citeWhole = onCite && whole;
   // A quote of one message goes to it where the chat has it on the page, where the chat is the log (a connected window's rows
-  // are numbered in its own conversation): lit up, and the words it quotes in it. A line of several, and a message the chat
-  // does not show (further back than it has read, a tool call), are in the memory view.
+  // are numbered in its own conversation): lit up, and the words it quotes in it. The reports that came together are one
+  // message: a quote goes to the one it is of, cited whole (as it is copied) or by words found in it, and to the memory view
+  // when that is not one of them. A line of several, and a message the chat does not show (further back than it has read, a
+  // tool call), are in the memory view.
   const followed = useCallback(({ text, at }: Cite) => {
-    const { logged, onPlace } = now.current, element = scroller.current;
+    const { logged, onPlace, blocks } = now.current, element = scroller.current;
     if (!at || !element) return;
-    const target = at.n === 1 && logged !== undefined && at.id <= logged ? content.current?.querySelector<HTMLElement>(`[data-cite="${at.id}"]`) : undefined;
+    const shown = at.n === 1 && logged !== undefined && at.id <= logged ? [...content.current?.querySelectorAll<HTMLElement>(`[data-cite="${at.id}"]`) ?? []] : [];
+    const part = shown.length > 1 ? blocks.find(part => part.key === at.id) : undefined, whole = part?.type === 'work' ? quoting(part.reports, text) : [];
+    const said = shown.length > 1 && whole.length !== 1 ? shown.filter(report => located(report, text)) : [];
+    const target = shown.length === 1 ? shown[0] : whole.length === 1 ? shown.find(report => report.dataset.report === String(whole[0])) : said.length === 1 ? said[0] : undefined;
     if (!target) return onPlace?.(at);
-    jump(target, element, text, on => { moving.current = on; if (on) atEnd.current = false; });
+    jump(target, element, text, { away: () => { atEnd.current = false; }, moving: on => { moving.current = on; } });
   }, []);
   const follow = onPlace && followed;
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ends, finder } from '../src/ui/find.ts';
+import { finder, lines } from '../src/ui/find.ts';
 
 test('find is by plain text in any case, with a line break as a space, and says where in what was written', () => {
   const found = (written: string, text: string) => finder(text)(written).map(([from, to]) => written.slice(from, to));
@@ -16,10 +16,10 @@ test('find is by plain text in any case, with a line break as a space, and says 
   assert.deepEqual(finder('needle')('İİ Needle'), [[3, 9]]);
 });
 
-test('a quote is followed to its message by its first line and its last, as the page has them, without the "…" it was cut at', () => {
-  assert.deepEqual(ends('Nothing is replayed twice'), ['Nothing is replayed twice', 'Nothing is replayed twice']);
+test('a quote is looked for by its lines as the page has them, without the blank ones or the "…" it was cut at', () => {
+  assert.deepEqual(lines('Nothing is replayed twice'), ['Nothing is replayed twice']);
   // Paragraphs and list items, selected, are a line each with blank lines between, and the page draws each as a block.
-  assert.deepEqual(ends('  The snapshot is the fallback.\n\nNothing is replayed twice\na gap in seq\n'), ['The snapshot is the fallback.', 'a gap in seq']);
-  assert.deepEqual(ends(`${'x'.repeat(20)} and the rest…`), [`${'x'.repeat(20)} and the rest`, `${'x'.repeat(20)} and the rest`]);
-  assert.equal(ends(' \n…'), undefined);
+  assert.deepEqual(lines('  The snapshot is the fallback.\n\nNothing is replayed twice\na gap in seq\n'), ['The snapshot is the fallback.', 'Nothing is replayed twice', 'a gap in seq']);
+  assert.deepEqual(lines(`${'x'.repeat(20)} and the rest…`), [`${'x'.repeat(20)} and the rest`]);
+  assert.deepEqual(lines(' \n…'), []);
 });

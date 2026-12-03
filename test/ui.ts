@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
 import { build } from 'vite';
-import { agents, CHANGES, FILES, FORMULAS, GONE, grouped, GROUPED, handing, HANDING, NAMED, PICTURED, remember, seed, SEEN, SEEN_IMAGE, TEAM } from '../scripts/seed.ts';
+import { agents, CHANGES, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, remember, seed, SEEN, SEEN_IMAGE, TEAM } from '../scripts/seed.ts';
 import type { Launch } from '../src/server/files.ts';
 import { connect } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
 import { startServer } from '../src/server/server.ts';
-import { cited, named } from '../src/ui/cite.ts';
+import { cite, cited, citing, named } from '../src/ui/cite.ts';
+import { copied } from '../src/ui/transcript.ts';
 import { describeOwner, lockProfile } from 'pi-optchat/files';
 import { writeHistories } from './histories.ts';
 import { createProfile, give, png, temporaryHome, writeMemory, writeRun, type Given } from './support.ts';
@@ -42,6 +43,10 @@ seed(createProfile(home, 'handoff-later'), 1, Date.now(), HANDING);
 const together = createProfile(home, 'grouped');
 seed(together, 1, Date.now(), GROUPED);
 grouped(together, Date.now());
+// The same, for following the quotes of a message that cites them.
+const groupedFollow = createProfile(home, 'grouped-follow');
+seed(groupedFollow, 1, Date.now(), GROUPED);
+grouped(groupedFollow, Date.now());
 // A chat with its memory as pi-optchat would have left it: the last four messages a line each, and those before them folded.
 const lines = createProfile(home, 'lines');
 seed(lines, TEAM.length, Date.now(), TEAM);
@@ -1925,6 +1930,61 @@ test('a quote in your message goes to what it quotes: the message in the chat, l
   await page.locator('[data-cites]').last().locator('[data-cited]').nth(3).click();
   await page.locator('[data-found]').waitFor();
   assert.match(await page.locator('[data-found]').innerText(), /test\/pi\.test\.ts/);
+  // A quote of several lines is lit from its first line to its last after it, through the report's blocks; one whose last line
+  // is not on the page as it is written (Markdown), or not after the first, lights the whole report, never its first line alone.
+  await page.keyboard.press('Alt+m');
+  await box.fill(citing([
+    cite('Each thread keeps a numbered event log\n\nNothing is replayed twice', { id: report, n: 1 }),
+    cite('Each thread keeps a numbered event log\n\n- Sequence numbers are per thread', { id: report, n: 1 }),
+    cite('Sequence numbers are per thread\nThe snapshot is the fallback\nSequence numbers are per thread', { id: report, n: 1 }),
+  ], 'And these?'));
+  await box.press('Enter');
+  await page.getByText('reply', { exact: true }).nth(1).waitFor();
+  const more = page.locator('[data-cites]').last().locator('[data-cited]');
+  const followed = async (at: number) => {
+    await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+    await more.nth(at).click();
+    await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+    return lit();
+  };
+  const across = await followed(0);
+  assert.ok(across.words?.startsWith('Each thread keeps a numbered event log') && across.words.endsWith('Nothing is replayed twice') && across.how === 'words', `lit: ${JSON.stringify(across)}`);
+  assert.deepEqual(await followed(1), { words: undefined, at: String(report), how: '' });
+  assert.deepEqual(await followed(2), { words: undefined, at: String(report), how: '' });
+  await page.context().close();
+});
+
+test('a quote of one of the reports that came together goes to that report, in its tab, and one that could be any of them to the memory view', async () => {
+  const page = await open('grouped-follow', { width: 1280, height: 560 }), box = page.getByRole('textbox', { name: 'Message' });
+  const { messages } = await (await connect(server.url)).request('history', { profile: 'grouped-follow' });
+  const work = { id: messages.find(message => message.kind === 'work')!.i, n: 1 }, general = copied(GROUPED_REPORTS[1][2]);
+  await box.fill(citing([cite('All four round-1 MUSTs are fixed', work), cite(general, work), cite('review of #11952', work)], 'Which?'));
+  await box.press('Enter');
+  await page.getByText('reply', { exact: true }).waitFor();
+  const quotes = page.locator('[data-cites]').last().locator('[data-cited]'), tab = (name: string) => page.getByRole('tab', { name });
+  const lit = () => page.evaluate(() => {
+    const [range] = [...CSS.highlights.get('jumped')?.values() ?? []], element = document.querySelector<HTMLElement>('[data-jumped]');
+    return { words: range instanceof Range ? range.toString() : undefined, report: element?.dataset.report, how: element?.dataset.jumped };
+  });
+  const follow = async (at: number) => {
+    await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+    await quotes.nth(at).click();
+    await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+    return lit();
+  };
+  // Words of the second report, whose tab is not shown: its tab is shown, and they are lit in it.
+  assert.equal(await tab('Security review #11952').getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await follow(0), { words: 'All four round-1 MUSTs are fixed', report: '1', how: 'words' });
+  assert.equal(await tab('General review #11952').getAttribute('aria-selected'), 'true');
+  // The second report cited whole, as it is copied (its Markdown): back on the first tab, it shows the second and lights all of it.
+  await tab('Security review #11952').click();
+  assert.deepEqual(await follow(1), { words: undefined, report: '1', how: '' });
+  assert.equal(await tab('General review #11952').getAttribute('aria-selected'), 'true');
+  // Words that two of the reports have go to the message in the memory view, not to one of them.
+  await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+  await quotes.nth(2).click();
+  await page.getByRole('heading', { name: 'Memory view' }).waitFor();
+  await page.locator('[data-found]').waitFor();
   await page.context().close();
 });
 

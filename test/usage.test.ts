@@ -135,6 +135,11 @@ test('a subscription\'s limits are shown as pi-optchat saved them: how much is l
   // An account on a monthly spending cap alone: what the month may still spend, and whether requests are billed as extra usage
   // now, which the provider says apart from it.
   const spend = { at: saved.at, overage: true, limits: [{ window: 'overage' as const, used: 0.06, resets: '2027-01-01T00:00:00.000Z', reached: false }] };
+  writeFileSync(join(limited, 'limits.json'), JSON.stringify(spend));
+  assert.deepEqual((await client.request('usage', { profile: 'limited' })).limits, spend, 'server reads an overage-only snapshot');
+  const mixed = { ...saved, limits: [...saved.limits, spend.limits[0]] };
+  writeFileSync(join(limited, 'limits.json'), JSON.stringify(mixed));
+  assert.deepEqual((await client.request('usage', { profile: 'limited' })).limits, mixed, 'server reads a mixed snapshot');
   assert.deepEqual(words(spend, at('16T13:16')), { age: 'As of 3 min ago', notes: ['Running on extra usage.'], rows: [
     { ...spend.limits[0], name: 'Monthly spend', noun: 'monthly spend limit', reset: false, fill: 94, left: '94% left', out: undefined, text: 'resets 1 Jan, 00:00' },
   ] });

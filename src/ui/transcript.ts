@@ -20,6 +20,8 @@ export interface Line extends Pick<Message, 'kind' | 'text' | 'date'> {
   call?: string;
   /** Part of a connected window's handoff: what its agent wrote for the main chat when the conversation was completed. */
   handoff?: boolean;
+  /** Your message as it was sent, before Pi's copy of it is in the chat (`Live.sent`): Pi has not read the skills it names yet. */
+  pending?: boolean;
   /** The images of your message or of a tool's result, as addresses the page can draw, while it is not in the log, which names
    * them by their files. */
   images?: string[];
@@ -248,7 +250,8 @@ export const spoken = (messages: readonly PiMessage[]): Item[] => told(messages)
  * number the log will give them. */
 export function chat(before: readonly Item[], live: Live): Item[] {
   const dates = new Set(before.map(item => item.date)), next = (before.at(-1)?.key ?? -1) + 1;
-  const last = live.messages.findLastIndex(message => dates.has(date(message))), lines = told(live.sent ? [...live.messages, live.sent] : live.messages, live.streaming);
+  const last = live.messages.findLastIndex(message => dates.has(date(message))), lines = told(live.messages, live.streaming);
+  if (live.sent) lines.splice(live.messages.length, 0, said(live.sent).map(line => ({ ...line, pending: true })));
   // The log does not name a tool call; the run does, and what a call that is still running has printed goes by that name.
   const calls = new Map(live.messages.slice(0, last + 1).map((message, at) => [date(message), lines[at].flatMap(line => line.call ?? [])]));
   const named = before.map(item => { const call = item.kind === 'tool' ? calls.get(item.date)?.shift() : undefined; return call ? { ...item, call } : item; });
@@ -275,7 +278,7 @@ export type Tool = Extract<Step, { type: 'tool' }>;
  * until it is written). `items` is what the part was made from. Your message is what you typed, apart from what it `cites` and
  * the `skill` it runs; an answer's `said` is the messages it is, one for each of its blocks. */
 export type Part = { key: number; items: readonly Item[] } & (
-  | { type: 'user'; date: string; text: string; cites: Cite[]; skill?: Skill; /** Each by its name in the profile, or as an address where it is not kept there. */ images: string[] }
+  | { type: 'user'; date: string; text: string; cites: Cite[]; skills: Skill[]; /** Sent, and not in Pi's copy yet (`Line.pending`). */ pending?: boolean; /** Each by its name in the profile, or as an address where it is not kept there. */ images: string[] }
   | { type: 'note'; text: string }
   | { type: 'work'; date: string; reports: Report[] }
   | { type: 'handoff'; date: string; body: string }
@@ -289,7 +292,7 @@ const OPENED = /^\[([\w-]+)\] User started a connected conversation in .+?\. Tha
 const HANDED = 'Connected conversation ';
 
 const inReply = ({ kind }: Item) => kind === 'talk' || kind === 'tool' || kind === 'echo';
-const same = (a: Item, b: Item) => a === b || a.key === b.key && a.kind === b.kind && a.date === b.date && a.text === b.text && a.streaming === b.streaming && a.call === b.call && a.handoff === b.handoff;
+const same = (a: Item, b: Item) => a === b || a.key === b.key && a.kind === b.kind && a.date === b.date && a.text === b.text && a.streaming === b.streaming && a.call === b.call && a.handoff === b.handoff && a.pending === b.pending;
 /** One agent's report in a `work` part: the agent it is from and the title it was started under, where the report names them. */
 export interface Report { agent?: string; title?: string; body: string }
 
@@ -345,8 +348,8 @@ function part(items: readonly Item[]): Part {
   }
   if (first.kind === 'user') {
     // A picture is named under what was typed. One that is named in what the message cites is the cited message's.
-    const { skill, cites, text } = yours(first.text), { images, text: typed } = pictured(text, first.images);
-    return { ...common, type: 'user', date: first.date, cites, ...skill && { skill }, text: typed.trim(), images };
+    const { skills, cites, text } = yours(first.text), { images, text: typed } = pictured(text, first.images);
+    return { ...common, type: 'user', date: first.date, skills, cites, text: typed.trim(), images, ...first.pending && { pending: true } };
   }
   if (first.kind === 'note') return { ...common, type: 'note', text: first.text };
   if (first.kind === 'work') {

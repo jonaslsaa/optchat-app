@@ -210,6 +210,16 @@ export const SKILLED: Said[][] = [[
   ['user', `<skill name="sol-loop" location="/home/.agents/skills/sol-loop/SKILL.md">\nReferences are relative to /home/.agents/skills/sol-loop.\n\n${LOOP}\n</skill>\n\nthe last commit, before I open the PR`],
   ['talk', 'Round 1 found two things: `stop()` never clears its timer, and the test reads the log before it is flushed. Both are fixed in `a1b2c3d`. Round 2 passed with nothing to add.'],
 ]];
+/** Messages that name skills further on and several at once, as pi-optchat sends them: each skill's file in front of the message
+ * as it was typed, and one with what it cites as well. */
+const CODEX = '# Use Codex\n\nRun the Codex CLI headlessly as an independent second opinion.\n\n1. Write the question and the context it needs to a file.\n2. Run `codex exec` on it, read-only.\n3. Report where it agrees and where it does not.';
+const skill = (name: string, body: string) => `<skill name="${name}" location="/home/.agents/skills/${name}/SKILL.md">\nReferences are relative to /home/.agents/skills/${name}.\n\n${body}\n</skill>`;
+export const SKILLS_ANYWHERE: Said[][] = [[
+  ['user', `${skill('sol-loop', LOOP)}\n\n${skill('use-codex', CODEX)}\n\nReview the shutdown fix with /skill:sol-loop, then ask /skill:use-codex whether the timer can still leak.`],
+  ['talk', 'Sol passed it after one round. Codex agrees the timer is cleared on every path now, including the one where `stop()` is called twice.'],
+  ['user', `${skill('use-codex', CODEX)}\n\n<cite zoom="2">including the one where \`stop()\` is called twice</cite>\n\nHave /skill:use-codex write a test for that one.`],
+  ['talk', 'Added `stops twice` to `test/pi.test.ts`: it calls `stop()` twice and checks that the process exits once.'],
+]];
 /** A reply that shows pictures: one on this machine by its absolute path (`chart`), one that is no longer there, and one on the
  * web, which stays a link. */
 export const GONE = '/tmp/optchat-gone/last-week.png';

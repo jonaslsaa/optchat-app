@@ -7,6 +7,7 @@ import { describeOwner, lockProfile, readRuns } from 'pi-optchat/files';
 import { fakeOwner } from './fake-owner.ts';
 import { working } from '../src/agent.ts';
 import { clamp, levels, type Thinking } from '../src/models.ts';
+import { cited, skillNames } from '../src/ui/cite.ts';
 
 /** Stands in for `pi --mode rpc` with pi-optchat: the same records on stdin and stdout, scripted by the profile's name and the
  * prompt's words, so the server's tests and the UI's screenshots need no model.
@@ -16,7 +17,9 @@ import { clamp, levels, type Thinking } from '../src/models.ts';
  * - A prompt holding "wait" stays mid-reply until a `release` command or an abort, and one holding "think" thinks before it answers; "ask" asks a dialog first and replies with its
  *   answer; "crash" kills it without an answer; after one holding "hold Complete" a window never answers `/complete`. A message sent during a run waits in the queue it was sent to: one that steers
  *   is answered next, one for later after those.
- * - `/skill:name …` of a skill it lists (`get_commands`) is sent as Pi sends it: the skill's file, with what was typed under it.
+ * - A message that names skills it lists (`get_commands`) is sent as pi-optchat and Pi send it (`expanded`): `/skill:name …`
+ *   alone as Pi does, the skill's file with what was typed under it; one that names them further on, or several, with their
+ *   files in front of it as it was typed.
  * - FAKE_PI_SCRIPT names a JSON file of longer replies (`Script`), for the screenshots: a prompt holding one of its words gets
  *   that word's turns and answer.
  * - Profile `busy` fails as a profile another Pi owns, `stuck` ignores the request to shut down, `mute` never answers a command,
@@ -150,12 +153,19 @@ function ended(message: Said) {
 }
 const SKILLS: Record<string, string> = { 'sol-loop': 'Review a code change in a loop with an OpenAI GPT Sol subagent and fix what it finds, before (or after) opening a PR. Use when the user says "sol loop".', 'use-codex': 'Run the Codex CLI (a separate OpenAI coding agent) headlessly as an independent second opinion.', 'write-a-skill': 'Create new agent skills with proper structure, progressive disclosure, and bundled resources.' };
 const skillFile = (name: string) => `/home/.agents/skills/${name}/SKILL.md`;
-/** As Pi sends `/skill:name what was typed` for a skill it knows: the skill's file, and what was typed under it. */
+const skillBlock = (name: string) => `<skill name="${name}" location="${skillFile(name)}">\nReferences are relative to /home/.agents/skills/${name}.\n\n# ${name}\n\n${SKILLS[name]}\n</skill>`;
+/** As pi-optchat sends a message that names skills it knows (`expandSkills`): each one's file in front of it, once, and the
+ * message as it was typed under them, with what it cites first (where a name is quoted, not named) and none named in code.
+ * A message that begins with the one skill it names, once, with a space or nothing after it, it leaves to Pi, which sends
+ * that skill's file with what was typed after its name. */
 function expanded(text: string) {
-  const [, name = '', typed] = /^\/skill:(\S+)(?: ([\s\S]*))?$/.exec(text) ?? [];
-  if (!Object.hasOwn(SKILLS, name)) return text;
-  const skill = `<skill name="${name}" location="${skillFile(name)}">\nReferences are relative to /home/.agents/skills/${name}.\n\n# ${name}\n\n${SKILLS[name]}\n</skill>`;
-  return typed?.trim() ? `${skill}\n\n${typed.trim()}` : skill;
+  // As pi-optchat does once: a message it sent with the files in front (one that waited, then is run) is sent as it is.
+  if (text.startsWith('<skill name="')) return text;
+  const names = skillNames(cited(text).text).map(({ name }) => name).filter(name => Object.hasOwn(SKILLS, name)), unique = [...new Set(names)];
+  if (!unique.length) return text;
+  const lead = `/skill:${unique[0]}`, words = text.slice(lead.length).trim();
+  if (unique.length === 1 && names.length === 1 && (text === lead || text.startsWith(`${lead} `))) return words ? `${skillBlock(unique[0])}\n\n${words}` : skillBlock(unique[0]);
+  return `${unique.map(skillBlock).join('\n\n')}\n\n${text}`;
 }
 const user = (text: string, images: Image[] = []) => { const message: Said = { role: 'user', content: [{ type: 'text', text }, ...images], timestamp: now() }; write({ type: 'message_start', message }); ended(message); };
 

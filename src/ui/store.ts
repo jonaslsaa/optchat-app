@@ -131,7 +131,7 @@ export function title(window: WindowState, state: State) {
  * runs a skill as it was typed. */
 export function called(text: string) {
   const said = yours(text);
-  return ((said.skill ? asTyped(said) : said.text) || said.cites[0]?.comment || said.cites[0]?.text || '').split('\n')[0];
+  return (asTyped({ ...said, cites: [] }) || said.cites[0]?.comment || said.cites[0]?.text || '').split('\n')[0];
 }
 
 /** What went wrong, in the words it was said in. */
@@ -651,7 +651,7 @@ export class App {
     this.quiet(window);
     // It is in the chat at once, as Pi will have it (`Live.sent`). Not a command, which is no message (a skill is one), and not in a run, where
     // it waits under the chat until the agent reads it (`queued`).
-    const command = text.startsWith('/') && !yours(text).skill, shown = !command && this.window(window)?.status !== 'running';
+    const command = text.startsWith('/') && !text.startsWith('/skill:'), shown = !command && this.window(window)?.status !== 'running';
     if (shown) this.live(window, live => ({ ...live, sent: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }, ...images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))] } }));
     const answer = await this.ask('prompt', { window, text, images, whenBusy: later ? 'followUp' : 'steer' });
     // Taken back unless it began a run, whose first record is Pi's copy of it: it was refused, it failed, or a run that began

@@ -1,5 +1,5 @@
 import { ChartColumnIcon, CheckIcon, PanelLeftIcon, PanelRightIcon, SettingsIcon, XIcon } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { canComplete, current } from '../window.ts';
 import { busy, handingOff, polled } from './agents.ts';
@@ -20,6 +20,8 @@ import { NewProfileDialog, ProfileName, Tabs } from './Profiles.tsx';
 import { Settings, Welcome } from './Settings.tsx';
 import { missing } from './Setup.tsx';
 import { Sidebar } from './Sidebar.tsx';
+import { KnownSkills } from './Skill.tsx';
+import { skillsOf } from './commands.ts';
 import { UpdateButton } from './Update.tsx';
 import { updates } from './updates.ts';
 import { app, mainOf, profileName, shelved, title, UNTITLED, useApp, type State } from './store.ts';
@@ -70,6 +72,8 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const since = window?.since, run = useMemo(() => current({ since }, live.messages), [since, live.messages]);
   const before = useMemo(() => own ? spoken(current({ since }, session ?? [])) : logged(log?.entries ?? []), [own, since, session, log?.entries]);
   const items = useMemo(() => chat(before, { ...live, messages: run }), [before, run, live.streaming, live.sent]);
+  // The skills the window's Pi lists, once it was asked: a message it has not read yet names them by their chips already.
+  const commands = window && state.commands[window.id], known = useMemo(() => skillsOf(commands ?? []).map(({ name }) => name), [commands]);
   const name = window && title(window, state), composer = useRef<ComponentRef<typeof Composer>>(null), [renaming, setRenaming] = useState(false);
   // What is cited, in the chat or in the memory view, goes into the message under it. A chat that a Pi outside the app has
   // takes no message. Switching between chat and memory view closes any open citation comment popover without losing its chip.
@@ -152,7 +156,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
           <Button variant="ghost-muted" size="icon-sm" aria-label="Usage" title="Usage: what this profile cost" onClick={onUsage}><ChartColumnIcon /></Button>
           <Button variant="ghost-muted" size="icon-sm" aria-label="Settings" title="Settings" onClick={onSettings}><SettingsIcon /></Button>
         </header>
-        <Fragment key={window.id}>
+        <KnownSkills key={window.id} value={known}>
           {/* An empty window says what it is, with the composer under it in the middle of the page, as T3 Code's new thread does. */}
           {memory ? <MemoryView tree={state.memory[profile] ?? NO_TREE} profile={profile} window={window} pulse={turn} box={box} onCite={cite} onImport={onImport} /> : fresh ? (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-end gap-2 px-6 pb-7 text-center">
@@ -168,7 +172,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
           )}
           {importing && !own ? <ImportLine status={importing} onShow={onImport} /> : window.outside ? <Outside window={window} outside={window.outside} models={state.models[window.id]} /> : <Composer ref={composer} state={state} window={window} live={live} chat={items} onSend={toChat} />}
           {fresh && !memory && <div className="flex-[1.6]" />}
-        </Fragment>
+        </KnownSkills>
       </main>
       {panel && !own && <Panel state={state} profile={profile} shown={panel} pulse={pulse} turn={turn} outside={window.outside !== undefined} chat={agentChat} onShow={setPanel} />}
     </div></InWindow>

@@ -33,30 +33,33 @@ function app(update: Updating): Line {
   }
 }
 function piece(what: What, need: Setup[What], job: Setup['job']): Line {
-  const name = what === 'pi' ? 'Pi' : 'pi-optchat', { state, version, latest, installable } = need;
+  const name = what === 'pi' ? 'Pi' : 'pi-optchat', { state, version, latest, installable, checked } = need;
   const says = state === 'missing' ? 'Not installed'
     : state === 'unknown' ? 'Not known yet'
     : latest ? installable ? `${version} → ${latest}` : `${version} · ${latest} is out`
     : state === 'old' ? `${version} · too old for this app`
-    : `${version} · Up to date`;
-  // Only what the app can change has a button; a pi-optchat that is a folder of yours is told of, quietly.
+    // Up to date only once the app has heard what is out: offline from the start, it does not know.
+    : checked ? `${version} · Up to date` : `${version} · not checked yet`;
+  // Only what the app can change has a button; a pi-optchat that is a folder of yours, or pinned, is told of, quietly.
   const line: Line = { name, says, ...installable && { action: { kind: 'install', what, label: state === 'missing' ? 'Install' : 'Update' } } };
-  if (!installable && latest) line.note = 'A folder of yours: update it there.';
-  else if (!installable && state === 'old') line.note = need.message;
+  if (!installable && (latest || state === 'old')) line.note = need.message;
   if (job?.what !== what || job.state === 'done') return line;
-  if (job.state === 'running') return { ...line, busy: true, note: job.line, action: undefined };
+  // Under way, it keeps its action, which waits (`busy`), so Update all still counts it.
+  if (job.state === 'running') return { ...line, busy: true, note: job.line };
   // One that failed is said while there is still something to do: not once it was put right another way, as in a terminal.
   return installable ? { ...line, failed: true, note: job.line } : line;
 }
 
-/** Every line, and what the button says of them all: how many can be updated now (`available`, which is what Update all does),
- * what Update all installs (`installs`: Pi and pi-optchat, first), whether something is under way (`busy`) or failed. */
+/** Every line, and what the button says of them all: how many can be updated now (`available`), how many Update all does
+ * (`all`, with those under way), whether it installs any (`installs`: Pi and pi-optchat, which go first), and whether
+ * something is under way (`busy`) or failed. */
 export function updates({ setup, update }: { setup?: Setup; update?: Updating }) {
   const lines = [...update ? [app(update)] : [], ...setup ? (['pi', 'optchat'] as const).map(what => piece(what, setup[what], setup.job)) : []];
   return {
     lines,
-    installs: lines.flatMap(({ action }) => action?.kind === 'install' ? [action.what] : []),
-    available: lines.filter(line => line.action).length,
+    all: lines.filter(line => line.action).length,
+    installs: lines.some(({ action, busy }) => action?.kind === 'install' && !busy),
+    available: lines.filter(line => line.action && !line.busy).length,
     busy: lines.some(line => line.busy),
     failed: lines.some(line => line.failed),
     installing: setup?.job?.state === 'running',
@@ -65,5 +68,6 @@ export function updates({ setup, update }: { setup?: Setup; update?: Updating })
 export type Updates = ReturnType<typeof updates>;
 /** The button's name, which its tooltip says too. */
 export function summary({ available, busy, failed }: Pick<Updates, 'available' | 'busy' | 'failed'>) {
-  return busy ? 'Updates: updating…' : available ? `Updates: ${available} available` : failed ? 'Updates: one failed' : 'Updates';
+  const more = available ? `${available} available` : undefined;
+  return busy ? 'Updates: updating…' : failed ? `Updates: one failed${more ? `, ${more}` : ''}` : more ? `Updates: ${more}` : 'Updates';
 }

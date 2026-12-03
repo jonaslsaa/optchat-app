@@ -40,13 +40,22 @@ export interface SetupOptions {
   /** The newest Pi or pi-optchat that is out (`newest`), asked as the server starts, once a day, and on "Check again". Without
    * it the app tells of no newer one, so no test asks the network. It is asked once `watch` is called. */
   latest?: (what: What) => Promise<string | undefined>;
+  /** The pi-optchat the app is built with (`BUILT`): what is out is never less than it, even before anything was heard. */
+  built?: string;
 }
 
 /** A Pi that runs. `managed`: it is the one the app installed, so the app's to update. `listed`: it was found on your PATH. */
 interface Found extends Launch { path: string; managed: boolean; listed: boolean; version: string }
-/** What one look found: the Pi, if there is one, whether its pi-optchat came from npm (and is the app's to update), and what
- * the page is told. Everything that asks reads the same look. */
-interface Checked { found?: Found; npm?: boolean; state: Omit<State, 'job'> }
+/** Where Pi has pi-optchat from, by the line `pi list` prints over its folder: npm (`npm:pi-optchat`, or with ` (filtered)`
+ * after it when Pi loads only some of it), the app's to update; a version pinned in Pi's settings (`npm:pi-optchat@0.12.2`),
+ * which `pi update` keeps; or a folder of yours. */
+type Source = 'npm' | 'pinned' | 'folder';
+const source = (line = ''): Source => /^npm:pi-optchat( \(filtered\))?$/.test(line) ? 'npm' : line.startsWith('npm:pi-optchat@') ? 'pinned' : 'folder';
+/** What the app leaves alone, in a few words: for a pi-optchat it cannot update. */
+const ALONE: Record<Exclude<Source, 'npm'>, string> = { pinned: 'Pinned to its version in Pi\'s settings: change it there.', folder: 'A folder of yours: update it there.' };
+/** What one look found: the Pi, if there is one, where its pi-optchat came from, and what the page is told. Everything that
+ * asks reads the same look. */
+interface Checked { found?: Found; source?: Source; state: Omit<State, 'job'> }
 /** How much of what an install printed is kept to explain its failure, and how much of one line. */
 const TAIL = 4000, LINE = 1000;
 /** Whether a version is before another, by its three numbers: a pre-release counts as its release. */
@@ -63,19 +72,20 @@ const LATEST = Type.Object({ version: Type.String({ pattern: '^\\d+\\.\\d+\\.\\d
 /** Where the newest of each is asked: Pi where Pi itself asks (its terminal's "Update Available", and `pi update`), so the app
  * says what Pi says and `pi update self` installs what the app saw; pi-optchat where `pi update npm:pi-optchat` gets it. */
 const FEEDS = { pi: 'https://pi.dev/api/latest-version', optchat: 'https://registry.npmjs.org/pi-optchat/latest' } satisfies Record<What, string>;
-/** The pi-optchat in the app's own folder, which the app is built with: what the app knows is out, even offline. */
-export const bundled = () => { try { return manifest(dirname(dirname(fileURLToPath(import.meta.resolve('pi-optchat/files')))))?.version; } catch { return undefined; } };
-/** The newest Pi or pi-optchat that is out. Nothing when that is not answered in five seconds, and nothing asked while Pi is
- * told to stay offline (`PI_OFFLINE`, as Pi does); for pi-optchat, never less than the one the app is built with. */
+declare const __BUILT_OPTCHAT__: string | undefined;
+/** The pi-optchat the app is built with: written into the desktop app's bundle as it is built (`vite.desktop.config.ts`),
+ * which has no node_modules, and read from the app's own node_modules where it runs as it is. */
+export const BUILT = typeof __BUILT_OPTCHAT__ === 'string' ? __BUILT_OPTCHAT__ : (() => {
+  try { return manifest(dirname(dirname(fileURLToPath(import.meta.resolve('pi-optchat/files')))))?.version; } catch { return undefined; }
+})();
+/** The newest Pi or pi-optchat that is out, as its feed says. Nothing when that is not answered in five seconds, and nothing
+ * asked while Pi is told to stay offline (`PI_OFFLINE`, as Pi does). */
 export async function newest(what: What): Promise<string | undefined> {
-  const heard = process.env.PI_OFFLINE ? undefined : await (async () => {
-    try {
-      const response = await fetch(FEEDS[what], { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) }), read: unknown = await response.json();
-      return response.ok && Value.Check(LATEST, read) ? read.version : undefined;
-    } catch { return undefined; }
-  })();
-  const floor = what === 'optchat' ? bundled() : undefined;
-  return heard && floor ? older(heard, floor) ? floor : heard : heard ?? floor;
+  if (process.env.PI_OFFLINE) return undefined;
+  try {
+    const response = await fetch(FEEDS[what], { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) }), read: unknown = await response.json();
+    return response.ok && Value.Check(LATEST, read) ? read.version : undefined;
+  } catch { return undefined; }
 }
 const same = (a: string, b: string) => { try { return realpathSync(a) === realpathSync(b); } catch { return false; } };
 const runs = (file: string) => { try { accessSync(file, constants.X_OK); return statSync(file).isFile(); } catch { return false; } };
@@ -119,23 +129,26 @@ function run({ command, args }: Launch, more: readonly string[], { cwd, timeout,
  * page shows the command to run. */
 export const terminal = (): Launch | undefined => process.platform === 'darwin' ? { command: '/usr/bin/open', args: [] } : undefined;
 
+/** What there is nothing to do for. */
+class UpToDate extends Error {}
+
 export class Setup {
-  private readonly options: Required<Omit<SetupOptions, 'opener' | 'installed' | 'latest'>> & Pick<SetupOptions, 'opener' | 'installed' | 'latest'>;
+  private readonly options: Required<Omit<SetupOptions, 'opener' | 'installed' | 'latest' | 'built'>> & Pick<SetupOptions, 'opener' | 'installed' | 'latest' | 'built'>;
   /** The Pi the app installed, if it has. */
   private readonly managed: Launch;
   private checked?: Promise<Checked>;
   private job?: State['job'];
   /** Installs that are running, one after another, with one of Pi among them: until they end, its files may be half swapped. */
-  private installing?: Promise<void>;
+  private installing?: Promise<boolean>;
   /** An install is asked for or running. */
   private busy = false;
   private pushing?: ReturnType<typeof setTimeout>;
   private readonly closing = new AbortController();
-  /** The newest Pi and pi-optchat that are out, as last asked; `daily` asks again. */
+  /** The newest Pi and pi-optchat that are out, as last heard (none until a feed answered); `daily` asks again. */
   private readonly newest: Partial<Record<What, string>> = {};
   private daily?: ReturnType<typeof setInterval>;
-  constructor({ app, cwd, push, opener, installed, latest, pi = { command: 'pi', args: [] }, npm = { command: 'npm', args: [] } }: SetupOptions) {
-    this.options = { app, cwd, push, pi, npm, opener, installed, latest };
+  constructor({ app, cwd, push, opener, installed, latest, built, pi = { command: 'pi', args: [] }, npm = { command: 'npm', args: [] } }: SetupOptions) {
+    this.options = { app, cwd, push, pi, npm, opener, installed, latest, built };
     this.managed = { command: join(app, 'pi', 'node_modules', '.bin', 'pi'), args: [] };
   }
   /** Asks what the newest Pi and pi-optchat are now and once a day after, if the setup was told how, and tells the page. What
@@ -178,36 +191,44 @@ export class Setup {
   /** Starts an install, or an update of what is too old or has a newer one out; `all` updates each that can be, Pi first, and
    * stops at one that fails. One runs at a time, and only of what is the app's to change: a Pi goes into the app's own folder
    * with npm, running no package's scripts, a Pi of yours updates itself (`pi update self`), and pi-optchat is installed by the
-   * Pi that has it. */
-  async install({ what }: Params<'install'>) {
+   * Pi that has it. `ended` says, once all of it has ended, whether all of it worked. */
+  async install({ what }: Params<'install'>): Promise<{ ended: Promise<boolean> }> {
     // Taken at once, before anything is looked at: a second click meanwhile is refused, not run beside the first.
     if (this.busy) throw new Error('An install is already running.');
     this.busy = true;
-    let each: What[];
+    let each: What[], starts: string;
     try {
       const { state } = await this.current();
       each = what === 'all' ? (['pi', 'optchat'] as const).filter(what => state[what].installable) : [what];
       if (!each.length) throw new Error('Everything is up to date.');
-      for (const what of each) await this.plan(what); // Refused before anything runs.
+      const [[launch, args]] = await Promise.all(each.map(what => this.plan(what))); // Refused before anything runs.
+      starts = `Running: ${shown(launch, args)}`;
       mkdirSync(this.options.app, { recursive: true });
     } catch (error) { this.busy = false; throw error; }
-    const working: Promise<void> = (async () => {
-      let done = false;
+    // Said before the answer, which comes after it: by then the page shows it under way, and has no Update to click again.
+    this.job = { what: each[0], state: 'running', line: starts };
+    await this.push().catch(() => {});
+    const ended = (async () => {
+      let done = false, failed = false;
       for (const what of each) {
-        // Each is planned on what is there by then: pi-optchat is updated by the Pi that the update before put there.
-        const plan = await this.plan(what).catch(() => undefined);
-        if (!plan) continue;
-        if (!await this.work(what, ...plan)) break;
+        // Each is planned on what is there by then: pi-optchat is updated by the Pi that the update before put there. One
+        // that is up to date by then is passed over; one that cannot be done any more fails, and says why.
+        const plan = await this.plan(what).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
+        if (plan instanceof UpToDate) continue;
+        if (plan instanceof Error) { this.job = { what, state: 'failed', line: plan.message.slice(0, 300) }; void this.push(); failed = true; break; }
+        if (!await this.work(what, ...plan)) { failed = true; break; }
         done = true;
       }
       if (done) this.options.installed?.();
-    })().finally(() => { this.busy = false; if (this.installing === working) this.installing = undefined; });
-    if (each.includes('pi')) this.installing = working;
+      return !failed && !this.closing.signal.aborted;
+    })().finally(() => { this.busy = false; if (this.installing === ended) this.installing = undefined; });
+    if (each.includes('pi')) this.installing = ended;
+    return { ended };
   }
   /** How one thing is installed or updated: which command, with what, and the version it is to leave (`from`). */
   private async plan(what: What): Promise<[Launch, readonly string[], string | undefined]> {
     const { found, state } = await this.current(), need = state[what];
-    if (need.state === 'ok' && !need.installable) throw new Error('It is installed already, and up to date.');
+    if (need.state === 'ok' && !need.installable) throw new UpToDate('It is installed already, and up to date.');
     if (!need.installable) throw new Error(need.message ?? 'Install Pi first.');
     // A Pi of yours updates itself, in the way you installed it; the app's own, and a first Pi, go into the app's folder.
     if (what === 'pi') return found && !found.managed ? [found, ['update', 'self'], found.version] : [this.npm(), this.into('latest'), found?.version];
@@ -287,15 +308,19 @@ export class Setup {
    * the command that does it in a terminal, but for a pi-optchat that is a folder of yours, which is only told of. Its version
    * stays as fine as it was. */
   private async current(): Promise<Checked> {
-    const checked = await this.look(), { found, npm, state } = checked, { pi: piOut, optchat: optchatOut } = this.newest;
+    const checked = await this.look(), { found, source, state } = checked, { pi: heardPi, optchat: heardOptchat } = this.newest, { built } = this.options;
     if (!found) return checked;
+    // pi-optchat's is never less than the one the app is built with, which is no answer from npm: `checked` is only said
+    // of what a feed answered.
+    const optchatOut = heardOptchat && built ? older(heardOptchat, built) ? built : heardOptchat : heardOptchat ?? built;
     const named = this.named(found), behind = (need: State['optchat'], out?: string): out is string => need.state === 'ok' && need.version !== undefined && out !== undefined && older(need.version, out);
-    const pi: State['pi'] = behind(state.pi, piOut) ? { ...state.pi, latest: piOut, installable: true, ...found.managed
-      ? { message: `${piOut} is available.` }
-      : { message: `${piOut} is available. Update it here, or in a terminal:`, command: shown(named, ['update', 'self']) } } : state.pi;
-    const optchat: State['optchat'] = behind(state.optchat, optchatOut) ? { ...state.optchat, latest: optchatOut, ...npm
+    const piNeed: State['pi'] = { ...state.pi, ...heardPi && { checked: true } }, optchatNeed: State['optchat'] = { ...state.optchat, ...heardOptchat && { checked: true } };
+    const pi: State['pi'] = behind(state.pi, heardPi) ? { ...piNeed, latest: heardPi, installable: true, ...found.managed
+      ? { message: `${heardPi} is available.` }
+      : { message: `${heardPi} is available. Update it here, or in a terminal:`, command: shown(named, ['update', 'self']) } } : piNeed;
+    const optchat: State['optchat'] = behind(state.optchat, optchatOut) ? { ...optchatNeed, latest: optchatOut, ...source === 'npm'
       ? { installable: true, message: `${optchatOut} is available. Update it here, or in a terminal:`, command: shown(named, ['update', OPTCHAT]) }
-      : { message: `${optchatOut} is out. This is a folder of yours, so the app leaves it alone: update it there.` } } : state.optchat;
+      : { message: ALONE[source ?? 'folder'] } } : optchatNeed;
     return { ...checked, state: { ...state, pi, optchat } };
   }
   /** In a terminal, a Pi on your PATH goes by its name; the app's own, while it is not on it, by where it is. */
@@ -332,16 +357,16 @@ export class Setup {
         : managed ? { state: 'old', installable: true, message: `Older than ${MINIMUM_PI}, which this app is tested with.` }
         : { state: 'old', installable: true, message: `Older than ${MINIMUM_PI}, which this app is tested with. Update it here, or in a terminal:`, command: shown(named, ['update', 'self']) },
     };
-    const [{ npm, ...optchat }, offered] = await Promise.all([this.optchat(found, named), this.models(found)]), terminal = this.options.opener !== undefined;
+    const [{ source, ...optchat }, offered] = await Promise.all([this.optchat(found, named), this.models(found)]), terminal = this.options.opener !== undefined;
     const providers = [...new Set(offered?.map(model => model.provider))].sort();
     const login: State['login'] = !offered ? { state: 'unknown', providers, message: 'Pi did not say which models it can use.' }
       : providers.length ? { state: 'ok', providers, terminal }
       : { state: 'missing', providers, terminal, message: `No model provider is logged in. Log in ${terminal ? 'with your account here, or ' : 'to one '}in a terminal (anthropic, openai-codex, github-copilot or another), then check again:`, command: shown(named, ['auth', 'login', 'anthropic']) };
-    return { found, npm, state: { pi, optchat, login } };
+    return { found, source, state: { pi, optchat, login } };
   }
   /** pi-optchat as this Pi has it: `pi list` prints each package's source and under it the folder it is in. A package from npm
-   * (`npm`) is the app's to install and update; a folder of yours (a checkout) is not. */
-  private async optchat(pi: Found, named: Launch): Promise<State['optchat'] & { npm?: boolean }> {
+   * is the app's to install and update; one pinned to a version, or a folder of yours (a checkout), is not (`source`). */
+  private async optchat(pi: Found, named: Launch): Promise<State['optchat'] & { source?: Source }> {
     const { code, output } = await this.ask(pi, ['list', '--no-approve'], 20_000);
     if (code !== 0) return { state: 'unknown', message: 'Pi did not list its packages.', command: shown(named, ['list']) };
     const lines = output.split('\n').map(line => line.trim());
@@ -349,11 +374,11 @@ export class Setup {
       if (!isAbsolute(path)) continue;
       const version = manifest(path)?.version;
       if (version === undefined) continue;
-      const npm = lines[at - 1] === OPTCHAT;
-      if (!older(version, MINIMUM_OPTCHAT)) return { state: 'ok', version, path, npm };
-      return { state: 'old', version, path, ...npm
+      const from = source(lines[at - 1]);
+      if (!older(version, MINIMUM_OPTCHAT)) return { state: 'ok', version, path, source: from };
+      return { state: 'old', version, path, source: from, ...from === 'npm'
         ? { installable: true, message: `Older than ${MINIMUM_OPTCHAT}, which this app needs. Update it here, or in a terminal:`, command: shown(named, ['update', OPTCHAT]) }
-        : { message: `Older than ${MINIMUM_OPTCHAT}, which this app needs. It is a folder of yours, so the app leaves it alone: update it there.` } };
+        : { message: `Older than ${MINIMUM_OPTCHAT}, which this app needs. ${ALONE[from]}` } };
     }
     return { state: 'missing', installable: true, message: 'Not installed in this Pi. Install it here, or in a terminal:', command: shown(named, ['install', OPTCHAT]) };
   }

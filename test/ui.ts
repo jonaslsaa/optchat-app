@@ -2530,7 +2530,8 @@ test('the update button is always at the sidebar\'s foot, opens what is out of O
   const without = await open('chat'), plain = await connect(server.url), foot = without.getByRole('navigation', { name: 'Windows' }).getByRole('button', { name: /^Updates/ });
   await foot.click();
   const list = without.getByRole('dialog', { name: 'Updates' });
-  await list.getByText('1.5.2 · Up to date').waitFor();
+  // Nobody was asked what is out: it is not said to be up to date.
+  await list.getByText('1.5.2 · not checked yet').waitFor();
   assert.deepEqual(await list.locator('li .font-medium').allTextContents(), ['Pi', 'pi-optchat']);
   await assert.rejects(plain.request('updateNow', {}), /does not update itself/);
   plain.close();
@@ -2547,8 +2548,8 @@ test('the update button is always at the sidebar\'s foot, opens what is out of O
   chmodSync(script.command, 0o755);
   let optchat = '0.12.2';
   const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi: script, latest: async what => what === 'pi' ? '1.5.2' : optchat, update: params => { asked.push(params); } });
-  const visit = async (viewport = WIDE) => {
-    const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+  const visit = async (viewport = WIDE, reducedMotion: 'reduce' | 'no-preference' = 'reduce') => {
+    const context = await browser.newContext({ viewport, reducedMotion });
     await context.addInitScript(saved => localStorage.setItem('optchat-app', saved), JSON.stringify({ tabs: ['updated'], profile: 'updated', selected: {} }));
     const page = await context.newPage();
     await page.goto(own.page);
@@ -2624,6 +2625,51 @@ test('the update button is always at the sidebar\'s foot, opens what is out of O
     own.updating({ state: 'ready', version: '1.4.0' });
     await narrow.locator('header [data-update="ready"]').waitFor();
     await narrow.context().close();
+
+    // At its narrowest, the top row's button is far to the right: its popover is held inside the window, buttons and all.
+    optchat = '0.12.9';
+    const least = await visit({ width: 380, height: 700 }), opened = least.getByRole('dialog', { name: 'Updates' });
+    await least.locator('header').getByRole('button', { name: /^Updates/ }).click();
+    await opened.getByRole('button', { name: 'Check for updates' }).click();
+    const all = opened.getByRole('button', { name: 'Update all' });
+    await all.waitFor();
+    for (const part of [opened, all]) {
+      const spot = await part.boundingBox();
+      assert.ok(spot && spot.x >= 0 && spot.x + spot.width <= 380, JSON.stringify(spot));
+    }
+    await least.keyboard.press('Escape');
+    // In the sidebar that lies over the narrow page, one Esc closes the popover and not the sidebar, and the next the sidebar.
+    await least.getByRole('button', { name: 'Toggle the sidebar' }).click();
+    const drawer = least.getByRole('navigation', { name: 'Windows' });
+    await drawer.getByRole('button', { name: /^Updates/ }).click();
+    await opened.waitFor();
+    await least.keyboard.press('Escape');
+    await opened.waitFor({ state: 'detached' });
+    assert.equal(await drawer.isVisible(), true);
+    await least.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'hidden' });
+    await least.context().close();
+
+    // The icon turns while the app looks, finishes its turn once the look is over, and stands still for whoever asked for
+    // less motion.
+    own.updating({ state: 'idle', looked: true });
+    optchat = '0.12.8';
+    const asks = await connect(own.url);
+    await asks.request('setup', { fresh: true });
+    asks.close();
+    for (const motion of ['no-preference', 'reduce'] as const) {
+      own.updating({ state: 'looking' });
+      const moving = await visit(WIDE, motion), icon = moving.locator('[data-update="looking"] svg'), turns = () => moving.locator('[data-update] svg').first().evaluate(icon => getComputedStyle(icon).animationName);
+      await icon.waitFor();
+      assert.equal(await turns() !== 'none', motion === 'no-preference', motion);
+      own.updating({ state: 'idle', looked: true });
+      await moving.locator('[data-update="idle"]').waitFor();
+      if (motion === 'no-preference') {
+        assert.notEqual(await turns(), 'none', 'the turn it began is finished, not cut off');
+        await moving.waitForFunction(() => getComputedStyle(document.querySelector('[data-update] svg')!).animationName === 'none', undefined, { timeout: 3000 });
+      }
+      await moving.context().close();
+    }
   } finally { await own.close(); }
 });
 

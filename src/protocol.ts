@@ -112,12 +112,13 @@ export type Settings = Static<typeof Settings>;
 /** One thing the app needs before it can run a chat. `ok`: there and new enough. `missing`: not there. `old`: there, and too
  * old. `unknown`: could not be told (Pi itself is missing, or did not answer). `message` says what is wrong and what to do in
  * the other states, and `command` is the exact line that does it in a terminal; `path` is where it was found. `latest`: a
- * newer one that is out, which `message` tells of. `installable`: the app can put it right or update it itself (`install`),
+ * newer one that is out, which `message` tells of; `checked`: the app has heard what is out, so no `latest` means it is up to
+ * date (until then it may not be). `installable`: the app can put it right or update it itself (`install`),
  * which it does only when you ask, and only for what it can change: Pi (the app's own with npm, one of yours with Pi's own
  * `pi update self`), and a pi-optchat that Pi installed from npm. Never a pi-optchat that is a folder on your disk. */
 const Need = Type.Object({
   state: Type.Enum(['ok', 'missing', 'old', 'unknown']), version: Type.Optional(Type.String()), path: Type.Optional(Type.String()),
-  latest: Type.Optional(Type.String()), message: Type.Optional(Type.String()), command: Type.Optional(Type.String()), installable: Type.Optional(Type.Boolean()),
+  latest: Type.Optional(Type.String()), checked: Type.Optional(Type.Boolean()), message: Type.Optional(Type.String()), command: Type.Optional(Type.String()), installable: Type.Optional(Type.Boolean()),
 });
 /** What the app can install. */
 const Installed = Type.Enum(['pi', 'optchat']);
@@ -432,9 +433,9 @@ export const methods = {
   setup: method(Type.Object({ fresh: Type.Optional(Type.Boolean()) }), Setup),
   /** Installs what is missing, or updates what is too old or has a newer one out, where the setup says `installable`: Pi into
    * the app's own folder (or a Pi of yours with `pi update self`), pi-optchat with Pi's `pi install` or `pi update`. `all`:
-   * each that is installable, Pi first, stopping at one that fails. Answers once it has started; its progress and its end come
-   * as `setup` pushes. */
-  install: method(Type.Object({ what: Type.Union([Installed, Type.Literal('all')]) }), none),
+   * each that is installable, Pi first, stopping at one that fails. Answers once it has started, or with `wait` once all of it
+   * has ended, with whether all of it worked (`done`); its progress and its end come as `setup` pushes. */
+  install: method(Type.Object({ what: Type.Union([Installed, Type.Literal('all')]), wait: Type.Optional(Type.Boolean()) }), Type.Object({ done: Type.Optional(Type.Boolean()) })),
   /** Opens a terminal in which Pi signs you in to a provider with your account, in your browser (`pi auth login`). The sign-in
    * is between you, Pi and the provider: the app starts it, and sees nothing of it. */
   signIn: method(Type.Object({ provider: Account }), none),

@@ -137,8 +137,9 @@ export function clicked(state: Updating | undefined, does: { open(page: string):
 }
 /** Looks for updates and installs them. `look` asks for the latest release and, if it is newer, makes it ready and says so
  * once (`ready`), or says that you have to get it yourself (`manual`): where the app cannot be replaced, or the same version
- * could not be installed before. A look you `asked` for says again what was said before, and every look answers what it
- * found: an update (`found`), nothing newer (`none`), or that it is looking already, which may be a download (`busy`).
+ * could not be installed before. A look you `asked` for says again what was said before; a `quiet` one, as the update
+ * button's Check for updates, says nothing but in `state`, which is where you see it then, so it counts as said. Every look
+ * answers what it found: an update (`found`), nothing newer (`none`), or that it is looking already, which may be a download (`busy`).
  * `state` is what it is doing now, the one account of it for whatever shows it, and `changed` is told each time it changes:
  * a download says so at every percent, and a look that fails leaves its reason there until the next one.
  * `install` is for the app's end, once everything it runs has stopped: it puts the ready
@@ -150,7 +151,8 @@ export function updater({ bundle, version, feed = LATEST, failed, ready, manual,
   const giveUp = (version: string) => { try { writeFileSync(failed, version); } catch { /* Then it is tried again. */ } };
   return {
     state: () => state,
-    async look(asked = false): Promise<'found' | 'none' | 'busy'> {
+    async look(how: 'background' | 'asked' | 'quiet' = 'background'): Promise<'found' | 'none' | 'busy'> {
+      const asked = how === 'asked', quiet = how === 'quiet';
       // One at a time, and none while an update waits for the app to quit: the next one is found by the app it becomes.
       if (looking) return 'busy';
       if (staged) { if (asked) ready(staged.update); return 'found'; }
@@ -164,7 +166,7 @@ export function updater({ bundle, version, feed = LATEST, failed, ready, manual,
         if (!update) { now({ state: 'idle', looked: true }); return 'none'; }
         if (!can || gaveUp() === update.version) {
           now({ state: 'manual', version: update.version, page: update.page });
-          if (update.version !== told || asked) { told = update.version; manual(update); }
+          if (update.version !== told || asked) { told = update.version; if (!quiet) manual(update); }
           return 'found';
         }
         const downloading = (percent: number) => { if (state.state !== 'downloading' || state.percent !== percent) now({ state: 'downloading', version: update.version, percent }); };
@@ -175,7 +177,7 @@ export function updater({ bundle, version, feed = LATEST, failed, ready, manual,
         staged = { app, update };
         told = update.version;
         now({ state: 'ready', version: update.version });
-        ready(update);
+        if (!quiet) ready(update);
         return 'found';
       } catch (error) { now({ state: 'failed', error: words(error) }); throw error; } finally { looking = false; }
     },

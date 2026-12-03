@@ -71,7 +71,7 @@ Open a connected window for a side task. It reads the same memory, and **Complet
 - **Themes.** Six to pick from in Settings, each in light and dark, some with a night sky at the top of the sidebar, and your own as small files.
 - **A proper Mac app.** It follows light and dark, keeps the Mac awake while agents work, remembers where its window was, and asks before it quits on running agents.
 - **Setup in the app.** It installs Pi and pi-optchat, signs you in, and keeps every setting on one page. Once a newer Pi or pi-optchat is installed, the app moves its chats onto it as soon as they have nothing running, and asks first when they do.
-- **One place for updates.** The round button at the foot of the sidebar gets a mark when OptChat, Pi or pi-optchat has a newer version out. Click it to see all three and update each, or all at once. Nothing updates until you click.
+- **One place for updates.** The round button at the foot of the sidebar gets a mark when OptChat, Pi or pi-optchat has a newer version out. Click it to see all three and update each, or all at once. Pi and pi-optchat update only when you click; OptChat downloads its own update and asks before it restarts into it.
 
 ## Install
 

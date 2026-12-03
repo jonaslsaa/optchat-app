@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 
 /** The desktop app's main process: `src/desktop/main.ts` with the server and everything it imports, as one JavaScript file in
@@ -5,4 +6,6 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   build: { ssr: 'src/desktop/main.ts', outDir: 'dist/desktop', emptyOutDir: true, target: 'node22', minify: false, rollupOptions: { output: { entryFileNames: 'main.js' } } },
   ssr: { noExternal: true, external: ['electron'] },
+  // The pi-optchat the app is built with, as it is in node_modules now: the packaged app has none to read it from (setup.ts).
+  define: { __BUILT_OPTCHAT__: JSON.stringify(JSON.parse(readFileSync('node_modules/pi-optchat/package.json', 'utf8')).version) },
 });

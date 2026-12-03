@@ -1,6 +1,6 @@
 import { DownloadIcon, RefreshCwIcon, RotateCwIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { escapes } from './keys.ts';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useOverlay } from './keys.ts';
 import { app, type State } from './store.ts';
 import { Button, cn, Spinner } from './ui.tsx';
 import { summary, updates, type Line } from './updates.ts';
@@ -20,33 +20,38 @@ function Refresh({ looking }: { looking: boolean }) {
 
 /** What a line's button does: it installs or updates Pi or pi-optchat, or hands the app's own update to the app, which asks
  * whether to restart into one that is ready, or opens the page of one you download yourself. */
-function Act({ line: { action, name }, disabled }: { line: Line; disabled: boolean }) {
+function Act({ line: { action, name }, disabled, does }: { line: Line; disabled: boolean; does: (act: () => Promise<unknown>) => void }) {
   if (!action) return null;
   const label = action.kind === 'install' ? action.label : action.kind === 'restart' ? 'Restart' : 'Download';
-  return <Button variant="outline" size="xs" disabled={disabled} aria-label={`${label} ${name}`} onClick={() => void (action.kind === 'install' ? app.install(action.what) : app.update())}>{label}</Button>;
+  return <Button variant="outline" size="xs" disabled={disabled} aria-label={`${label} ${name}`} onClick={() => does(() => action.kind === 'install' ? app.install(action.what) : app.update())}>{label}</Button>;
 }
+/** The gap the popover keeps from the window's edges. */
+const EDGE = 8;
 
 /** The update button, at the sidebar's foot (or in the top row while the sidebar is closed, `below`, with its popover under
  * it): a small round one that shows what is going on with the app's own updates and with Pi's and pi-optchat's, and has a
  * mark when something is for you: an update (blue), or one that failed (amber). It turns while the app looks or installs,
  * and fills a ring while it downloads. A click opens what it is about: a line for each (`updates.ts`), with its own Update,
- * Update all where there are two (Pi and pi-optchat first, the app's own last, as it restarts), and Check for updates. Nothing updates until you ask. The icons, the ring and the popover
+ * Update all where there are two (Pi and pi-optchat first, the app's own last, as it restarts; it stays, held, while they
+ * install), and Check for updates. Pi and pi-optchat are updated only when you ask. The icons, the ring and the popover
  * are T3 Code's sidebar update button (MIT, see THIRD_PARTY_NOTICES.md). */
 export function UpdateButton({ state, below = false, className }: { state: State; below?: boolean; className?: string }) {
   const all = updates(state), { update } = state, text = summary(all), [open, setOpen] = useState(false), [checking, setChecking] = useState(false);
   const box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), popover = useRef<HTMLDivElement>(null);
-  // A click anywhere else closes it, and so does Esc, wherever the focus is (a button clicked in it may have let go of it),
-  // heard before anything else hears it, and taken: a run in the chat goes on.
-  useEffect(() => {
-    if (!open) return;
-    popover.current?.focus();
-    const away = ({ target }: PointerEvent) => { if (target instanceof Node && !box.current?.contains(target)) setOpen(false); };
-    const key = (event: KeyboardEvent) => escapes(event, () => { setOpen(false); button.current?.focus(); });
-    addEventListener('pointerdown', away, true);
-    addEventListener('keydown', key, true);
-    return () => { removeEventListener('pointerdown', away, true); removeEventListener('keydown', key, true); };
+  // A click on an Update waits for the server's answer, by which the install is under way: a second one meanwhile is not sent.
+  const [sending, setSending] = useState(false), does = (act: () => Promise<unknown>) => { setSending(true); void act().finally(() => setSending(false)); };
+  // Esc closes it, and nothing else (a run in the chat goes on), and so does a click anywhere else (`useOverlay`).
+  useOverlay(open, () => setOpen(false), box, button);
+  useEffect(() => { if (open) popover.current?.focus(); }, [open]);
+  // Held inside the window: on a narrow page, the button in the top row is too far right for it to open from its left edge.
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    if (!open || !box.current || !popover.current) return;
+    const { left } = box.current.getBoundingClientRect(), room = document.documentElement.clientWidth - EDGE - popover.current.offsetWidth;
+    setShift(Math.max(EDGE, Math.min(left, room)) - left);
   }, [open]);
   const check = () => { setChecking(true); void app.checkUpdates().finally(() => setChecking(false)); };
+  const held = all.installing || sending;
   const looking = update?.state === 'looking' || all.installing || checking, downloading = update?.state === 'downloading' ? update : undefined;
   return (
     <div ref={box} className={cn('relative', className)}>
@@ -70,8 +75,8 @@ export function UpdateButton({ state, below = false, className }: { state: State
           : all.available > 0 && <span className={cn(MARK, 'enter bg-sky-500 dark:bg-sky-300/80')} />}
       </Button>
       {open && (
-        <div ref={popover} role="dialog" aria-label="Updates" tabIndex={-1}
-          className={cn('enter enter-grow absolute left-0 z-50 w-[min(19rem,calc(100vw-1.5rem))] rounded-lg border bg-popover text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]',
+        <div ref={popover} role="dialog" aria-label="Updates" tabIndex={-1} style={{ left: shift }}
+          className={cn('enter enter-grow absolute z-50 w-[min(19rem,calc(100vw-1.5rem))] rounded-lg border bg-popover text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]',
             below ? 'top-full mt-2 origin-top-left' : 'bottom-full mb-2 origin-bottom-left')}>
           <p className="px-3 pt-2.5 pb-1 font-medium text-sm">Updates</p>
           <ul className="px-1.5">
@@ -82,7 +87,7 @@ export function UpdateButton({ state, below = false, className }: { state: State
                   {line.percent !== undefined && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-foreground/60 transition-[width] duration-300" style={{ width: `${line.percent}%` }} /></span>}
                   {line.note && <p className={cn('mt-0.5 line-clamp-3 break-words text-xs', line.failed ? 'text-error-foreground' : 'text-muted-foreground')}>{line.note}</p>}
                 </div>
-                {line.busy ? <Spinner className="mt-0.5 text-muted-foreground" /> : <Act line={line} disabled={all.installing} />}
+                {line.busy ? <Spinner className="mt-0.5 text-muted-foreground" /> : <Act line={line} disabled={held} does={does} />}
               </li>
             ))}
             {!all.lines.length && <li className="px-1.5 py-2 text-muted-foreground text-xs">Not known yet.</li>}
@@ -90,7 +95,7 @@ export function UpdateButton({ state, below = false, className }: { state: State
           <div className="mt-1 flex items-center gap-2 border-t px-1.5 py-1.5">
             <Button variant="ghost-muted" size="xs" disabled={looking} onClick={check}>{checking ? <Spinner className="size-3" /> : <RefreshCwIcon />}Check for updates</Button>
             <span className="flex-1" />
-            {all.available > 1 && <Button size="xs" disabled={all.installing} onClick={() => void app.updateAll()}>Update all</Button>}
+            {all.all > 1 && <Button size="xs" disabled={held} onClick={() => does(() => app.updateAll())}>Update all</Button>}
           </div>
         </div>
       )}

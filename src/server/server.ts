@@ -16,7 +16,7 @@ import { mentions } from './mentions.ts';
 import { reason } from './pi.ts';
 import { profileDirectory, Profiles } from './profiles.ts';
 import { appHome, isDirectory, readSettings, readThemes, writeSettings } from './settings.ts';
-import { Setup, type Launch } from './setup.ts';
+import { Setup, type Launch, type SetupOptions } from './setup.ts';
 import { usage } from './usage.ts';
 import { Windows, type WindowsOptions } from './windows.ts';
 
@@ -38,9 +38,11 @@ export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'gr
   npm?: Launch;
   /** What opens a file in a terminal of its own, for Pi's sign-in. Without it the server opens none. */
   opener?: Launch;
-  /** How the newest Pi that is out is learned (`newestPi` in `setup.ts`). Without it the server neither tells of a newer Pi nor
-   * installs a patch of its own Pi, so no test asks the network. */
-  latest?: () => Promise<string | undefined>;
+  /** How the newest Pi or pi-optchat that is out is learned (`newest` in `setup.ts`). Without it the server tells of no newer
+   * one, so no test asks the network. */
+  latest?: SetupOptions['latest'];
+  /** The pi-optchat the app is built with (`BUILT` in `setup.ts`), which what is out is never less than. None in a test. */
+  built?: string;
   /** What time it is, for what a profile used "Today": the clock's, unless said. */
   now?: () => number;
   /** What starts your editor on a file the chat named (`launch` in `files.ts`). Without it the server opens none, so nothing a
@@ -56,9 +58,10 @@ export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'gr
   /** Origins that may connect besides the server's own page: the scheme a desktop shell loads the UI from, as T3 Code's
    * `t3code://app`, or Vite's address in development. */
   origins?: readonly string[];
-  /** What a click on a page's update button does, in an app that updates itself: the desktop app's, which also says what its
-   * updater is doing (`updating`). A server without it has no updater, and its pages show nothing of updates. */
-  update?: () => void;
+  /** What a click on a page's Update of the app does, in an app that updates itself: the desktop app's, which also says what
+   * its updater is doing (`updating`). `look`: only look, quietly. A server without it has no updater, and its pages show
+   * nothing of the app's own updates. */
+  update?: (params: Params<'updateNow'>) => void;
   /** The secret a client connects with (`url`, and `page` after its #): a new one each start unless said, so a page or a
    * program from before it started again is refused. A test that starts a server again on the same address names it. */
   token?: string;
@@ -70,7 +73,7 @@ const loopback = (url: string) => { try { return LOOPBACK.includes(new URL(url).
 /** Starts the app's server on this machine only: the protocol of `protocol.ts` on a WebSocket at `/ws`, a profile's images at
  * `/images/<profile>/<name>`, a picture on this machine a reply shows at `/file?path=<path>&token=<token>` (`picture`), and the
  * UI's page everywhere else. `close` stops every Pi it started and waits for them. */
-export async function startServer({ port = 0, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), cwd, pi, flags = [], npm, gh, opener, latest, launcher, editors = () => installed(), update, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
+export async function startServer({ port = 0, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), cwd, pi, flags = [], npm, gh, opener, latest, built, launcher, editors = () => installed(), update, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
   ui = resolve(ui);
   home = resolve(home); // Pi runs in each window's directory, and has to find the same profiles from there.
   app = resolve(app); // And npm runs in the app's folder, where a path that is not whole would be another folder.
@@ -79,7 +82,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   const send = (socket: WebSocket, message: ServerMessage) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
   const push = (push: Push) => { for (const socket of sockets.clients) send(socket, push); };
   let settings = readSettings(app), updating: Updating | undefined;
-  const setup = new Setup({ app, cwd, pi, npm, opener, push: setup => push({ push: 'setup', setup }), installed: () => void everywhere(), latest });
+  const setup = new Setup({ app, cwd, pi, npm, opener, push: setup => push({ push: 'setup', setup }), installed: () => void everywhere(), latest, built });
   // A window runs in the folder the settings name, unless that folder is gone since it was kept.
   const windows = new Windows({ home, grace, push, cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
   const imports = new Imports({ home, histories, app, owned: profile => windows.owned(profile) });
@@ -133,7 +136,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     importStart: params => imports.start(params), importControl: params => imports.control(params), importStatus: params => imports.status(params),
     usage: ({ profile, range }) => usage(profileDirectory(home, profile), range, now()),
     update: () => ({ ...updating && { update: updating } }),
-    updateNow: () => { if (!update || !updating) throw new Error('This app does not update itself.'); update(); return {}; },
+    updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },
     settings: () => settings,
     setSettings: params => { settings = writeSettings(app, settings, params); push({ push: 'settings', settings }); return settings; },
     themes: () => readThemes(app),
@@ -144,7 +147,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       launcher({ command: process.platform === 'win32' ? 'explorer' : process.platform === 'darwin' ? '/usr/bin/open' : 'xdg-open', args: [folder] });
       return {};
     },
-    setup: async params => { const state = await setup.state(params); if (params.fresh) await everywhere(); return state; }, install: async params => { await setup.install(params); return {}; },
+    setup: async params => { const state = await setup.state(params); if (params.fresh) await everywhere(); return state; }, install: async params => { const { ended } = await setup.install(params); return params.wait ? { done: await ended } : {}; },
     signIn: async params => { await setup.signIn(params); return {}; }, signedIn: params => setup.signedIn(params),
   };
   const isMethod = (method: string): method is Method => Object.hasOwn(handlers, method);

@@ -83,22 +83,29 @@ export function useMenu(does: (action: MenuAction) => boolean | void, deps: read
     return () => { clearTimeout(waited); take = undefined; };
   }, deps);
 }
+/** The overlays that are open, the last opened last: only that one hears Esc. */
+const overlays: object[] = [];
 /** A menu or a list that lies over the page while it is `open`, under `root` with the button that opens it. Esc closes it and
  * nothing else, wherever the focus is (a click on a row of it leaves the focus with the page), so the key is heard on its way
  * down, before any shortcut; the focus is then on `opener` again. A press anywhere else closes it too. One that a modal
- * dialog lies over does not hear Esc: the dialog is nearer, and the key is for what is in it. */
+ * dialog lies over does not hear Esc: the dialog is nearer, and the key is for what is in it. Nor does one that another
+ * opened since lies in or over, as the update button's popover in the sidebar that lies over a narrow page: Esc closes the
+ * nearest, and the next one the one under it. */
 export function useOverlay(open: boolean, close: () => void, root: RefObject<HTMLElement | null>, opener: RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!open) return;
+    const me = {};
+    overlays.push(me);
     const away = (event: PointerEvent) => { if (event.target instanceof Node && !root.current?.contains(event.target)) close(); };
     // Any modal dialog, not the topmost: enough while no overlay lies in a modal that another modal lies over.
     const pressed = (event: KeyboardEvent) => {
+      if (overlays.at(-1) !== me) return;
       // The box a window is renamed in (`Rename`) is nearer: its Esc puts the name back, and the next one closes this.
       if (event.target instanceof Element && event.target.closest('[data-renaming]')) return;
       if (!document.querySelector('dialog:modal') || root.current?.closest('dialog:modal')) escapes(event, () => { close(); opener.current?.focus(); });
     };
     addEventListener('pointerdown', away); addEventListener('keydown', pressed, true);
-    return () => { removeEventListener('pointerdown', away); removeEventListener('keydown', pressed, true); };
+    return () => { overlays.splice(overlays.indexOf(me), 1); removeEventListener('pointerdown', away); removeEventListener('keydown', pressed, true); };
   }, [open]);
 }
 /** The arrows walk a list's buttons, round its ends. */

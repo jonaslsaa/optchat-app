@@ -21,6 +21,7 @@ import { Settings, Welcome } from './Settings.tsx';
 import { missing } from './Setup.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { UpdateButton } from './Update.tsx';
+import { updates } from './updates.ts';
 import { app, mainOf, profileName, shelved, title, UNTITLED, useApp, type State } from './store.ts';
 import { Timeline } from './Timeline.tsx';
 import { chat, idle, logged, spoken } from './transcript.ts';
@@ -64,6 +65,8 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const live = (window && state.live[window.id]) ?? NOTHING, log = state.logs[profile], session = window && state.sessions[window.id];
   // The main chat is the profile's log. A connected window's conversation is only in its Pi until it is handed off.
   const own = window?.role === 'connected', memory = remembering && !own;
+  // What the update button has to say, which keeps it in the top row while the sidebar is closed.
+  const heard = updates(state);
   const since = window?.since, run = useMemo(() => current({ since }, live.messages), [since, live.messages]);
   const before = useMemo(() => own ? spoken(current({ since }, session ?? [])) : logged(log?.entries ?? []), [own, since, session, log?.entries]);
   const items = useMemo(() => chat(before, { ...live, messages: run }), [before, run, live.streaming, live.sent]);
@@ -123,8 +126,8 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
         <header className={cn('flex h-(--topbar-height) shrink-0 items-center gap-2 px-3 sm:px-5', !covered && 'window-bar', sidebar ? 'max-md:window-start' : 'window-start')}>
           <Button ref={opener} variant="ghost-muted" size="icon-sm" aria-label="Toggle the sidebar" aria-pressed={sidebar} onClick={toggle}><PanelLeftIcon /></Button>
           {/* The update button is at the sidebar's foot. With the sidebar closed it is here, while it has something to say; on a
-              narrow page, where the row is full, only while that is for you to act on, and not while the app looks or downloads. */}
-          {!sidebar && state.update && state.update.state !== 'idle' && <UpdateButton update={state.update} className={cn('-ms-1', (state.update.state === 'looking' || state.update.state === 'downloading') && 'max-md:hidden')} />}
+              narrow page, where the row is full, only while that is for you to act on, and not while something looks or installs. */}
+          {!sidebar && (heard.available || heard.failed || heard.busy) && <UpdateButton state={state} below className={cn('-ms-1', !heard.available && !heard.failed && 'max-md:hidden')} />}
           {state.tabs.length === 1 && <><ProfileName state={state} profile={profile} onNew={onNewProfile} onImport={onImport} /><span aria-hidden="true" className="-ms-1.5 text-muted-foreground/50 text-sm">/</span></>}
           {/* A connected window's name is renamed with a double-click, as its row in the sidebar is: so in the desktop app it is
               not what drags the window, whose title bar would take the double-click. A box is for the window it was opened on. */}

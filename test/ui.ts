@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
@@ -2524,18 +2524,30 @@ test('with motion on, what you open comes in, and with less motion it is there a
   }
 });
 
-test('the update button says what the updater is doing in each of its states, a click does the next thing, and it is there only where the app updates itself', async () => {
-  // A server no updater spoke to, as one a browser is opened on: no button, and nothing to click.
-  const without = await open('chat'), plain = await connect(server.url);
-  assert.equal(await without.locator('[data-update]').count(), 0);
+test('the update button is always at the sidebar\'s foot, opens what is out of OptChat, Pi and pi-optchat, and does only what you click', async () => {
+  // A server no updater spoke to, as one a browser is opened on: the button is there for Pi and pi-optchat, the app's own
+  // update is not, and nothing asks the app's updater.
+  const without = await open('chat'), plain = await connect(server.url), foot = without.getByRole('navigation', { name: 'Windows' }).getByRole('button', { name: /^Updates/ });
+  await foot.click();
+  const list = without.getByRole('dialog', { name: 'Updates' });
+  // Nobody was asked what is out: it is not said to be up to date.
+  await list.getByText('1.5.2 · not checked yet').waitFor();
+  assert.deepEqual(await list.locator('li .font-medium').allTextContents(), ['Pi', 'pi-optchat']);
   await assert.rejects(plain.request('updateNow', {}), /does not update itself/);
   plain.close();
   await without.context().close();
-  // The desktop app's: a server with an updater, which says what it is doing.
-  let clicks = 0;
-  const at = join(home, 'updates');
+
+  // The desktop app's: a server with an updater, which says what it is doing, and a Pi of its own whose pi-optchat from npm
+  // falls behind what is out.
+  const asked: { look?: boolean }[] = [], at = join(home, 'updates'), folder = join(at, 'pi'), installed = join(folder, 'pi-optchat'), script = { command: join(at, 'pi.sh'), args: [] };
   createProfile(at, 'updated');
-  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, update: () => { clicks++; } });
+  mkdirSync(installed, { recursive: true });
+  writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
+  writeFileSync(join(folder, 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic'], optchat: '0.12.8', packages: { 'npm:pi-optchat': installed } }));
+  writeFileSync(script.command, `#!/bin/sh\nFAKE_PI_HOME='${folder}' exec '${process.execPath}' '${join(import.meta.dirname, 'fake-pi.ts')}' "$@"\n`);
+  chmodSync(script.command, 0o755);
+  let optchat = '0.12.2';
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi: script, latest: async what => what === 'pi' ? '1.5.2' : optchat, update: params => { asked.push(params); } });
   const visit = async (viewport = WIDE, reducedMotion: 'reduce' | 'no-preference' = 'reduce') => {
     const context = await browser.newContext({ viewport, reducedMotion });
     await context.addInitScript(saved => localStorage.setItem('optchat-app', saved), JSON.stringify({ tabs: ['updated'], profile: 'updated', selected: {} }));
@@ -2547,69 +2559,107 @@ test('the update button says what the updater is doing in each of its states, a 
   try {
     own.updating({ state: 'idle', looked: false });
     const page = await visit(), sidebar = page.getByRole('navigation', { name: 'Windows' }), button = sidebar.locator('[data-update]'), top = page.locator('header [data-update]');
-    /** The button says `name`, and a click on it reaches the app or, while it is busy, does nothing. */
-    const shows = async (name: string, clicked: boolean, where = button) => {
-      await where.and(page.getByRole('button', { name, exact: true })).waitFor({ timeout: 3000 }).catch(() => assert.fail(`No update button that says "${name}".`));
-      assert.equal(await where.getAttribute('title'), name);
-      const before = clicks;
-      // While it is busy the button says it is not one (aria-disabled), and a click that lands on it all the same does nothing.
-      assert.equal(await where.getAttribute('aria-disabled'), clicked ? null : 'true', name);
-      await where.click({ force: true });
-      await page.waitForTimeout(200);
-      assert.equal(clicks - before, clicked ? 1 : 0, name);
-    };
-    await shows('Look for an update', true);
-    // At the sidebar's foot, on the left.
-    const [foot, bar] = [await button.boundingBox(), await sidebar.boundingBox()];
-    assert.ok(foot && bar && foot.y + foot.height > bar.y + bar.height - 16 && foot.x < bar.x + 16, JSON.stringify({ foot, bar }));
-    own.updating({ state: 'looking' });
-    await shows('Looking for an update…', false);
-    own.updating({ state: 'downloading', version: '1.1.0', percent: 40 });
-    await shows('Downloading OptChat 1.1.0: 40%', false);
-    // The ring is as full as the download: 40% of the way round.
+    const popover = page.getByRole('dialog', { name: 'Updates' });
+    await button.and(page.getByRole('button', { name: 'Updates', exact: true })).waitFor();
+    // At the sidebar's foot, on the left, with its popover over it.
+    const [spot, bar] = [await button.boundingBox(), await sidebar.boundingBox()];
+    assert.ok(spot && bar && spot.y + spot.height > bar.y + bar.height - 16 && spot.x < bar.x + 16, JSON.stringify({ spot, bar }));
+    await button.click();
+    await popover.getByText('Not checked yet').waitFor();
+    const [box] = [await popover.boundingBox()];
+    assert.ok(box && spot && box.y + box.height <= spot.y, 'the popover opens over the button');
+    // Check for updates looks for the app's own, quietly, and at Pi and pi-optchat again: here a newer pi-optchat is out.
+    optchat = '0.12.8';
+    await popover.getByRole('button', { name: 'Check for updates' }).click();
+    await popover.getByText('0.12.2 → 0.12.8').waitFor();
+    assert.deepEqual(asked, [{ look: true }]);
+    await page.getByRole('button', { name: 'Updates: 1 available' }).waitFor();
+    assert.equal(await button.getAttribute('data-updates'), '1');
+    await popover.getByRole('button', { name: 'Update pi-optchat' }).waitFor();
+    // An update of the app that is ready is one more, with its own button, which hands the click to the app.
+    own.updating({ state: 'ready', version: '1.4.0' });
+    await popover.getByText('1.4.0 is ready').waitFor();
+    await page.getByRole('button', { name: 'Updates: 2 available' }).waitFor();
+    await popover.getByRole('button', { name: 'Restart OptChat' }).click();
+    assert.deepEqual(asked, [{ look: true }, {}]);
+    // Update all: pi-optchat with Pi's own `pi update`, and once that went well the app's update, which asks before it restarts.
+    await popover.getByRole('button', { name: 'Update all' }).click();
+    await popover.getByText('0.12.8 · Up to date').waitFor();
+    for (let tries = 0; asked.length < 3 && tries < 100; tries++) await page.waitForTimeout(50);
+    assert.deepEqual(asked, [{ look: true }, {}, {}]);
+    optchat = '0.12.8';
+    // A download fills the ring: 40% of the way round.
+    own.updating({ state: 'downloading', version: '1.4.0', percent: 40 });
+    await popover.getByText('Downloading 1.4.0 · 40%').waitFor();
     const [whole, left] = await button.locator('circle').last().evaluate(ring => [Number(ring.getAttribute('stroke-dasharray')), Number(ring.getAttribute('stroke-dashoffset'))]);
     assert.ok(Math.abs(left / whole - 0.6) < 0.001, `${left} of ${whole}`);
-    own.updating({ state: 'ready', version: '1.1.0' });
-    await shows('OptChat 1.1.0 is ready. Restart to install it', true);
-    own.updating({ state: 'manual', version: '1.1.0', page: 'https://example.com/release' });
-    await shows('OptChat 1.1.0 is out. Open its page to download it', true);
     own.updating({ state: 'failed', error: 'GitHub answered 403.' });
-    await shows('Could not update: GitHub answered 403. Try again', true);
-    own.updating({ state: 'idle', looked: true });
-    await shows('No update found. Look again', true);
-    // A double click is one click: one question asked, one page opened.
-    const once = clicks;
-    await button.dblclick();
-    await page.waitForTimeout(200);
-    assert.equal(clicks - once, 1, 'a double click');
+    await popover.getByText('GitHub answered 403.').waitFor();
 
-    // With the sidebar closed, the button is in the top row while there is something to say, and not while there is nothing.
+    // Esc closes it and gives the focus back to the button; a click anywhere else closes it too.
+    await page.keyboard.press('Escape');
+    await popover.waitFor({ state: 'detached' });
+    assert.equal(await button.evaluate(element => element === document.activeElement), true);
+    await button.click();
+    await popover.waitFor();
+    await page.getByRole('textbox', { name: 'Message' }).click();
+    await popover.waitFor({ state: 'detached' });
+
+    // With the sidebar closed, it is in the top row while there is something for you, and its popover opens under it.
     await page.getByRole('button', { name: 'Toggle the sidebar' }).click();
     await sidebar.waitFor({ state: 'detached' });
-    assert.equal(await page.locator('[data-update]').count(), 0);
-    own.updating({ state: 'ready', version: '1.1.0' });
-    await shows('OptChat 1.1.0 is ready. Restart to install it', true, top);
+    await top.click();
+    const [under, header] = [await popover.boundingBox(), await top.boundingBox()];
+    assert.ok(under && header && under.y >= header.y + header.height, 'the popover opens under the button');
+    await page.keyboard.press('Escape');
+    // Nothing to say, and it is not there.
+    own.updating({ state: 'idle', looked: true });
+    await top.waitFor({ state: 'detached' });
     await page.context().close();
-    // A page opened later is told what a page that was there heard, and where the sidebar lies over the chat the button is in it.
+
+    // The narrow page's top row is full: a download is not shown there, only what is for you.
+    own.updating({ state: 'downloading', version: '1.4.0', percent: 40 });
     const narrow = await visit(NARROW);
-    await narrow.locator('header').getByRole('button', { name: 'OptChat 1.1.0 is ready. Restart to install it' }).waitFor();
-    await narrow.getByRole('button', { name: 'Toggle the sidebar' }).click();
-    await narrow.getByRole('navigation', { name: 'Windows' }).getByRole('button', { name: 'OptChat 1.1.0 is ready. Restart to install it' }).waitFor();
-    assert.equal(await narrow.locator('[data-update]').count(), 1);
-    // The narrow page's top row is full: a download is not shown there, only in the sidebar. A look that failed is.
-    await narrow.keyboard.press('Escape');
-    own.updating({ state: 'downloading', version: '1.1.0', percent: 40 });
     await narrow.locator('header [data-update="downloading"]').waitFor({ state: 'attached' });
     assert.equal(await narrow.locator('header [data-update]').isVisible(), false);
-    own.updating({ state: 'failed', error: 'GitHub answered 403.' });
-    await narrow.locator('header [data-update="failed"]').waitFor();
-    own.updating({ state: 'ready', version: '1.1.0' });
+    own.updating({ state: 'ready', version: '1.4.0' });
+    await narrow.locator('header [data-update="ready"]').waitFor();
     await narrow.context().close();
 
-    // The icon turns while the app looks, finishes its turn once the look is over, and stands still for whoever asked for less motion.
+    // At its narrowest, the top row's button is far to the right: its popover is held inside the window, buttons and all.
+    optchat = '0.12.9';
+    const least = await visit({ width: 380, height: 700 }), opened = least.getByRole('dialog', { name: 'Updates' });
+    await least.locator('header').getByRole('button', { name: /^Updates/ }).click();
+    await opened.getByRole('button', { name: 'Check for updates' }).click();
+    const all = opened.getByRole('button', { name: 'Update all' });
+    await all.waitFor();
+    for (const part of [opened, all]) {
+      const spot = await part.boundingBox();
+      assert.ok(spot && spot.x >= 0 && spot.x + spot.width <= 380, JSON.stringify(spot));
+    }
+    await least.keyboard.press('Escape');
+    // In the sidebar that lies over the narrow page, one Esc closes the popover and not the sidebar, and the next the sidebar.
+    await least.getByRole('button', { name: 'Toggle the sidebar' }).click();
+    const drawer = least.getByRole('navigation', { name: 'Windows' });
+    await drawer.getByRole('button', { name: /^Updates/ }).click();
+    await opened.waitFor();
+    await least.keyboard.press('Escape');
+    await opened.waitFor({ state: 'detached' });
+    assert.equal(await drawer.isVisible(), true);
+    await least.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'hidden' });
+    await least.context().close();
+
+    // The icon turns while the app looks, finishes its turn once the look is over, and stands still for whoever asked for
+    // less motion.
+    own.updating({ state: 'idle', looked: true });
+    optchat = '0.12.8';
+    const asks = await connect(own.url);
+    await asks.request('setup', { fresh: true });
+    asks.close();
     for (const motion of ['no-preference', 'reduce'] as const) {
       own.updating({ state: 'looking' });
-      const moving = await visit(WIDE, motion), icon = moving.locator('[data-update="looking"] svg'), turns = () => moving.locator('[data-update] svg').evaluate(icon => getComputedStyle(icon).animationName);
+      const moving = await visit(WIDE, motion), icon = moving.locator('[data-update="looking"] svg'), turns = () => moving.locator('[data-update] svg').first().evaluate(icon => getComputedStyle(icon).animationName);
       await icon.waitFor();
       assert.equal(await turns() !== 'none', motion === 'no-preference', motion);
       own.updating({ state: 'idle', looked: true });
@@ -2617,18 +2667,24 @@ test('the update button says what the updater is doing in each of its states, a 
       if (motion === 'no-preference') {
         assert.notEqual(await turns(), 'none', 'the turn it began is finished, not cut off');
         await moving.waitForFunction(() => getComputedStyle(document.querySelector('[data-update] svg')!).animationName === 'none', undefined, { timeout: 3000 });
-        // A look that went on to a download which failed: nothing is left to turn.
-        own.updating({ state: 'looking' });
-        await icon.waitFor();
-        own.updating({ state: 'downloading', version: '1.1.0', percent: 40 });
-        await moving.locator('[data-update="downloading"]').waitFor();
-        own.updating({ state: 'failed', error: 'terminated' });
-        await moving.locator('[data-update="failed"]').waitFor();
-        assert.equal(await turns(), 'none', 'the icon turns after a download that failed');
       }
       await moving.context().close();
     }
   } finally { await own.close(); }
+});
+
+test('Esc in the update button\'s popover closes it, and the run goes on', async () => {
+  const page = await open('chat');
+  await run(page);
+  await page.getByRole('navigation', { name: 'Windows' }).getByRole('button', { name: /^Updates/ }).click();
+  const popover = page.getByRole('dialog', { name: 'Updates' });
+  await popover.waitFor();
+  await goesOn(page, 'in the update button\'s popover');
+  await popover.waitFor({ state: 'detached' });
+  const client = await connect(server.url);
+  await client.request('abort', { window: 'chat/main' });
+  client.close();
+  await page.context().close();
 });
 
 test('New Profile…: the menu and the list of profiles open a dialog that makes another profile and opens it; a name that will not do is said in it, Esc and Cancel make nothing, and a run in the profile behind it goes on', async () => {

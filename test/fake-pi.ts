@@ -34,8 +34,11 @@ if (process.cwd() === realpathSync(homedir())) { console.error('The fake Pi was 
  * credentials for. FAKE_PI_HOME stands for Pi's own folder: `state.json` there says which Pi this is, and `install` puts a
  * package under it as Pi does. Without it this is Pi 1.5.2 with no packages and no login. */
 /** `broken`: Pi cannot read its own logins, and says `invalid` when asked about one. `latest`: the newest Pi that is out, which
- * `update self` installs, as Pi's own updater does. */
-interface Installed { version: string; providers: string[]; packages: Record<string, string>; broken?: boolean; latest?: string }
+ * `update self` installs, as Pi's own updater does; `stuck`: it cannot, as Pi says of an install it cannot update. `optchat`:
+ * the pi-optchat that is out, which `install` and `update` put there (0.12.2 unless said); `slow`: they take that many
+ * milliseconds, as over a network. `then`: what else `update self` changes, as a new Pi may (its packages as it lists them, or
+ * `unlisted`: it cannot list them at all). */
+interface Installed { version: string; providers: string[]; packages: Record<string, string>; broken?: boolean; latest?: string; stuck?: boolean; optchat?: string; slow?: number; unlisted?: boolean; then?: Partial<Installed> }
 const folder = process.env.FAKE_PI_HOME, kept = folder && join(folder, 'state.json');
 const installed: Installed = { version: '1.5.2', providers: [], packages: {}, ...kept && existsSync(kept) && JSON.parse(readFileSync(kept, 'utf8')) };
 /** Models as Pi lists them (`get_available_models`), a few of each provider it knows, with the fields the app reads; a
@@ -53,6 +56,7 @@ const models: Model[] = installed.providers.flatMap(provider => (KNOWN[provider]
 const [verb, source = ''] = process.argv.slice(2);
 if (verb === '--version') { console.log(installed.version); process.exit(0); }
 if (verb === 'list') {
+  if (installed.unlisted) { console.error('Error: could not read settings.json'); process.exit(1); }
   const packages = Object.entries(installed.packages);
   console.log(packages.length ? ['User packages:', ...packages.map(([source, path]) => `  ${source}\n    ${path}`)].join('\n') : 'No packages installed.');
   process.exit(0);
@@ -66,12 +70,14 @@ if (verb === 'auth' && source === 'check') {
   process.exit(ready ? 0 : 1);
 }
 if ((verb === 'install' || verb === 'update') && folder && kept) {
-  if (source === 'self') installed.version = installed.latest ?? '1.5.2';
+  await new Promise(resolve => setTimeout(resolve, installed.slow ?? 0));
+  if (source === 'self' && installed.stuck) { console.error('error: pi cannot self-update this installation.'); process.exit(1); }
+  if (source === 'self') Object.assign(installed, { version: installed.latest ?? '1.5.2' }, installed.then, { then: undefined });
   else {
     const name = source.replace('npm:', ''), path = join(folder, 'npm', 'node_modules', name);
     console.log(`Installing ${source}...\n`);
     mkdirSync(path, { recursive: true });
-    writeFileSync(join(path, 'package.json'), JSON.stringify({ name, version: '0.12.2' }));
+    writeFileSync(join(path, 'package.json'), JSON.stringify({ name, version: installed.optchat ?? '0.12.2' }));
     installed.packages[source] = path;
     console.log(`added 1 package in 409ms\nInstalled ${source}`);
   }

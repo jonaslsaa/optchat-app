@@ -6,7 +6,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSy
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { clicked, newer, offered, RELEASES, replaceable, updater, type Update } from '../src/desktop/update.ts';
+import { answer, clicked, newer, offered, RELEASES, replaceable, updater, type Update } from '../src/desktop/update.ts';
 import type { Updating } from '../src/protocol.ts';
 import { temporaryHome } from './support.ts';
 
@@ -99,7 +99,7 @@ test('a newer release is downloaded and made ready beside the app, and takes its
     assert.equal(await updates.look(), 'found');
     assert.deepEqual([said.length, github.downloads()], [1, 1]);
     // A look you asked for says it again, and downloads nothing again.
-    assert.equal(await updates.look(true), 'found');
+    assert.equal(await updates.look('asked'), 'found');
     assert.deepEqual([said.splice(1), github.downloads()], [['ready 0.2.0'], 1]);
 
     assert.equal(updates.install(), true);
@@ -112,9 +112,21 @@ test('a newer release is downloaded and made ready beside the app, and takes its
 
     // The new app's first look removes the old one, and finds nothing newer than itself.
     const next = updater({ bundle: app, version: '0.2.0', feed: github.latest, failed: join(home, 'none'), ready: () => said.push('again'), manual: () => said.push('again') });
-    assert.equal(await next.look(true), 'none');
+    assert.equal(await next.look('asked'), 'none');
     assert.equal(existsSync(beside), false);
     assert.equal(said.length, 1);
+  } finally { await github.close(); }
+});
+
+test('a quiet look makes an update ready and asks nothing, and the restart is asked when you ask for it', mac, async () => {
+  const github = await feed('0.2.0', release('quietly', '0.2.0')), { said, start } = installed('looked-quietly', '0.1.0', github.latest), updates = start();
+  try {
+    assert.equal(await updates.look('quiet'), 'found');
+    assert.deepEqual([said, updates.state()], [[], { state: 'ready', version: '0.2.0' }]);
+    assert.equal(await updates.look(), 'found');
+    assert.deepEqual(said, []);
+    assert.equal(await updates.look('asked'), 'found');
+    assert.deepEqual(said, ['ready 0.2.0']);
   } finally { await github.close(); }
 });
 
@@ -160,7 +172,7 @@ test('no answer is no update: a private repository, no release yet, or no networ
     assert.equal(await start().look(), 'none');
     // GitHub refuses, as when it was asked too often: that is no answer, and not "nothing newer", which a look you asked
     // for would say.
-    await assert.rejects(updater({ bundle: app, version: '0.1.0', feed: github.limited, failed: join(home, 'none'), ready: () => {}, manual: () => {} }).look(true), /GitHub answered 403/);
+    await assert.rejects(updater({ bundle: app, version: '0.1.0', feed: github.limited, failed: join(home, 'none'), ready: () => {}, manual: () => {} }).look('asked'), /GitHub answered 403/);
     await github.close();
     // Nobody is there at all: the look fails, which the app lets pass in silence.
     await assert.rejects(start().look());
@@ -182,9 +194,17 @@ test('an app that cannot be replaced where it is downloads nothing and offers th
     // It is asked once, and shown for as long as it is so: the page's update button opens the release's page.
     assert.deepEqual(updates.state(), { state: 'manual', version: '0.2.0', page: `${RELEASES}/tag/v0.2.0` });
     // Asked for, the page is offered again.
-    assert.equal(await updates.look(true), 'found');
+    assert.equal(await updates.look('asked'), 'found');
     assert.equal(said.splice(1).length, 1);
     assert.deepEqual([github.downloads(), updates.install(), versionOf(app)], [0, false, '0.1.0']);
+    // Offline since: the look fails, and the release's page is still offered. The menu's Check for Updates… says why it failed.
+    await github.close();
+    await assert.rejects(updates.look());
+    assert.deepEqual(updates.state(), { state: 'manual', version: '0.2.0', page: `${RELEASES}/tag/v0.2.0` });
+    const answered = await answer(updates.look('asked'), '0.1.0');
+    assert.equal(answered?.message, 'OptChat could not update');
+    assert.match(answered?.detail ?? '', /ECONNREFUSED/);
+    assert.equal(updates.state().state, 'manual');
     // An app opened from where it was downloaded runs from a copy macOS makes elsewhere, which is gone when it quits.
     const copy = join(home, 'AppTranslocation', 'd');
     mkdirSync(copy, { recursive: true });
@@ -221,7 +241,7 @@ test('what the updater is doing is said as it changes: looking, each part of the
     assert.ok(states.slice(1, -1).every(state => state.state === 'downloading' && state.version === '0.2.0'));
     assert.deepEqual(updates.state(), states.at(-1));
     // A later look leaves what is ready as it is.
-    await updates.look(true);
+    await updates.look('asked');
     assert.equal(states.at(-1)?.state, 'ready');
 
     // Nothing newer: it has looked, and found none.

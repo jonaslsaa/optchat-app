@@ -75,14 +75,16 @@ function State({ report: { state } }: { report: Shown }) {
   return <><span>·</span><span className={cn(tone && TONES[tone])}>{word}</span></>;
 }
 /** The report's words, cut short when long (`short`: shorter, where there are many). Its `lead` is the page's few words for how it
- * ended; the rest is the agent's, and is cited as the report's entry in the log (`at`). The reports of one message share its
- * place, and each says which of them it is (`index`, `data-report`), so a quote of one is followed to it and not to the first. */
+ * ended; the rest is the agent's, and is cited as the report's entry in the log (`at`). Both are cited as the report, so both are
+ * where a quote of it is followed to. The reports of one message share its place, and each says which of them it is (`index`,
+ * `data-report`), so a quote of one is followed to it and not to the first. */
 function Body({ report: { lead, text, state }, at, index, short = false }: { report: Shown; at: number; index?: number; short?: boolean }) {
+  if (!lead && !text) return null;
   return (
-    <>
+    <div data-cite={at} data-report={index}>
       {lead && <p className={cn('text-sm leading-relaxed', text && 'mb-1', state === 'failed' ? 'text-destructive-foreground' : 'text-muted-foreground')}>{lead}</p>}
-      {text && <div data-cite={at} data-report={index}><Clamp text={text} lines={short ? 9 : 14} short={short}><Markdown text={text} className={cn(lead && state !== 'failed' && 'text-muted-foreground')} /></Clamp></div>}
-    </>
+      {text && <Clamp text={text} lines={short ? 9 : 14} short={short}><Markdown text={text} className={cn(lead && state !== 'failed' && 'text-muted-foreground')} /></Clamp>}
+    </div>
   );
 }
 /** The card's head: how many reports, which of them did not end well, all of them to copy, and when they came. */

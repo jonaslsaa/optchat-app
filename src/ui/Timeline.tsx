@@ -7,8 +7,16 @@ import { jump, located } from './find.ts';
 import type { Agent, Handing, WindowState } from '../protocol.ts';
 import { AgentsInChat, Doing, HandoffRow, NoteRow, ReplyRow, UserRow, WindowRow, type Working } from './Rows.tsx';
 import { ReportRow } from './Reports.tsx';
-import { parts, quoting, thinking, type Item, type Live, type Part } from './transcript.ts';
+import { parts, quoting, thinking, type Item, type Live, type Part, type Report } from './transcript.ts';
 import { Button, cn } from './ui.tsx';
+
+/** Which of the reports that came together (`reports`, drawn as `shown`, each saying which it is) a quote is of: the one that
+ * is it whole, as it is copied, or has its words as the page draws them, where only one does. */
+function only(reports: readonly Report[], shown: readonly HTMLElement[], quote: string) {
+  const drawn = new Map(shown.map(element => [Number(element.dataset.report), element]));
+  const of = new Set([...quoting(reports, quote), ...[...drawn].flatMap(([at, element]) => located(element, quote) ? [at] : [])]);
+  return of.size === 1 ? drawn.get([...of][0]) : undefined;
+}
 
 /** How near the end counts as at the end, in pixels. */
 const EDGE = 48, NONE: readonly Agent[] = [], NO_WINDOWS: readonly WindowState[] = [], NO_HANDOFFS: readonly Handing[] = [];
@@ -47,16 +55,15 @@ export function Timeline({ items, live, running, starting = false, profile, olde
   const citeWhole = onCite && whole;
   // A quote of one message goes to it where the chat has it on the page, where the chat is the log (a connected window's rows
   // are numbered in its own conversation): lit up, and the words it quotes in it. The reports that came together are one
-  // message: a quote goes to the one it is of, cited whole (as it is copied) or by words found in it, and to the memory view
-  // when that is not one of them. A line of several, and a message the chat does not show (further back than it has read, a
-  // tool call), are in the memory view.
+  // message: a quote goes to the one it is of, cited whole (as it is copied) or by words found in it, only where that is one
+  // of them; words that more than one of them has, whole or in part, are in the memory view, as is a line of several and a
+  // message the chat does not show (further back than it has read, a tool call).
   const followed = useCallback(({ text, at }: Cite) => {
     const { logged, onPlace, blocks } = now.current, element = scroller.current;
     if (!at || !element) return;
     const shown = at.n === 1 && logged !== undefined && at.id <= logged ? [...content.current?.querySelectorAll<HTMLElement>(`[data-cite="${at.id}"]`) ?? []] : [];
-    const part = shown.length > 1 ? blocks.find(part => part.key === at.id) : undefined, whole = part?.type === 'work' ? quoting(part.reports, text) : [];
-    const said = shown.length > 1 && whole.length !== 1 ? shown.filter(report => located(report, text)) : [];
-    const target = shown.length === 1 ? shown[0] : whole.length === 1 ? shown.find(report => report.dataset.report === String(whole[0])) : said.length === 1 ? said[0] : undefined;
+    const part = shown.length ? blocks.find(part => part.key === at.id) : undefined;
+    const target = part?.type === 'work' && part.reports.length > 1 ? only(part.reports, shown, text) : shown.length === 1 ? shown[0] : undefined;
     if (!target) return onPlace?.(at);
     jump(target, element, text, { away: () => { atEnd.current = false; }, moving: on => { moving.current = on; } });
   }, []);

@@ -43,6 +43,13 @@ seed(createProfile(home, 'handoff-later'), 1, Date.now(), HANDING);
 const together = createProfile(home, 'grouped');
 seed(together, 1, Date.now(), GROUPED);
 grouped(together, Date.now());
+// Two cards of reports that came together: one whose reports begin alike, and one whose second report is only that it was stopped.
+const STOPPED_BY_YOU = 'Stopped by the user. They ended it on purpose, so it did not fail: do not redo or delegate this task again unless they ask. Its chat is kept, so tell resumes it where it stopped.';
+const together2 = (reports: [string, string, string][]) => reports.map(([id, title, body]) => `[${id} · ${title}] ${body}\n\nFull chat: zoom("${id}")`).join('\n\n');
+seed(createProfile(home, 'groups-alike'), 2, Date.now(), [
+  [['user', 'Review it twice.'], ['talk', 'Started two reviews.'], ['work', together2([['a1a1a1a1', 'Review A', 'LGTM'], ['b2b2b2b2', 'Review B', 'LGTM for release. No issues.']])]],
+  [['user', 'Run both checks.'], ['talk', 'Started two checks.'], ['work', together2([['c3c3c3c3', 'Finish', 'Completed normally.'], ['d4d4d4d4', 'Stop me', STOPPED_BY_YOU]])]],
+]);
 // The same, for following the quotes of a message that cites them.
 const groupedFollow = createProfile(home, 'grouped-follow');
 seed(groupedFollow, 1, Date.now(), GROUPED);
@@ -1981,6 +1988,37 @@ test('a quote of one of the reports that came together goes to that report, in i
   assert.deepEqual(await follow(1), { words: undefined, report: '1', how: '' });
   assert.equal(await tab('General review #11952').getAttribute('aria-selected'), 'true');
   // Words that two of the reports have go to the message in the memory view, not to one of them.
+  await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+  await quotes.nth(2).click();
+  await page.getByRole('heading', { name: 'Memory view' }).waitFor();
+  await page.locator('[data-found]').waitFor();
+  await page.context().close();
+});
+
+test('a quote of reports that came together goes to one only where it is of that one alone: not to a report that only begins like it, nor past one that is only how it ended', async () => {
+  const page = await open('groups-alike', { width: 1280, height: 560 }), box = page.getByRole('textbox', { name: 'Message' });
+  const { messages } = await (await connect(server.url)).request('history', { profile: 'groups-alike' });
+  const [alike, checks] = messages.filter(message => message.kind === 'work').map(({ i }) => ({ id: i, n: 1 }));
+  await box.fill(citing([cite('Stopped by you.', checks), cite('LGTM for release. No issues.', alike), cite('LGTM', alike)], 'Which?'));
+  await box.press('Enter');
+  await page.getByText('reply', { exact: true }).waitFor();
+  const quotes = page.locator('[data-cites]').last().locator('[data-cited]'), tab = (name: string) => page.getByRole('tab', { name });
+  const follow = async (at: number) => {
+    await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
+    await quotes.nth(at).click();
+    await page.waitForFunction(() => document.querySelector('[data-jumped]'));
+    return page.evaluate(() => {
+      const [range] = [...CSS.highlights.get('jumped')?.values() ?? []], element = document.querySelector<HTMLElement>('[data-jumped]');
+      return { words: range instanceof Range ? range.toString() : undefined, report: element?.dataset.report };
+    });
+  };
+  // A report that is only how it ended is where it is cited from: its tab, not the other one's.
+  assert.equal(await tab('Finish').getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await follow(0), { words: 'Stopped by you.', report: '1' });
+  assert.equal(await tab('Stop me').getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await follow(1), { words: 'LGTM for release. No issues.', report: '1' });
+  assert.equal(await tab('Review B').getAttribute('aria-selected'), 'true');
+  // "LGTM" is one report whole and the start of the other: it could be either, so it is the message in the memory view.
   await page.waitForFunction(() => !document.querySelector('[data-jumped]'), undefined, { timeout: 4000 });
   await quotes.nth(2).click();
   await page.getByRole('heading', { name: 'Memory view' }).waitFor();

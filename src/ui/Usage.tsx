@@ -111,12 +111,12 @@ function Limits({ saved }: { saved: Usage['limits'] }) {
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
               <span>{row.name}</span>
               <span className="text-muted-foreground text-xs tabular-nums">
-                {row.left !== undefined && <><span className={cn('font-medium text-foreground text-sm', row.out === 'extra' && 'text-warning-foreground', row.out === 'reached' && 'text-destructive')}>{row.left}% left</span> · </>}{row.text}
+                {row.left && <><span className={cn('font-medium text-foreground text-sm', row.out === 'extra' && 'text-warning-foreground', row.out === 'reached' && 'text-error-foreground')}>{row.left}</span> · </>}{row.text}
               </span>
             </div>
-            {/* A window that began again since is all but full, and not counted: its bar is full and faint. */}
+            {/* A window that began again since is not counted: its bar is the track alone. */}
             <div aria-hidden="true" className={cn('mt-1.5 h-2 overflow-hidden rounded-full bg-foreground/10', row.out === 'extra' && 'bg-warning/25', row.out === 'reached' && 'bg-destructive/20')}>
-              <div className={cn('h-full rounded-full bg-[#d97757]', row.reset && 'opacity-30')} style={{ width: `${row.left ?? 100}%` }} />
+              {row.fill !== undefined && <div className="h-full rounded-full bg-[#d97757]" style={{ width: `${row.fill}%` }} />}
             </div>
           </li>
         ))}

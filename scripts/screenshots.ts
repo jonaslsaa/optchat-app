@@ -515,7 +515,7 @@ async function pictures(browser: Browser, control: Client) {
   }
 
   // What a profile used, under its subscription's limits: today's, the week's (light, dark, narrow), a profile that has used
-  // nothing and has no limits saved, a ledger with a line that cannot be read, and an account on a monthly spending cap alone.
+  // nothing and has no limits saved, a ledger with a line that cannot be read, and an account on a monthly spending cap alone, and with that cap reached.
   const usage = async (profile: string, options?: Parameters<typeof open>[1], range?: string) => {
     const page = await open([profile], options);
     await page.getByRole('button', { name: 'Usage' }).click();
@@ -535,6 +535,9 @@ async function pictures(browser: Browser, control: Client) {
   await shot(await usage('links', { height: 700 }), '81-usage-limits-old');
   await shot(await usage('files', { height: 520 }), '81b-usage-monthly-spend');
   await shot(await usage('files', { dark: true, height: 520 }), '81c-usage-monthly-spend-dark');
+  // The month's spend used up as well as the five hours: nothing is left to run on, so both are only reached.
+  limited(join(home, 'profiles', 'files'), NOW, { five: 1.01, week: 0.4, spend: 1, overage: true });
+  await shot(await usage('files', { height: 600 }), '81d-usage-monthly-spend-reached');
 
   // Talking to an agent, under its chat. A message is worth a Pi: the app's own is started on the chat for the first one, and
   // its agents are at work with it. One at work keeps the message until it reads it.

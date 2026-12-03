@@ -23,7 +23,7 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
-for (const name of ['bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'finish', 'renames', 'queues', 'picker', 'front', 'back']) {
+for (const name of ['bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
   if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'arrows', 'unread', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
   seed(profile, TEAM.length, Date.now(), TEAM);
@@ -661,6 +661,86 @@ test('Esc in the panel as a sheet goes back from an agent to the list, then clos
   assert.equal(await focused(page), 'Agents and GitHub');
 });
 
+test('⌘F in an agent\'s chat in the panel finds in that chat, with no way on to the memory; one bar is open at a time, Esc closes it before it goes back, and leaving the agent closes it; an agent opened straight from another has the keys, for ⌘F and the menu\'s Find alike', async () => {
+  const page = await open('agent-finds');
+  await run(page);
+  const inPanel = panel(page).getByRole('search', { name: 'Find in chat' }), inChat = page.getByRole('main').getByRole('search', { name: 'Find in chat' });
+  const bars = () => page.getByRole('search', { name: 'Find in chat' }).count();
+  /** Where the marks are: the part of the page each one is in. */
+  const marks = () => page.evaluate(() => [...new Set(['find', 'find-at'].flatMap(name => [...CSS.highlights.get(name) ?? []].map(range => range.startContainer.parentElement?.closest('aside, main')?.tagName ?? '?')))]);
+  await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+  await agent(page, 'How T3 Code reconnects').click();
+  await panel(page).getByText('Sequence numbers are per thread').waitFor();
+  await page.keyboard.press('ControlOrMeta+f');
+  assert.equal(await focused(page), 'Find in chat');
+  await page.keyboard.type('sequence number');
+  await inPanel.locator('[aria-live]').getByText(/^1\/\d+$/).waitFor({ timeout: 3000 });
+  assert.deepEqual([await bars(), await marks()], [1, ['ASIDE']]);
+  // An agent's chat is not the profile's memory: there is nothing under the box, and ⇧⌘F in it does nothing.
+  assert.equal(await inPanel.getByRole('button', { name: /Search memory/ }).count(), 0);
+  await page.keyboard.press('ControlOrMeta+Shift+f');
+  await page.waitForTimeout(300);
+  assert.equal(await page.getByRole('heading', { name: 'Memory view' }).count(), 0);
+  // The main chat's find closes the panel's, and the panel's the main chat's: the marks are the page's, and only one has them.
+  await page.getByText('Started two agents.').click();
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('sequence number');
+  await inChat.locator('[aria-live]').getByText(/^\d+\/\d+$/).waitFor({ timeout: 3000 });
+  assert.deepEqual([await bars(), await marks()], [1, ['MAIN']]);
+  await panel(page).getByText('Sequence numbers are per thread').click();
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('sequence number');
+  await inPanel.locator('[aria-live]').getByText(/^1\/\d+$/).waitFor({ timeout: 3000 });
+  assert.deepEqual([await bars(), await marks()], [1, ['ASIDE']]);
+  // Esc in the bar closes it, and not the agent's chat; the next one goes back to the lists. The run goes on through both.
+  await goesOn(page, 'in the panel\'s find bar');
+  assert.deepEqual([await bars(), await back(page).count(), await page.evaluate(() => CSS.highlights.size)], [0, 1, 0]);
+  await goesOn(page, 'in the agent\'s chat');
+  assert.equal(await back(page).count(), 0);
+  // Another agent opened, or the way back taken, closes the bar, and its marks go with it.
+  await agent(page, 'How T3 Code reconnects').click();
+  await panel(page).getByText('Sequence numbers are per thread').waitFor();
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('sequence');
+  await inPanel.locator('[aria-live]').getByText(/^1\/\d+$/).waitFor({ timeout: 3000 });
+  await back(page).click();
+  await agent(page, 'Draft the release notes').click();
+  await back(page).waitFor();
+  assert.deepEqual([await bars(), await page.evaluate(() => CSS.highlights.size)], [0, 0]);
+  // Straight from one agent to another, by the line under the call that started it in the main chat: the way back has the
+  // focus again, so ⌘F at once finds in the agent now open, and so does the menu bar's Find while the keys are the panel's.
+  await page.getByRole('list', { name: 'The agents it started' }).getByRole('button', { name: /Run the shutdown test on Windows/ }).click();
+  await panel(page).getByRole('heading', { name: 'Run the shutdown test on Windows' }).waitFor();
+  await panel(page).getByText('ten-second grace', { exact: false }).first().waitFor();
+  assert.equal(await focused(page), 'Back to the lists');
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('grace');
+  await inPanel.locator('[aria-live]').getByText(/^[1-9]\d*\/\d+$/).waitFor({ timeout: 3000 });
+  assert.deepEqual([await bars(), await marks()], [1, ['ASIDE']]);
+  await page.keyboard.press('Escape');
+  await inPanel.waitFor({ state: 'detached' });
+  const menuFind = () => page.evaluate(() => { dispatchEvent(new CustomEvent('optchat-menu', { detail: 'find' })); });
+  await menuFind();
+  await inPanel.waitFor({ timeout: 3000 });
+  assert.deepEqual([await focused(page), await bars()], ['Find in chat', 1]);
+  // From the main chat the menu's Find is the main chat's, and the panel's bar closes.
+  await page.getByText('Started two agents.').click();
+  await menuFind();
+  await inChat.waitFor({ timeout: 3000 });
+  assert.equal(await bars(), 1);
+  // As a sheet over a narrow chat, Esc in the bar closes the bar, and neither the agent's chat nor the sheet.
+  const narrow = await open('agent-finds', NARROW);
+  await narrow.getByRole('button', { name: 'Agents and GitHub' }).click();
+  await agent(narrow, 'How T3 Code reconnects').click();
+  await panel(narrow).getByText('Sequence numbers are per thread').waitFor();
+  await narrow.keyboard.press('ControlOrMeta+f');
+  await narrow.keyboard.type('sequence');
+  await panel(narrow).getByRole('search', { name: 'Find in chat' }).locator('[aria-live]').getByText(/^1\/\d+$/).waitFor({ timeout: 3000 });
+  await narrow.keyboard.press('Escape');
+  await narrow.waitForTimeout(300);
+  assert.deepEqual([await narrow.getByRole('search', { name: 'Find in chat' }).count(), await back(narrow).count(), await narrow.locator('dialog[open]').count()], [0, 1, 1]);
+});
+
 test('with the panel closed the agents a call started are under it, and over the composer while they work: a line opens one, the line over the composer opens the list, and each keeps up', async () => {
   const page = await open('inline'), profile = join(home, 'profiles', 'inline');
   const started = page.getByRole('list', { name: 'The agents it started' }), working = page.getByRole('button', { name: /agents? working/ });
@@ -1123,7 +1203,7 @@ test('↑ in an empty composer brings back what you said, and ⇧⌘F in the cha
   await page.getByRole('main').getByText('said just now').waitFor();
   assert.deepEqual([await press('ArrowUp'), await press('ArrowUp'), await press('ArrowUp'), await press('ArrowDown'), await press('ArrowDown')],
     ['said just now,\nin two lines', 'said just now,\nin two lines', 'message 14', 'said just now,\nin two lines', '']);
-  // ⌘F and ⇧⌘F are not the panel's keys: from there the chat stays as it is.
+  // ⌘F and ⇧⌘F are not the keys of the panel's lists: from there the chat stays as it is.
   await page.getByRole('button', { name: 'Agents and GitHub' }).click();
   await page.getByRole('button', { name: 'Close the panel' }).focus();
   await page.keyboard.press('ControlOrMeta+f');

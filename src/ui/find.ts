@@ -61,17 +61,22 @@ export interface Found { at: number; count: number }
  * over its top. */
 const MARGIN = 96;
 
+/** Ends the find that marks the page now. The marks are the page's (one `find` and one `find-at`), so there is one find at a
+ * time: the main chat's or the panel's. */
+let marking: (() => void) | undefined;
+
 /** Finds in the rows of `content`, which `scroller` scrolls, and tells `says` what it found whenever that changes: the chat
  * grows while the agent writes, and what is found follows it. `moved` hears that it scrolled the chat, which is not you
  * reading back to its top: find looks in what the chat has, and loads no more of it. A row is read again only when something in it changed, and all
  * of it is done before the page is painted (the observer is heard right after the change), so the marks never go out and
- * come back. `end` takes the marks off. */
-export function finding(content: HTMLElement, scroller: HTMLElement, says: (found: Found) => void, moved: () => void) {
-  let find = finder(''), rows = new WeakMap<Element, StaticRange[]>(), all: StaticRange[] = [], at = -1, said = '';
+ * come back. `end` takes the marks off. A find begun in another chat ends this one, which `taken` hears. */
+export function finding(content: HTMLElement, scroller: HTMLElement, says: (found: Found) => void, moved: () => void, taken: () => void) {
+  marking?.();
+  let find = finder(''), rows = new WeakMap<Element, StaticRange[]>(), all: StaticRange[] = [], at = -1, said = '', marks = true;
   // Where the chat was when you began to type, and where typing last put it: it is still there unless you moved it since.
   let began = 0, put = NaN;
   const tell = () => {
-    if (typeof Highlight !== 'undefined') {
+    if (marks && typeof Highlight !== 'undefined') {
       const every = new Highlight(), shown = new Highlight();
       all.forEach((range, index) => (index === at ? shown : every).add(range));
       CSS.highlights.set('find', every);
@@ -121,6 +126,15 @@ export function finding(content: HTMLElement, scroller: HTMLElement, says: (foun
     tell();
   });
   observer.observe(content, { childList: true, characterData: true, subtree: true });
+  // Ended once, whether by its bar or by another find: the marks it takes off are its own, never the next find's.
+  const end = () => {
+    observer.disconnect();
+    if (!marks) return;
+    marks = false;
+    marking = undefined;
+    if (typeof Highlight !== 'undefined') for (const name of ['find', 'find-at']) CSS.highlights.delete(name);
+  };
+  marking = () => { end(); taken(); };
   return {
     /** Looks for another text. The match shown is the first one in sight or under it, and else the last one above, counted
      * from where you were when you began to type, whatever was found on the way: each letter typed is looked for from there,
@@ -145,9 +159,6 @@ export function finding(content: HTMLElement, scroller: HTMLElement, says: (foun
       reveal();
       tell();
     },
-    end() {
-      observer.disconnect();
-      if (typeof Highlight !== 'undefined') for (const name of ['find', 'find-at']) CSS.highlights.delete(name);
-    },
+    end,
   };
 }

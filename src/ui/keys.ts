@@ -33,7 +33,7 @@ declare module 'react' { interface HTMLAttributes<T> { 'data-keys'?: Keys } }
 const part = (target: EventTarget | null) => target instanceof Element ? target.closest<HTMLElement>('[data-keys]') : null;
 let last: HTMLElement | null = null;
 if (typeof document !== 'undefined') for (const type of ['focusin', 'pointerdown'] as const) document.addEventListener(type, event => { last = part(event.target); }, true);
-function keysOf(target: EventTarget | null): Keys {
+export function keysOf(target: EventTarget | null): Keys {
   const within = target !== document.body ? part(target) : last?.isConnected ? last : document.querySelector<HTMLElement>('[data-keys]');
   return PARTS.find(name => name === within?.dataset.keys) ?? 'chat';
 }

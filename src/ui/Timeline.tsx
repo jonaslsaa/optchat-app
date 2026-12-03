@@ -18,8 +18,8 @@ const EDGE = 48, NONE: readonly Agent[] = [], NO_WINDOWS: readonly WindowState[]
  * there is a composer to cite into (`onCite`), a "Cite" button stands by what is selected in a message, a reply or a report,
  * and one by its Copy button cites it whole;
  * `logged` is the last message of the chat that the profile's log has, where the chat is the log. `onPlace` shows what a
- * message cites in the memory view. Where the memory can be searched from (`onMemory`), the chat can be found in: `ref.find`
- * shows the bar for it (`Find`). `agents` are the profile's as the panel lists them, which the calls that started them show
+ * message cites in the memory view. `ref.find` shows the bar that finds in the chat (`Find`), with the way on to a search of
+ * the memory where it can be searched from (`onMemory`). `agents` are the profile's as the panel lists them, which the calls that started them show
  * under them, and `windows` its windows, which the lines that say a connected window was opened open (`onWindow`), and say
  * when its handoff is being written (`handing`). */
 export function Timeline({ items, live, running, starting = false, profile, older, loading, onAgent, onCite, logged, onPlace, onMemory, ref, narrow = false, agents = NONE, windows = NO_WINDOWS, handing = NO_HANDOFFS, onWindow }: { items: Item[]; live: Live; running: boolean; starting?: boolean; profile: string; older?: () => void; loading?: boolean; onAgent?: (agent: string) => void; onCite?: (cite: Cite, anchor?: CiteAnchor) => void; logged?: number; onPlace?: (at: Place) => void; onMemory?: (text: string) => void; ref?: Ref<{ find: () => void }>; narrow?: boolean; agents?: readonly Agent[]; windows?: readonly WindowState[]; handing?: readonly Handing[]; onWindow?: (window: string) => void }) {
@@ -100,7 +100,7 @@ export function Timeline({ items, live, running, starting = false, profile, olde
           {onCite && <CiteSelection content={content} logged={logged} onCite={onCite} />}
         </div>
       </div>
-      {finding > 0 && onMemory && <Find asked={finding} content={content} scroller={scroller} onClose={() => setFinding(0)} onMemory={onMemory} onMoved={() => { found.current = scroller.current?.scrollTop ?? NaN; }} />}
+      {finding > 0 && <Find asked={finding} content={content} scroller={scroller} onClose={() => setFinding(0)} onMemory={onMemory} onMoved={() => { found.current = scroller.current?.scrollTop ?? NaN; }} />}
       {away && (
         <div className="enter enter-from-below pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center py-1.5">
           <Button size="xs" variant="glass" className="pointer-events-auto" onClick={toEnd}><ChevronDownIcon className="size-3.5" />Scroll to end</Button>

@@ -779,6 +779,17 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('search', { name: 'Find in chat' }).locator('[aria-live]').waitFor();
     await shot(page, name);
   }
+  // Find in an agent's chat in the panel: its own bar over it, and no way on to the memory, which is the main chat's.
+  for (const [name, options] of [['306-find-in-agent', {}], ['307-find-in-agent-dark', { dark: true }], ['308-find-in-agent-narrow', { width: 420, height: 800 }]] as const) {
+    const page = await open(['team'], options), side = page.getByLabel('Agents and GitHub', { exact: true }).last();
+    await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+    await side.getByRole('button', { name: 'How T3 Code reconnects' }).click();
+    await side.getByText('Sequence numbers are per thread').waitFor();
+    await page.keyboard.press('ControlOrMeta+f');
+    await page.keyboard.type('sequence');
+    await side.getByRole('search', { name: 'Find in chat' }).locator('[aria-live]').waitFor();
+    await shot(page, name);
+  }
   // A message that runs a skill: the skill by its name over what was typed, and its file once the name is clicked.
   for (const [name, options] of [['162-skill-message', {}], ['163-skill-message-dark', { dark: true }]] as const) {
     const page = await open(['skills'], options);

@@ -159,6 +159,8 @@ const skillBlock = (name: string) => `<skill name="${name}" location="${skillFil
  * A message that begins with the one skill it names, once, with a space or nothing after it, it leaves to Pi, which sends
  * that skill's file with what was typed after its name. */
 function expanded(text: string) {
+  // As pi-optchat does once: a message it sent with the files in front (one that waited, then is run) is sent as it is.
+  if (text.startsWith('<skill name="')) return text;
   const names = skillNames(cited(text).text).map(({ name }) => name).filter(name => Object.hasOwn(SKILLS, name)), unique = [...new Set(names)];
   if (!unique.length) return text;
   const lead = `/skill:${unique[0]}`, words = text.slice(lead.length).trim();

@@ -144,7 +144,8 @@ export function useSkills(state: State, window: WindowState, text: string, caret
     const { key } = event, row = rows[index], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     if (!open || !at || !plain || event.nativeEvent.isComposing) return false;
     // A name typed out in full, with nothing after it but a space, is the message's to send.
-    const whole = row && at.query === `skill:${row.name}` && /^(?:\s|$)/.test(text.slice(caret));
+    // As typed, and not as searched for: `/skill:SOL-LOOP` is no skill of Pi's, and Enter makes it the one it lists.
+    const whole = row && text.slice(at.start, caret) === `/skill:${row.name}` && /^(?:\s|$)/.test(text.slice(caret));
     if (key === 'ArrowDown' || key === 'ArrowUp') setMoved({ query: at.query, at: stepped(key, index, rows.length) });
     else if (row && (key === 'Tab' || key === 'Enter' && !whole)) pick(row);
     // Until Pi has said what it knows, Enter waits: half a name is not sent as a message.

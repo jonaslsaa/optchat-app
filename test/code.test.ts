@@ -18,6 +18,10 @@ test('code is what Markdown reads as code: fences of backticks or tildes closed 
   assert.deepEqual(found('a `x` and ``y ` z`` and ``` w ```'), ['`x`', '``y ` z``', '``` w ```']);
   assert.deepEqual(found('`over\na line`'), ['`over\na line`']);
   assert.deepEqual(found('`not\n\nacross`'), []);
+  // A line that begins with the closing backtick is no blank line.
+  assert.deepEqual(found('`example\n /skill:sol-loop\n`'), ['`example\n /skill:sol-loop\n`']);
+  assert.deepEqual(found('a `foo\n` b'), ['`foo\n`']);
+  assert.deepEqual(found('`not\n \t\nacross`'), []);
   assert.deepEqual(found("it`s"), []);
 });
 

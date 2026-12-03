@@ -61,6 +61,11 @@ test('a / further on in a message lists only skills, by their names, and the one
   assert.deepEqual(pick('test /so\nnext line', 8), { text: 'test /skill:sol-loop\nnext line', caret: 20 });
   assert.deepEqual(pick('test /s|ol more', 7), { text: 'test /skill:sol-loop|ol more', caret: 20 });
   assert.deepEqual(pick('test /skill:sol-loop more', 20), { text: 'test /skill:sol-loop more', caret: 21 });
+  // A colon after the name is the words', and only `skill` being typed goes on past one, to the name after it.
+  assert.deepEqual(pick('test /sol:next', 9), { text: 'test /skill:sol-loop:next', caret: 20 });
+  assert.deepEqual(pick('test /ski:next', 9), { text: 'test /skill:sol-loop:next', caret: 20 });
+  assert.deepEqual(pick('see /ski|ll:sol more', 8).text, 'see /skill:sol-loop|ll:sol more');
+  assert.deepEqual(pick('see /skill:sol-loop more', 8), { text: 'see /skill:sol-loop more', caret: 20 });
   // In code it is no skill: in a fence of backticks or tildes, in a code span, or one being typed.
   assert.deepEqual(['```\n/so', '~~~\n/so', 'see `/so`', 'see `/so', '````\n```\n/so'].map(text => at(text, text.indexOf('/so') + 3)), [undefined, undefined, undefined, undefined, undefined]);
   assert.deepEqual(at('```\nx\n```\n/so'), { start: 10, query: 'so' });

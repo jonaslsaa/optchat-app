@@ -418,6 +418,10 @@ test('only the message just sent, before Pi has its copy, is pending: the skills
   const shown = parts(chat([], { ...idle(), messages: [user(1, 'ask /skill:sol-loop')], sent }));
   assert.partialDeepStrictEqual(shown, [{ type: 'user', text: 'ask /skill:sol-loop', skills: [] }, { type: 'user', text: 'ask /skill:sol-loop', skills: [], pending: true }]);
   assert.equal('pending' in shown[0], false);
+  // Pi's copy, at the same time and with the same words, is drawn again: it is not the preview it replaces.
+  const settled = parts(chat([], { ...idle(), messages: [user(1, 'ask /skill:sol-loop'), sent] }), shown);
+  assert.notEqual(settled[1], shown[1]);
+  assert.equal('pending' in settled[1], false);
 });
 
 test('your message is what you typed with what it cites apart, and what is cited from an answer is cited as the message of the log it is in', () => {

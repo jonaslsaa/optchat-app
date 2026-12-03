@@ -44,9 +44,10 @@ export function naming(text: string, caret: number): Naming | undefined {
 /** The skills whose name has what was typed after the `/`, the best first (`matching`), also where `skill:` was typed too. */
 export const skilling = (skills: readonly Command[], query: string) => matching(skills, query.replace(/^skill:/, ''));
 /** The message with the `/` the caret is in made the skill picked, `/skill:name`, and the caret after it and the space after it:
- * one is put there at the end of the message. What the name had after the caret goes with it, and only that: a comma or a line
- * after it stays. */
+ * one is put there at the end of the message. What the name had after the caret goes with it, and only that: a colon, a comma
+ * or a line after it stays. Only a `skill` being typed has a colon in it, and the name after that. */
 export function named(text: string, caret: number, { start }: Naming, name: string) {
-  const value = `/skill:${name}`, rest = text.slice(caret).replace(/^[\w:-]*/, ''), space = rest ? /^[ \t]/.test(rest) ? 1 : 0 : 1;
+  const after = text.slice(caret), word = /^[\w-]*/.exec(after)?.[0] ?? '', prefix = !text.slice(start, caret).includes(':') && /^\/skill$/i.test(text.slice(start, caret) + word) && after[word.length] === ':';
+  const value = `/skill:${name}`, rest = after.slice(prefix ? word.length + 1 + (/^[\w-]*/.exec(after.slice(word.length + 1))?.[0].length ?? 0) : word.length), space = rest ? /^[ \t]/.test(rest) ? 1 : 0 : 1;
   return { text: text.slice(0, start) + value + (rest || ' '), caret: start + value.length + space };
 }

@@ -570,6 +570,8 @@ test('a message that runs a skill shows the skill by its name over what was type
     await box.fill('/skill:sol-loop');
     await page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: '/skill:sol-loop' }).waitFor();
     await box.pressSequentially(' the last commit');
+    // Not while the message before is still being sent, which drops an Enter.
+    await page.getByRole('button', { name: /^(Send|Steer the agent)$/ }).and(page.locator(':enabled')).waitFor();
     await page.keyboard.press(key);
   };
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -662,8 +664,13 @@ test('a / further on in a message, or in one that cites, lists only skills; each
   // Sent in a run, it waits as pi-optchat sends it, by its chips, and its file opens there too; Esc in that is not the chat's.
   await stop(page).waitFor({ state: 'detached' });
   await run(page);
+  // The `wait` turn is Pi's, and the composer is done sending it (its button takes the next one): Enter then sends, and is not
+  // dropped while the server still answers for `wait`.
+  await page.locator('.bg-message').filter({ hasText: /^wait$/ }).waitFor();
   await box.fill('and use /skill:write-a-skill too');
+  await page.getByRole('button', { name: 'Steer the agent' }).and(page.locator(':enabled')).waitFor();
   await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.value === '');
   const waiting = page.getByLabel('Messages waiting for the agent');
   await waiting.getByRole('button', { name: 'write-a-skill' }).click();
   await page.getByRole('dialog', { name: 'Skill write-a-skill' }).waitFor();
@@ -693,6 +700,12 @@ test('a skill picked further on takes only the letters of its name, and a / in c
   assert.equal(await caret(), 20);
   await box.pressSequentially('x');
   assert.equal(await box.inputValue(), 'see /skill:sol-loop xnow');
+  // A name typed in other letters is no skill of Pi's: Enter makes it the one the list has.
+  await box.fill('');
+  await box.pressSequentially('choose /skill:SOL-LOOP');
+  await list.getByRole('option').first().waitFor();
+  await page.keyboard.press('Enter');
+  assert.equal(await box.inputValue(), 'choose /skill:sol-loop ');
   // Enter sends a name typed out in full, as it does a command.
   await box.fill('');
   await box.pressSequentially('check /skill:sol-loop');

@@ -3,7 +3,7 @@
 
 // A fence opens a line with three or more backticks or tildes, up to three spaces in (a backtick fence has no backtick in its
 // info string), and is closed by a line of only as many or more of the same; one that is never closed runs to the end.
-const OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/, CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/, BLANK = /\n[ \t]*(?:\r?\n|$)/;
+const OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/, CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/, BLANK = /\n[ \t]*\r?\n/;
 
 /** The stretches of `text` that are code, from where each begins to where it ends: fenced blocks, and code spans (a run of
  * backticks to the next run of as many, over line ends but not a blank line). A run of backticks closed by none is a letter. */

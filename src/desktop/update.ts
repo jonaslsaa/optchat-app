@@ -141,11 +141,14 @@ export function clicked(state: Updating | undefined, does: { open(page: string):
  * button's Check for updates, says nothing but in `state`, which is where you see it then, so it counts as said. Every look
  * answers what it found: an update (`found`), nothing newer (`none`), or that it is looking already, which may be a download (`busy`).
  * `state` is what it is doing now, the one account of it for whatever shows it, and `changed` is told each time it changes:
- * a download says so at every percent, and a look that fails leaves its reason there until the next one.
+ * a download says so at every percent, and a look that fails leaves its reason there until the next one (or, after an update
+ * you download yourself was found, leaves that offered: what failed is what the look throws).
  * `install` is for the app's end, once everything it runs has stopped: it puts the ready
  * update in place, and says whether it did. Neither restarts anything. */
 export function updater({ bundle, version, feed = LATEST, failed, ready, manual, changed }: UpdaterOptions) {
   let looking = false, told: string | undefined, staged: { app: string; update: Update } | undefined, state: Updating = { state: 'idle', looked: false };
+  /** The update to download yourself that was last found: a look that fails after it (offline a while) leaves it offered. */
+  let offer: Extract<Updating, { state: 'manual' }> | undefined;
   const now = (next: Updating) => { state = next; changed?.(next); };
   const gaveUp = () => { try { return readFileSync(failed, 'utf8'); } catch { return undefined; } };
   const giveUp = (version: string) => { try { writeFileSync(failed, version); } catch { /* Then it is tried again. */ } };
@@ -163,9 +166,10 @@ export function updater({ bundle, version, feed = LATEST, failed, ready, manual,
         const can = replaceable(bundle);
         if (can) await tidy(bundle);
         const update = await latest(feed, version);
+        offer = undefined;
         if (!update) { now({ state: 'idle', looked: true }); return 'none'; }
         if (!can || gaveUp() === update.version) {
-          now({ state: 'manual', version: update.version, page: update.page });
+          now(offer = { state: 'manual', version: update.version, page: update.page });
           if (update.version !== told || asked) { told = update.version; if (!quiet) manual(update); }
           return 'found';
         }
@@ -179,7 +183,7 @@ export function updater({ bundle, version, feed = LATEST, failed, ready, manual,
         now({ state: 'ready', version: update.version });
         if (!quiet) ready(update);
         return 'found';
-      } catch (error) { now({ state: 'failed', error: words(error) }); throw error; } finally { looking = false; }
+      } catch (error) { now(offer ?? { state: 'failed', error: words(error) }); throw error; } finally { looking = false; }
     },
     install() {
       if (!staged) return false;

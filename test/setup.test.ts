@@ -276,7 +276,7 @@ test('an install that says all is well and leaves nothing there has failed', asy
   const { pi, job } = await ended();
   assert.equal(pi.state, 'missing');
   assert.partialDeepStrictEqual(job, { what: 'pi', state: 'failed' });
-  assert.match(job?.line ?? '', /ran to its end, but what it was to install is not there/);
+  assert.match(job?.line ?? '', /ran to its end, but Pi is not there\.$/);
 });
 
 test('what is out is only told of, and nothing updates by itself: not a Pi of yours, not the app\'s own, not pi-optchat', async t => {
@@ -353,6 +353,28 @@ test('a pi-optchat from npm that is behind has Update, a checkout of yours or a 
   assert.equal(done.pi.installable ?? done.optchat.installable, undefined);
   const ran = pushed.slice(from).map(({ job }) => job?.state === 'running' && job.line.startsWith('Running:') ? job.line.split(' ').slice(-2).join(' ') : undefined).filter(Boolean);
   assert.deepEqual([...new Set(ran)], ['update self', 'update npm:pi-optchat']);
+});
+
+test('Update all worked only if each reached the version that was out, and else stops and says where it is', async t => {
+  const optchat = join(home, 'optchat-behind');
+  mkdirSync(optchat, { recursive: true });
+  const cases = [
+    // npm gives an older pi-optchat than the one that was out (a mirror behind, a range in the way): that is not done.
+    { pi: { latest: '1.5.2', optchat: '0.12.4' }, what: 'optchat', line: /^.*ran to its end, but pi-optchat is at 0\.12\.4, not 0\.12\.8\.$/ },
+    // The new Pi has pi-optchat pinned at the version it had: not up to date, and not the app's to change.
+    { pi: { latest: '1.6.0', then: { packages: { 'npm:pi-optchat@0.12.2': optchat } } }, what: 'optchat', line: /^pi-optchat is at 0\.12\.2, not 0\.12\.8\. Pinned to its version in Pi's settings: change it there\.$/ },
+    // The new Pi cannot list its packages.
+    { pi: { latest: '1.6.0', then: { unlisted: true } }, what: 'optchat', line: /^Pi did not list its packages\.$/ },
+  ] as const;
+  for (const { pi, what, line } of cases) {
+    writeFileSync(join(optchat, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
+    const { request } = await setup(t, { latest: async what => ({ pi: pi.latest, optchat: '0.12.8' })[what] }, { version: '1.5.2', providers: [], packages: { 'npm:pi-optchat': optchat }, ...pi });
+    await request('setup', { fresh: true });
+    assert.deepEqual(await request('install', { what: 'all', wait: true }), { done: false }, String(line));
+    const { job } = await request('setup', {});
+    assert.partialDeepStrictEqual(job, { what, state: 'failed' });
+    assert.match(job?.line ?? '', line);
+  }
 });
 
 test('the app\'s own Pi updates with npm when asked, and a chat opened meanwhile waits for it', async t => {

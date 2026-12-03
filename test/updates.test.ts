@@ -39,6 +39,12 @@ test('an install under way holds its line and Update all, and one that failed sa
   assert.equal(summary(failed), 'Updates: one failed, 1 available');
   // Put right another way since (updated in a terminal), it is not said any more.
   assert.partialDeepStrictEqual(updates({ setup: { pi: fine, optchat: fine, login, job } }), { failed: false, lines: [{ says: '1.6.0 · Up to date' }] });
+  // Where Update all stopped is said though there is nothing to click there: the Pi it updated cannot list its packages, or
+  // has pi-optchat pinned behind what is out.
+  const stopped = { what: 'optchat', state: 'failed', line: 'Pi did not list its packages.' } as const;
+  for (const optchat of [{ state: 'unknown', message: 'Pi did not list its packages.' }, { state: 'ok', version: '0.12.2', latest: '0.12.8', checked: true }] as const) {
+    assert.partialDeepStrictEqual(updates({ setup: { pi: fine, optchat, login, job: stopped } }), { failed: true, available: 0, lines: [{}, { failed: true, note: 'Pi did not list its packages.' }] });
+  }
 });
 
 test('the app\'s own update is a line where the app updates itself, which Update all does last', () => {

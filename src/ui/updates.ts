@@ -46,8 +46,9 @@ function piece(what: What, need: Setup[What], job: Setup['job']): Line {
   if (job?.what !== what || job.state === 'done') return line;
   // Under way, it keeps its action, which waits (`busy`), so Update all still counts it.
   if (job.state === 'running') return { ...line, busy: true, note: job.line };
-  // One that failed is said while there is still something to do: not once it was put right another way, as in a terminal.
-  return installable ? { ...line, failed: true, note: job.line } : line;
+  // One that failed is said until it is where it was to be: not once it was put right another way, as in a terminal, but
+  // also when there is no button for it any more (Update all stopped there: the Pi it put there cannot list its packages).
+  return state === 'ok' && !latest ? line : { ...line, failed: true, note: job.line };
 }
 
 /** Every line, and what the button says of them all: how many can be updated now (`available`), how many Update all does

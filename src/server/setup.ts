@@ -129,8 +129,15 @@ function run({ command, args }: Launch, more: readonly string[], { cwd, timeout,
  * page shows the command to run. */
 export const terminal = (): Launch | undefined => process.platform === 'darwin' ? { command: '/usr/bin/open', args: [] } : undefined;
 
-/** What there is nothing to do for. */
-class UpToDate extends Error {}
+/** Whether an install reached what it was for (`target`, the version that was out when it was asked for; with none, one that
+ * the app can run), and if not, why, in a few words. */
+function short(what: What, need: State[What], target: string | undefined): string | undefined {
+  const name = what === 'pi' ? 'Pi' : 'pi-optchat';
+  if (need.state === 'ok') return target === undefined || need.version === undefined || !older(need.version, target) ? undefined : `${name} is at ${need.version}, not ${target}.`;
+  if (need.state === 'missing') return `${name} is not there.`;
+  if (need.state === 'old') return `${name} ${need.version} is still older than ${what === 'pi' ? MINIMUM_PI : MINIMUM_OPTCHAT}.`;
+  return need.message ?? `${name} could not be read.`;
+}
 
 export class Setup {
   private readonly options: Required<Omit<SetupOptions, 'opener' | 'installed' | 'latest' | 'built'>> & Pick<SetupOptions, 'opener' | 'installed' | 'latest' | 'built'>;
@@ -197,10 +204,13 @@ export class Setup {
     if (this.busy) throw new Error('An install is already running.');
     this.busy = true;
     let each: What[], starts: string;
+    // What each is to reach: the version that is out now. Not what is out by the time it runs, nor whatever it is updated to.
+    const targets = new Map<What, string | undefined>();
     try {
       const { state } = await this.current();
       each = what === 'all' ? (['pi', 'optchat'] as const).filter(what => state[what].installable) : [what];
       if (!each.length) throw new Error('Everything is up to date.');
+      for (const what of each) targets.set(what, state[what].latest);
       const [[launch, args]] = await Promise.all(each.map(what => this.plan(what))); // Refused before anything runs.
       starts = `Running: ${shown(launch, args)}`;
       mkdirSync(this.options.app, { recursive: true });
@@ -210,13 +220,20 @@ export class Setup {
     await this.push().catch(() => {});
     const ended = (async () => {
       let done = false, failed = false;
-      for (const what of each) {
+      for (const [what, target] of targets) {
         // Each is planned on what is there by then: pi-optchat is updated by the Pi that the update before put there. One
-        // that is up to date by then is passed over; one that cannot be done any more fails, and says why.
+        // that has reached what it is for by then is passed over; one that has not and cannot be done any more fails, and
+        // says where it is and why.
+        const shortfall = short(what, (await this.current()).state[what], target);
+        if (shortfall === undefined) continue;
         const plan = await this.plan(what).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
-        if (plan instanceof UpToDate) continue;
-        if (plan instanceof Error) { this.job = { what, state: 'failed', line: plan.message.slice(0, 300) }; void this.push(); failed = true; break; }
-        if (!await this.work(what, ...plan)) { failed = true; break; }
+        if (plan instanceof Error) {
+          this.job = { what, state: 'failed', line: (plan.message === shortfall ? shortfall : `${shortfall} ${plan.message}`).slice(0, 300) };
+          void this.push();
+          failed = true;
+          break;
+        }
+        if (!await this.work(what, plan[0], plan[1], target)) { failed = true; break; }
         done = true;
       }
       if (done) this.options.installed?.();
@@ -225,15 +242,15 @@ export class Setup {
     if (each.includes('pi')) this.installing = ended;
     return { ended };
   }
-  /** How one thing is installed or updated: which command, with what, and the version it is to leave (`from`). */
-  private async plan(what: What): Promise<[Launch, readonly string[], string | undefined]> {
+  /** How one thing is installed or updated: which command, with what. */
+  private async plan(what: What): Promise<[Launch, readonly string[]]> {
     const { found, state } = await this.current(), need = state[what];
-    if (need.state === 'ok' && !need.installable) throw new UpToDate('It is installed already, and up to date.');
+    if (need.state === 'ok' && !need.installable) throw new Error(need.message ?? 'It is installed already, and up to date.');
     if (!need.installable) throw new Error(need.message ?? 'Install Pi first.');
     // A Pi of yours updates itself, in the way you installed it; the app's own, and a first Pi, go into the app's folder.
-    if (what === 'pi') return found && !found.managed ? [found, ['update', 'self'], found.version] : [this.npm(), this.into('latest'), found?.version];
+    if (what === 'pi') return found && !found.managed ? [found, ['update', 'self']] : [this.npm(), this.into('latest')];
     if (!found) throw new Error('Install Pi first.');
-    return [found, [need.state === 'missing' ? 'install' : 'update', OPTCHAT], need.version];
+    return [found, [need.state === 'missing' ? 'install' : 'update', OPTCHAT]];
   }
   /** The npm that installs Pi into the app's folder, by its whole path, and what it is told to install there. */
   private npm() { const { npm } = this.options; return { ...npm, command: where(npm.command) ?? npm.command }; }
@@ -243,8 +260,8 @@ export class Setup {
     const { latest } = this.options;
     if (latest) await Promise.all((['pi', 'optchat'] as const).map(async what => { this.newest[what] = await latest(what) ?? this.newest[what]; }));
   }
-  /** Runs an install, which worked if what it was for is there afterwards: for an update (`from`), a version other than that. */
-  private async work(what: What, launch: Launch, args: readonly string[], from: string | undefined) {
+  /** Runs an install, which worked if what it was for is there afterwards (`short`): the version that was out (`target`). */
+  private async work(what: What, launch: Launch, args: readonly string[], target: string | undefined) {
     this.job = { what, state: 'running', line: `Running: ${shown(launch, args)}` };
     void this.push();
     let failed: string | undefined, last = '';
@@ -260,9 +277,10 @@ export class Setup {
     });
     if (this.closing.signal.aborted) return false;
     // It worked if what it was for is there now, whatever the command said of itself.
-    const { state } = await this.look(true), name = basename(launch.command), need = state[what];
-    const why = missing ? `${launch.command} was not found on this machine.` : code === 0 ? `${name} ran to its end, but ${from === undefined ? 'what it was to install is not there' : `${from} is still there`}.` : `${name} ended with code ${code}: ${failed ?? last}`;
-    this.job = need.state === 'ok' && (from === undefined || need.version !== from) ? { what, state: 'done', line: 'Done.' } : { what, state: 'failed', output, line: why.slice(0, 300) };
+    await this.look(true);
+    const name = basename(launch.command), shortfall = short(what, (await this.current()).state[what], target);
+    const why = missing ? `${launch.command} was not found on this machine.` : code === 0 ? `${name} ran to its end, but ${shortfall}` : `${name} ended with code ${code}: ${failed ?? last}`;
+    this.job = shortfall === undefined ? { what, state: 'done', line: 'Done.' } : { what, state: 'failed', output, line: why.slice(0, 300) };
     void this.push();
     return this.job.state === 'done';
   }

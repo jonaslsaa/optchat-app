@@ -1,4 +1,5 @@
 import type { Line } from '../protocol.ts';
+import { code, inCode } from './code.ts';
 import { key } from './memory.ts';
 
 /** Where something is in a profile's memory, as pi-optchat names it: the `n` messages from `id` on, so a message is `n` 1. */
@@ -84,50 +85,60 @@ export function cited(message: string): { cites: Cite[]; text: string } {
   });
   return { cites, text: message.slice(head.length).replace(/^\r?\n/, '') };
 }
-/** A skill a message runs: `/skill:name`, which Pi sends as the skill's file (`body`, from `path`) in front of the message. A
- * message as typed has only the name. */
+/** A skill a message runs: `/skill:name`, which Pi sends as the skill's file (`body`, from `path`) in front of the message. One
+ * that is only previewed (`previewed`) has only the name. */
 export interface Skill { name: string; path?: string; body?: string }
 // Pi's own format for a skill it sends (its `parseSkillBlock`), one after another as pi-optchat puts several in front of a
-// message, each with a blank line under it, or one newline over the images sent alone (as pi-optchat logs them). And Pi's rule
-// for a message that begins with a skill as typed: its name up to the first space.
-const SKILL = /<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n<\/skill>(?:\n\n?|$)/gy, TYPED = /^\/skill:(\S+)(?: ([\s\S]*))?$/;
-/** A skill named in what was typed, anywhere in it: at its start or after a space, by a name Pi takes for one (lowercase letters,
- * digits and hyphens), so the full stop after it is not its. What is written as code names none. */
-const NAMED = /(?<=^|\s)\/skill:([a-z0-9][a-z0-9-]*)(?![\w-])/g, CODE = /```[\s\S]*?(?:```|$)|`[^`\n]+`/g;
+// message, each with a blank line under it, or one newline over the images sent alone (as pi-optchat logs them).
+const SKILL = /<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n<\/skill>(?:\n\n?|$)/gy;
+/** A skill named in what was typed, as pi-optchat finds one: at the start or after a space, by a name Pi takes for one (lowercase
+ * letters, digits and hyphens), so the comma or full stop after it is not its. */
+const NAMED = /(?<=^|\s)\/skill:([a-z0-9][a-z0-9-]*)(?![\w-])/g;
+/** The skills named in what was typed, each time it is named and in order, where they are: not in code (`code.ts`). */
+export function skillNames(text: string) {
+  const ranges = code(text);
+  return [...text.matchAll(NAMED)].filter(match => !inCode(ranges, match.index)).map(match => ({ name: match[1], at: match.index, end: match.index + match[0].length }));
+}
 // The note Pi adds under your message for each picture it made smaller (its `formatDimensionNote`): for the model, not you.
 // Other notes stay: one that a picture could not be sent says it never arrived.
 const RESIZED = /\n*^\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+\.\d+ to map to original image\.\]$/gm;
 /** Your message as the chat shows it: the skills it runs, what it cites, and what was typed, which may name skills in it. */
 export interface Yours { skills: Skill[]; cites: Cite[]; text: string }
-/** Your message, read as Pi sent it or as it was typed: the skills sent in front of it (the one it begins with, as Pi sends it,
- * or those pi-optchat found in it), then what it cites (`cited`) and what was typed under that. As typed, a message that begins
- * with a skill runs it; one named further on is the name until Pi has it. */
+/** Your message, read as Pi sent it or as it was typed: the skills Pi sent in front of it (the one it begins with, as Pi sends
+ * it, or those pi-optchat found in it), then what it cites (`cited`) and what was typed under that. As typed, it runs none:
+ * only Pi knows which of the names in it are skills, until it has sent them. */
 export function yours(said: string): Yours {
   // Sticky, the blocks are those the message begins with, one right after another.
   const message = said.replace(RESIZED, ''), blocks = [...message.matchAll(SKILL)];
-  if (blocks.length) {
-    const { cites, text } = cited(message.slice(blocks.reduce((end, [block]) => end + block.length, 0)));
-    return { skills: blocks.map(([, name, path, body]) => ({ name, path, body })), cites, text: text.trim() };
-  }
-  const [, given, words = ''] = TYPED.exec(message) ?? [];
-  return given ? { skills: [{ name: given }], cites: [], text: words.trim() } : { skills: [], ...cited(message) };
+  if (!blocks.length) return { skills: [], ...cited(message) };
+  const { cites, text } = cited(message.slice(blocks.reduce((end, [block]) => end + block.length, 0)));
+  return { skills: blocks.map(([, name, path, body]) => ({ name, path, body })), cites, text: text.trim() };
+}
+/** Your message as Pi will send it, while it has not yet (the row shown the moment it is sent): the skills named in it that
+ * the window's Pi lists (`known`), by their names. As pi-optchat leaves it to Pi, a message that begins with the one skill it
+ * names, once and with a space or nothing after it, runs it with the name taken out; any other names stay where they are. */
+export function previewed(said: Yours, known: readonly string[]): Yours {
+  const names = said.skills.length ? [] : skillNames(said.text).map(({ name }) => name).filter(name => known.includes(name)), unique = [...new Set(names)];
+  if (!unique.length) return said;
+  const [only] = unique, lead = `/skill:${only}`;
+  if (!said.cites.length && names.length === 1 && (said.text === lead || said.text.startsWith(`${lead} `))) return { ...said, skills: [{ name: only }], text: said.text.slice(lead.length).trim() };
+  return { ...said, skills: unique.map(name => ({ name })) };
 }
 /** A piece of what was typed: its words, or a skill it names. */
 export type Piece = string | Skill;
-/** What was typed, with the skills it names as the skills themselves, where they are (`pieces`): those the message runs, and
- * `known` ones (the window's Pi lists them) in a message Pi has not read yet. A name of no skill, and one in code, stay words.
- * The skills it runs that it does not name are `above` it: the one it began with, which Pi takes out of it. */
-export function inlined(text: string, skills: readonly Skill[], known: readonly string[] = []) {
+/** What was typed, with the skills the message runs as themselves where it names them (`pieces`). A name of no skill it runs,
+ * and one in code, stay words. The skills it runs that it does not name are `above` it: the one it began with, which Pi takes
+ * out of it. */
+export function inlined(text: string, skills: readonly Skill[]) {
   const pieces: Piece[] = [], named = new Set<string>();
   let from = 0;
-  const code = [...text.matchAll(CODE)].map(match => [match.index, match.index + match[0].length]);
-  for (const match of text.matchAll(NAMED)) {
-    const name = match[1], skill = skills.find(skill => skill.name === name) ?? (known.includes(name) ? { name } : undefined);
-    if (!skill || code.some(([start, end]) => match.index >= start && match.index < end)) continue;
-    if (match.index > from) pieces.push(text.slice(from, match.index));
+  for (const { name, at, end } of skillNames(text)) {
+    const skill = skills.find(skill => skill.name === name);
+    if (!skill) continue;
+    if (at > from) pieces.push(text.slice(from, at));
     pieces.push(skill);
     named.add(name);
-    from = match.index + match[0].length;
+    from = end;
   }
   if (from < text.length) pieces.push(text.slice(from));
   return { pieces, above: skills.filter(skill => !named.has(skill.name)) };

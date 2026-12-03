@@ -81,6 +81,9 @@ createProfile(home, 'first-pick');
 for (const name of ['ant', 'bee', 'cat']) createProfile(home, name);
 createProfile(home, 'skills');
 createProfile(home, 'skills-anywhere');
+createProfile(home, 'skills-picking');
+// Messages Pi logged as typed: names of skills it did not send, which are words.
+seed(createProfile(home, 'skills-settled'), 1, Date.now(), [[['user', 'ask /skill:sol-loop, then check'], ['talk', 'Done.'], ['user', '/skill:typo hello'], ['talk', 'Done.'], ['user', 'then /skill:use-codex'], ['talk', 'Done.']]]);
 // Two things you said, the older with an `@` part of the way in, for ↑ to bring back.
 writeMemory(createProfile(home, 'picking'), 4, i => ['please open @src/ser now', 'Done.', 'ok and what is next?', 'Done.'][i]);
 // A chat to find in: a word in two cases, a line of code longer than the page is wide, and a long message of yours, which is
@@ -532,6 +535,15 @@ test('while Pi is still asked for its commands, Enter sends nothing: half a name
   // Closed with Esc, the list is out of the way, and the keys are the message's again.
   await page.keyboard.press('Escape');
   await page.getByText('Asking Pi for its commands…').waitFor({ state: 'detached' });
+  // So for a skill further on: the list says Pi is asked, Enter waits, and Esc closes it.
+  await box.fill('');
+  await box.pressSequentially('please review /so');
+  await page.getByText('Asking Pi for its skills…').waitFor();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  assert.equal(await box.inputValue(), 'please review /so', 'Enter sent the half-typed skill.');
+  await page.keyboard.press('Escape');
+  await page.getByText('Asking Pi for its skills…').waitFor({ state: 'detached' });
 });
 
 test('a message is in the chat the moment it is sent, with the agent at work under it while its Pi still starts, and Pi\'s copy takes its place', async () => {
@@ -587,6 +599,7 @@ test('a message that runs a skill shows the skill by its name over what was type
   await page.getByRole('button', { name: 'Copy message' }).click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '/skill:sol-loop the last commit');
   // Sent in a run, it waits as Pi has it, the skill's file: shown by its name, and taken back with ⌥↑ as it was typed.
+  await stop(page).waitFor({ state: 'detached' });
   await run(page);
   await skill('Enter');
   const waiting = page.getByLabel('Messages waiting for the agent').locator('li > div');
@@ -603,7 +616,7 @@ test('a / further on in a message, or in one that cites, lists only skills; each
   const bubble = page.locator('.bg-message').last(), options = () => list.getByRole('option').evaluateAll(rows => rows.map(row => row.children[1]?.textContent));
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await box.pressSequentially('review it with /');
-  await list.waitFor({ timeout: 5000 }).catch(() => assert.fail('No list of skills opened.'));
+  await list.getByRole('option').first().waitFor({ timeout: 5000 }).catch(() => assert.fail('No list of skills opened.'));
   assert.deepEqual(await options(), ['sol-loop', 'use-codex', 'write-a-skill']);
   await box.pressSequentially('so');
   assert.deepEqual(await options(), ['sol-loop']);
@@ -647,6 +660,7 @@ test('a / further on in a message, or in one that cites, lists only skills; each
   await bubble.getByRole('button', { name: 'sol-loop' }).waitFor();
   assert.equal(await bubble.locator('p').last().innerText(), 'sol-loop this once more');
   // Sent in a run, it waits as pi-optchat sends it, by its chips, and its file opens there too; Esc in that is not the chat's.
+  await stop(page).waitFor({ state: 'detached' });
   await run(page);
   await box.fill('and use /skill:write-a-skill too');
   await page.keyboard.press('Enter');
@@ -655,6 +669,55 @@ test('a / further on in a message, or in one that cites, lists only skills; each
   await page.getByRole('dialog', { name: 'Skill write-a-skill' }).waitFor();
   await goesOn(page, 'in a skill\'s file');
   await page.getByRole('dialog', { name: 'Skill write-a-skill' }).waitFor({ state: 'detached' });
+  await page.context().close();
+});
+
+test('a skill picked further on takes only the letters of its name, and a / in code lists none', async () => {
+  const page = await open('skills-picking'), box = page.getByRole('textbox', { name: 'Message' }), list = page.getByRole('listbox', { name: 'Skills' });
+  // The caret is put back from the end with the arrows, as you would.
+  const at = async (text: string, caret: number) => { await box.fill(text); for (let k = text.length; k > caret; k--) await page.keyboard.press('ArrowLeft'); };
+  const caret = () => box.evaluate((area: HTMLTextAreaElement) => area.selectionStart);
+  // The comma after the name stays, and so does a line under it, and the caret is right after the name.
+  for (const [text, from, picked] of [['test /sol, please', 9, 'test /skill:sol-loop, please'], ['test /so,or/next', 8, 'test /skill:sol-loop,or/next'], ['test /so\nnext line', 8, 'test /skill:sol-loop\nnext line']] as const) {
+    await at(text, from);
+    await list.getByRole('option').first().waitFor({ timeout: 5000 }).catch(() => assert.fail(`No list of skills opened in ${JSON.stringify(text)}.`));
+    await page.keyboard.press('Tab');
+    assert.deepEqual([await box.inputValue(), await caret()], [picked, 20], text);
+    assert.equal(await list.count(), 0);
+  }
+  // A name typed out in full: Tab only moves past it, and the list is gone, without the caret jumping later.
+  await at('see /skill:sol-loop now', 19);
+  await list.waitFor();
+  await page.keyboard.press('Tab');
+  await list.waitFor({ state: 'detached' });
+  assert.equal(await caret(), 20);
+  await box.pressSequentially('x');
+  assert.equal(await box.inputValue(), 'see /skill:sol-loop xnow');
+  // Enter sends a name typed out in full, as it does a command.
+  await box.fill('');
+  await box.pressSequentially('check /skill:sol-loop');
+  await list.waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('.bg-message').last().getByRole('button', { name: 'sol-loop' }).waitFor();
+  assert.equal(await box.inputValue(), '');
+  // In a fence of backticks or tildes, in a code span or one being typed, a / lists nothing and Enter is the message's.
+  for (const text of ['```\n/so', '~~~\n/so', 'see `/so', '````\n```\n/so']) {
+    await box.fill(text);
+    await page.waitForTimeout(150);
+    assert.equal(await list.count(), 0, text);
+  }
+  await page.context().close();
+});
+
+test('a message Pi logged as it was typed shows the names of skills in it as words, though its Pi lists them', async () => {
+  const page = await open('skills-settled'), box = page.getByRole('textbox', { name: 'Message' });
+  // The window's Pi has said which skills it has.
+  await box.pressSequentially('/');
+  await page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: '/skill:sol-loop' }).waitFor();
+  await box.fill('');
+  const bubbles = page.locator('.bg-message');
+  assert.deepEqual(await bubbles.evaluateAll(rows => rows.map(row => (row as HTMLElement).innerText)), ['ask /skill:sol-loop, then check', '/skill:typo hello', 'then /skill:use-codex']);
+  assert.equal(await bubbles.locator('[data-skill-name], button').count(), 0);
   await page.context().close();
 });
 

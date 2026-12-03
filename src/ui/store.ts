@@ -651,7 +651,7 @@ export class App {
     this.quiet(window);
     // It is in the chat at once, as Pi will have it (`Live.sent`). Not a command, which is no message (a skill is one), and not in a run, where
     // it waits under the chat until the agent reads it (`queued`).
-    const command = text.startsWith('/') && !yours(text).skills.length, shown = !command && this.window(window)?.status !== 'running';
+    const command = text.startsWith('/') && !text.startsWith('/skill:'), shown = !command && this.window(window)?.status !== 'running';
     if (shown) this.live(window, live => ({ ...live, sent: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }, ...images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))] } }));
     const answer = await this.ask('prompt', { window, text, images, whenBusy: later ? 'followUp' : 'steer' });
     // Taken back unless it began a run, whose first record is Pi's copy of it: it was refused, it failed, or a run that began

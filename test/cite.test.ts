@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { asTyped, called, cite, cited, citing, commented, inlined, joined, paired, place, placed, whole, written, yours, type Cite } from '../src/ui/cite.ts';
+import { asTyped, called, cite, cited, citing, commented, inlined, joined, previewed, paired, place, placed, whole, written, yours, type Cite } from '../src/ui/cite.ts';
 
 test('a message is written with what it cites first, each with its place in the memory, and is read back as it was', () => {
   const cites: Cite[] = [cite('  the two lines\nthat were selected ', { id: 11953, n: 1 }), whole({ id: 11904, n: 4 }, 'How the snapshot is taken'), whole({ id: 64, n: 2 }), cite('said in a run')];
@@ -96,19 +96,23 @@ test('a citation can carry an optional comment as a sibling tag, multi-line and 
   assert.deepEqual([placed(cites[0]), placed(cites[1]), placed(cites[3]), placed(whole({ id: 0, n: 8 }, 'how the line begins')), placed(whole({ id: 7, n: 1 }))], [undefined, { id: 64, n: 2 }, undefined, { id: 0, n: 8 }, { id: 7, n: 1 }]);
 });
 
-test('a message that runs a skill is its name and what was typed after it, as Pi sent it and as it was typed, and is written back as typed', () => {
+test('a message that runs a skill is its name and what was typed after it, as Pi sent it, and is written back as typed; as typed it runs none', () => {
   const path = '/home/.agents/skills/sol-loop/SKILL.md', body = 'References are relative to /home/.agents/skills/sol-loop.\n\n# Sol loop\n\nReview it.';
   const sent = `<skill name="sol-loop" location="${path}">\n${body}\n</skill>`, skill = { name: 'sol-loop', path, body };
   assert.deepEqual(yours(`${sent}\n\nthe last commit\n\nand the one before`), { skills: [skill], cites: [], text: 'the last commit\n\nand the one before' });
   assert.deepEqual(yours(sent), { skills: [skill], cites: [], text: '' });
   // Sent with an image and no words, it is logged with the image's name a line under it.
   assert.deepEqual(yours(`${sent}\n[image 0123456789abcdef]`), { skills: [skill], cites: [], text: '[image 0123456789abcdef]' });
-  assert.deepEqual(yours('/skill:sol-loop the last commit'), { skills: [{ name: 'sol-loop' }], cites: [], text: 'the last commit' });
   assert.equal(asTyped(yours(`${sent}\n\nthe last commit`)), '/skill:sol-loop the last commit');
   // Taken back from the queue with what is typed in the box, it is the skill as typed, not its file.
   assert.equal(joined([sent, 'and say why']), '/skill:sol-loop\n\nand say why');
-  // As typed, only a message that begins with a skill runs one, as Pi reads it; the file is read only in front of a message.
-  for (const message of [`Look at this:\n\n${sent}`, '/skill:', '/skill:sol-loop\nthe last commit', ' /skill:sol-loop']) assert.deepEqual(yours(message), { skills: [], cites: [], text: message }, message);
+  // As typed, or logged as Pi left it, it runs no skill: only Pi's file in front of a message is one. A name of none, or one with
+  // a comma after it that Pi did not take, stays the words it was.
+  for (const message of [`Look at this:\n\n${sent}`, '/skill:', '/skill:sol-loop the last commit', '/skill:typo hello', '/skill:sol-loop, check', ' /skill:sol-loop']) {
+    assert.deepEqual(yours(message), { skills: [], cites: [], text: message }, message);
+    assert.deepEqual(inlined(message, []), { pieces: [message], above: [] }, message);
+    assert.equal(asTyped(yours(message)), message.trimEnd(), message);
+  }
 });
 
 test('a message of yours is cited whole as what you wrote: your comments on what it cites, then what was typed', () => {
@@ -137,9 +141,35 @@ test('a message that names skills anywhere runs each, as pi-optchat sends it: th
   const leading = yours(`${block(loop)}\n\n${block(codex)}\n\nthen /skill:use-codex`);
   assert.deepEqual(inlined(leading.text, leading.skills), { pieces: ['then ', codex], above: [loop] });
   assert.equal(asTyped(leading), '/skill:sol-loop then /skill:use-codex');
-  // A name of no skill it runs stays words, as does one in code, unless the window's Pi knows it (a message it has not read yet).
-  const words = 'try /skill:typo, `/skill:sol-loop` and\n```\n/skill:use-codex\n```\n/skill:use-codex';
+  // A name of no skill it runs stays words, as does one in code, even of a skill it runs.
+  const words = 'try /skill:typo, `/skill:sol-loop` and\n~~~\n/skill:use-codex\n~~~\n/skill:use-codex';
   assert.deepEqual(inlined(words, []).pieces, [words]);
-  assert.deepEqual(inlined(words, [], ['sol-loop', 'use-codex']).pieces, [words.slice(0, -'/skill:use-codex'.length), { name: 'use-codex' }]);
+  assert.deepEqual(inlined(words, [loop, codex]).pieces, [words.slice(0, -'/skill:use-codex'.length), codex]);
   assert.deepEqual(inlined('a/skill:sol-loop b', [loop]), { pieces: ['a/skill:sol-loop b'], above: [loop] });
+  // A skill named twice, once at the start, as pi-optchat sends it (Pi takes no name out of it): it comes back as typed.
+  const twice = yours(`${block(loop)}\n\n/skill:sol-loop then /skill:sol-loop`);
+  assert.deepEqual(inlined(twice.text, twice.skills).pieces, [loop, ' then ', loop]);
+  for (const message of [twice, yours('/skill:sol-loop then /skill:sol-loop')]) {
+    assert.equal(asTyped(message), '/skill:sol-loop then /skill:sol-loop');
+    assert.equal(written(message), '/skill:sol-loop then /skill:sol-loop');
+  }
+  assert.equal(joined(['/skill:sol-loop then /skill:sol-loop', `${block(loop)}\n\n/skill:sol-loop then /skill:sol-loop`]), '/skill:sol-loop then /skill:sol-loop\n\n/skill:sol-loop then /skill:sol-loop');
+});
+
+test('a message just sent shows the skills the window\'s Pi lists as it will send them, and a settled one only those Pi sent', () => {
+  const known = ['sol-loop', 'use-codex'], typed = (text: string, cites: Cite[] = []) => previewed({ skills: [], cites, text }, known);
+  // Pi takes the one skill a message begins with out of it, named once with a space after it; pi-optchat leaves the rest named.
+  assert.deepEqual(typed('/skill:sol-loop the last commit'), { skills: [{ name: 'sol-loop' }], cites: [], text: 'the last commit' });
+  assert.deepEqual(typed('/skill:sol-loop'), { skills: [{ name: 'sol-loop' }], cites: [], text: '' });
+  for (const text of ['/skill:sol-loop then /skill:sol-loop', '/skill:sol-loop, check', 'ask /skill:use-codex and /skill:sol-loop']) {
+    const said = typed(text);
+    assert.equal(said.text, text, text);
+    assert.deepEqual(inlined(said.text, said.skills).above, [], text);
+  }
+  assert.deepEqual(typed('/skill:sol-loop x', [cite('a quote')]).skills, [{ name: 'sol-loop' }]);
+  assert.equal(typed('/skill:sol-loop x', [cite('a quote')]).text, '/skill:sol-loop x');
+  // A name it does not list, and one in code, is none; and what Pi sent is shown as Pi sent it.
+  for (const text of ['/skill:typo hello', 'see `/skill:sol-loop`', '````\n```\n/skill:sol-loop\n```\n````']) assert.deepEqual(typed(text).skills, [], text);
+  const sent = { skills: [{ name: 'use-codex', body: 'x' }], cites: [], text: 'and /skill:sol-loop' };
+  assert.equal(previewed(sent, known), sent);
 });

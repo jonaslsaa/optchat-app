@@ -1,5 +1,5 @@
 import { CircleAlertIcon, CornerUpRightIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, QuoteIcon, XIcon } from 'lucide-react';
-import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import type { PiRecord, WindowState } from '../protocol.ts';
 import { anchorOf, CiteCommentPopover, CiteGroup, useMarks, type CiteAnchor } from './Cite.tsx';
@@ -12,7 +12,7 @@ import { app, type State } from './store.ts';
 import { failure, news, recalled, type Item, type Live, type Notice } from './transcript.ts';
 import { Button, cn, Kbd, Spinner } from './ui.tsx';
 import { Picture } from './Picture.tsx';
-import { KnownSkills, Skills, Typed } from './Skill.tsx';
+import { Skills, Typed } from './Skill.tsx';
 
 /** A question from Pi or one of its extensions (`extension_ui_request`): a choice, a yes or no, or a line of text. Esc in it
  * says no, or cancels, as its first button does and as Esc does in Pi's terminal; the run it belongs to goes on. */
@@ -73,13 +73,12 @@ function Said({ notice: { text, kind }, onDismiss }: { notice: Notice; onDismiss
  * ones (16 = 10 + 5 + the 1px border); the text keeps its padding. */
 const QUEUED_BLEED = '-mx-[7px] first:-mt-[3px] last:-mb-[3px]';
 /** Your messages an agent has not read yet, under its chat: the last `later` of them wait for its run to end. Where ⌥↑ takes
- * them back into the box (`editable`), the first says so. A skill is named by its chip. */
+ * them back into the box (`editable`), the first says so. A skill Pi sent with one is its chip. */
 export function Queued({ messages, later = 0, editable = false }: { messages: readonly string[]; later?: number; editable?: boolean }) {
-  const known = useContext(KnownSkills);
   if (!messages.length) return null;
   return (
     <ol aria-label="Messages waiting for the agent" className="flex flex-col items-end gap-2 pb-1">
-      {messages.map(yours).map(({ skills, cites, text }, index) => { const { pieces, above } = inlined(text, skills, known); return (
+      {messages.map(yours).map(({ skills, cites, text }, index) => { const { pieces, above } = inlined(text, skills); return (
         <li key={index} className="flex min-w-0 max-w-[80%] flex-col items-end gap-0.5">
           <span className="me-1 flex items-center gap-1 text-muted-foreground text-xs leading-none">
             {index < messages.length - later ? <><CornerUpRightIcon className="size-3" />Steer · waiting to be read</> : <><ListPlusIcon className="size-3" />Queued for after this run</>}
@@ -157,13 +156,13 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   useEffect(() => area.current?.focus(), [window.id]);
   // An `@` where the caret is lists files, and the list of commands is then shut.
   const mentions = useMentions(window, text, caret, (typed, at) => { change(typed); setCaret(at); }, area, root);
-  // A text the box is given (↑, a message sent back) has the caret where the box puts it, at its end: an `@` is read there, and
-  // not where the caret was in the text before.
-  useLayoutEffect(() => { if (area.current) setCaret(area.current.selectionStart); }, [text]);
   // A message that cites begins with what it cites, which is no command to Pi: a `/` is then a letter, and lists nothing.
   const commands = useCommands(state, window, cites.length || mentions.active ? '' : text, change, area, root);
   // A `/` further on, or in a message that cites, lists the skills, which can be named anywhere in it.
   const skills = useSkills(state, window, text, caret, commands, mentions.active, (typed, at) => { change(typed); setCaret(at); }, area, root);
+  // A text the box is given (↑, a message sent back) has the caret where the box puts it, at its end: an `@` or a `/` is read
+  // there, and not where the caret was in the text before. After the lists above have put it where a pick leaves it.
+  useLayoutEffect(() => { if (area.current) setCaret(area.current.selectionStart); }, [text]);
   // What was cited in the chat or in the memory view is one more chip, and opens its comment popover. Words selected are right
   // where the Cite button was, marked, so the popover opens there, under them. A thing cited whole by its button (a message, a
   // line of the memory) has nothing marked to point at, and that button is small and far from the box: its popover opens over

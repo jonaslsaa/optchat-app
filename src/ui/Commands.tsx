@@ -112,13 +112,14 @@ export function useMentions(window: WindowState, text: string, caret: number, ch
  * is put in the message as `/skill:name` and a space, which pi-optchat sends wherever it is named, and the message shows as
  * the skill's chip. Its keys are those of the `@` list, and so is its caret (`caret`, and `change` is given where it goes). A
  * `/` at the start of a message that cites nothing is the list of commands' (`commands`), which has the skills too, and so is
- * any `/` while that list is open; `off` while the `@` list is. */
+ * any `/` while that list is open; `off` while the `@` list is. Until Pi has said which skills it has, the list says it asks,
+ * and Enter waits; a skill's name typed out in full is sent with Enter, as a command is. */
 export function useSkills(state: State, window: WindowState, text: string, caret: number, commands: { open: boolean; asked: boolean }, off: boolean, change: (text: string, caret: number) => void, area: RefObject<HTMLTextAreaElement | null>, root: RefObject<HTMLDivElement | null>) {
   const found = naming(text, caret), at = off || commands.open || found?.start === 0 && commands.asked ? undefined : found, known = state.commands[window.id], id = useId();
   const [shut, setShut] = useState<number>(), [moved, setMoved] = useState<{ query: string; at: number }>(), placed = useRef<number>(undefined), latest = useRef(at);
   latest.current = at;
   const rows = useMemo(() => at ? skilling(skillsOf(known ?? []), at.query) : [], [known, at?.query]);
-  const open = !!at && shut !== at.start && rows.length > 0, index = moved && moved.query === at?.query ? Math.min(moved.at, rows.length - 1) : 0;
+  const open = !!at && shut !== at.start && (!known || rows.length > 0), index = moved && moved.query === at?.query ? Math.min(moved.at, rows.length - 1) : 0;
   // Asked once, when a `/` is first typed where a skill could be named: the list of commands asks each time it opens.
   useEffect(() => { if (at && !known) void app.readCommands(window.id); }, [!!at, !!known, window.id]);
   useEffect(() => { if (!found) setShut(undefined); }, [!found]);
@@ -127,6 +128,10 @@ export function useSkills(state: State, window: WindowState, text: string, caret
     if (!at) return;
     const next = named(text, caret, at, row.name);
     area.current?.focus();
+    // The name taken stays shut, where a comma right after it leaves the caret in it.
+    setShut(at.start);
+    // Only the caret moves when the name was there in full already: past it, which closes the list.
+    if (next.text === text) { area.current?.setSelectionRange(next.caret, next.caret); change(text, next.caret); return; }
     placed.current = next.caret;
     change(next.text, next.caret);
   };
@@ -138,15 +143,18 @@ export function useSkills(state: State, window: WindowState, text: string, caret
   const keyed = (event: KeyboardEvent) => {
     const { key } = event, row = rows[index], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     if (!open || !at || !plain || event.nativeEvent.isComposing) return false;
+    // A name typed out in full, with nothing after it but a space, is the message's to send.
+    const whole = row && at.query === `skill:${row.name}` && /^(?:\s|$)/.test(text.slice(caret));
     if (key === 'ArrowDown' || key === 'ArrowUp') setMoved({ query: at.query, at: stepped(key, index, rows.length) });
-    else if (row && (key === 'Tab' || key === 'Enter')) pick(row);
-    else return false;
+    else if (row && (key === 'Tab' || key === 'Enter' && !whole)) pick(row);
+    // Until Pi has said what it knows, Enter waits: half a name is not sent as a message.
+    else if (known || key !== 'Enter') return false;
     event.preventDefault();
     return true;
   };
   const menu = open && (
     <Popup>
-      <Options id={id} label="Skills" rows={rows} at={index} onPick={pick} empty={null}
+      <Options id={id} label="Skills" rows={rows} at={index} onPick={pick} empty="Asking Pi for its skills…"
         head={(_, k) => k === 0 && <p className="px-2 pt-2 pb-1 font-medium text-2xs text-muted-foreground select-none">Skills</p>}>
         {row => <><BoxIcon className="size-3.5 shrink-0 text-skill-ink" /><span className="shrink-0">{row.name}</span><span className="min-w-0 truncate text-muted-foreground text-xs">{row.description}</span></>}
       </Options>

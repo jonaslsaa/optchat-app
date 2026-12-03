@@ -54,4 +54,14 @@ test('a / further on in a message lists only skills, by their names, and the one
   const text = 'review /so and then', caret = 'review /so'.length;
   assert.deepEqual(named(text, caret, at(text, caret)!, 'sol-loop'), { text: 'review /skill:sol-loop and then', caret: 'review /skill:sol-loop '.length });
   assert.deepEqual(named('ask /us', 7, at('ask /us')!, 'use-codex'), { text: 'ask /skill:use-codex ', caret: 21 });
+  // Only the name's letters go: a comma, what follows it and a line under it stay, and no space is put before them.
+  const pick = (text: string, caret: number) => named(text, caret, at(text, caret)!, 'sol-loop');
+  assert.deepEqual(pick('test /sol, please', 9), { text: 'test /skill:sol-loop, please', caret: 20 });
+  assert.deepEqual(pick('test /so,or/next', 8), { text: 'test /skill:sol-loop,or/next', caret: 20 });
+  assert.deepEqual(pick('test /so\nnext line', 8), { text: 'test /skill:sol-loop\nnext line', caret: 20 });
+  assert.deepEqual(pick('test /s|ol more', 7), { text: 'test /skill:sol-loop|ol more', caret: 20 });
+  assert.deepEqual(pick('test /skill:sol-loop more', 20), { text: 'test /skill:sol-loop more', caret: 21 });
+  // In code it is no skill: in a fence of backticks or tildes, in a code span, or one being typed.
+  assert.deepEqual(['```\n/so', '~~~\n/so', 'see `/so`', 'see `/so', '````\n```\n/so'].map(text => at(text, text.indexOf('/so') + 3)), [undefined, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(at('```\nx\n```\n/so'), { start: 10, query: 'so' });
 });

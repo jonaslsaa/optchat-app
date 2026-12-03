@@ -1,4 +1,5 @@
 import type { Command, WindowState } from '../protocol.ts';
+import { coded } from './code.ts';
 
 /** pi-optchat's `/optchat` is one command to Pi, with a word after it for what to do. These answer in the app, by a dialog
  * and a notice. The others open a screen of the terminal (`profile`, `settings`, `model`, `agents`, `agents model`, `usage`,
@@ -34,17 +35,18 @@ export function matching(commands: readonly Command[], typed: string): Command[]
 export const skillsOf = (commands: readonly Command[]) => commands.flatMap(command => command.source === 'skill' ? { ...command, name: command.name.slice('skill:'.length) } : []);
 /** A `/` the caret is in further on in a message, or in one that cites (where a command is no command): at the start or after a
  * space, then what is typed up to the caret (`query`). A skill can be named there, and only a skill: pi-optchat sends a skill
- * named anywhere in a message. A path (`/usr/bin`) has a `/` in it, and is none. */
+ * named anywhere in a message. A path (`/usr/bin`) has a `/` in it, and is none, and in code there is none (`coded`). */
 export interface Naming { start: number; query: string }
 export function naming(text: string, caret: number): Naming | undefined {
-  const found = /(^|\s)\/([^\s/]*)$/.exec(text.slice(0, caret));
-  return found ? { start: found.index + found[1].length, query: found[2].toLowerCase() } : undefined;
+  const found = /(^|\s)\/([^\s/]*)$/.exec(text.slice(0, caret)), start = found && found.index + found[1].length;
+  return found && start !== null && !coded(text, start) ? { start, query: found[2].toLowerCase() } : undefined;
 }
 /** The skills whose name has what was typed after the `/`, the best first (`matching`), also where `skill:` was typed too. */
 export const skilling = (skills: readonly Command[], query: string) => matching(skills, query.replace(/^skill:/, ''));
-/** The message with the `/` the caret is in made the skill picked, `/skill:name` and a space, and the caret after that space.
- * What the name had after the caret goes with it. */
+/** The message with the `/` the caret is in made the skill picked, `/skill:name`, and the caret after it and the space after it:
+ * one is put there at the end of the message. What the name had after the caret goes with it, and only that: a comma or a line
+ * after it stays. */
 export function named(text: string, caret: number, { start }: Naming, name: string) {
-  const value = `/skill:${name} `, rest = text.slice(caret).replace(/^\S*\s?/, '');
-  return { text: text.slice(0, start) + value + rest, caret: start + value.length };
+  const value = `/skill:${name}`, rest = text.slice(caret).replace(/^[\w:-]*/, ''), space = rest ? /^[ \t]/.test(rest) ? 1 : 0 : 1;
+  return { text: text.slice(0, start) + value + (rest || ' '), caret: start + value.length + space };
 }

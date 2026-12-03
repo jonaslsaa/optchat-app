@@ -6,7 +6,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSy
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { clicked, newer, offered, RELEASES, replaceable, updater, type Update } from '../src/desktop/update.ts';
+import { answer, clicked, newer, offered, RELEASES, replaceable, updater, type Update } from '../src/desktop/update.ts';
 import type { Updating } from '../src/protocol.ts';
 import { temporaryHome } from './support.ts';
 
@@ -197,10 +197,14 @@ test('an app that cannot be replaced where it is downloads nothing and offers th
     assert.equal(await updates.look('asked'), 'found');
     assert.equal(said.splice(1).length, 1);
     assert.deepEqual([github.downloads(), updates.install(), versionOf(app)], [0, false, '0.1.0']);
-    // Offline since: the look fails, as it says, and the release's page is still offered.
+    // Offline since: the look fails, and the release's page is still offered. The menu's Check for Updates… says why it failed.
     await github.close();
     await assert.rejects(updates.look());
     assert.deepEqual(updates.state(), { state: 'manual', version: '0.2.0', page: `${RELEASES}/tag/v0.2.0` });
+    const answered = await answer(updates.look('asked'), '0.1.0');
+    assert.equal(answered?.message, 'OptChat could not update');
+    assert.match(answered?.detail ?? '', /ECONNREFUSED/);
+    assert.equal(updates.state().state, 'manual');
     // An app opened from where it was downloaded runs from a copy macOS makes elsewhere, which is gone when it quits.
     const copy = join(home, 'AppTranslocation', 'd');
     mkdirSync(copy, { recursive: true });

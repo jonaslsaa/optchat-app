@@ -358,17 +358,23 @@ test('a pi-optchat from npm that is behind has Update, a checkout of yours or a 
 test('Update all worked only if each reached the version that was out, and else stops and says where it is', async t => {
   const optchat = join(home, 'optchat-behind');
   mkdirSync(optchat, { recursive: true });
+  const short = (name: string, at: string, out: string) => new RegExp(`^.*ran to its end, but ${name} is at ${at.replaceAll('.', '\\.')}, not ${out.replaceAll('.', '\\.')}\\.$`);
   const cases = [
     // npm gives an older pi-optchat than the one that was out (a mirror behind, a range in the way): that is not done.
-    { pi: { latest: '1.5.2', optchat: '0.12.4' }, what: 'optchat', line: /^.*ran to its end, but pi-optchat is at 0\.12\.4, not 0\.12\.8\.$/ },
+    { feed: '1.5.2', pi: { optchat: '0.12.4' }, what: 'optchat', line: short('pi-optchat', '0.12.4', '0.12.8') },
+    // The same for one that was not there, or too old to run: what is out is what it is to reach, not only a version that runs.
+    { feed: '1.5.2', pi: { optchat: '0.12.4', packages: {} }, what: 'optchat', line: short('pi-optchat', '0.12.4', '0.12.8') },
+    { feed: '1.5.2', has: '0.11.11', pi: { optchat: '0.12.4' }, what: 'optchat', line: short('pi-optchat', '0.12.4', '0.12.8') },
+    // And for a Pi too old for the app, which updates itself to a Pi that runs but is not the one that was out.
+    { feed: '1.6.0', pi: { version: '1.4.0', latest: '1.5.3' }, what: 'pi', line: short('Pi', '1.5.3', '1.6.0') },
     // The new Pi has pi-optchat pinned at the version it had: not up to date, and not the app's to change.
-    { pi: { latest: '1.6.0', then: { packages: { 'npm:pi-optchat@0.12.2': optchat } } }, what: 'optchat', line: /^pi-optchat is at 0\.12\.2, not 0\.12\.8\. Pinned to its version in Pi's settings: change it there\.$/ },
+    { feed: '1.6.0', pi: { latest: '1.6.0', then: { packages: { 'npm:pi-optchat@0.12.2': optchat } } }, what: 'optchat', line: /^pi-optchat is at 0\.12\.2, not 0\.12\.8\. Pinned to its version in Pi's settings: change it there\.$/ },
     // The new Pi cannot list its packages.
-    { pi: { latest: '1.6.0', then: { unlisted: true } }, what: 'optchat', line: /^Pi did not list its packages\.$/ },
+    { feed: '1.6.0', pi: { latest: '1.6.0', then: { unlisted: true } }, what: 'optchat', line: /^Pi did not list its packages\.$/ },
   ] as const;
-  for (const { pi, what, line } of cases) {
-    writeFileSync(join(optchat, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
-    const { request } = await setup(t, { latest: async what => ({ pi: pi.latest, optchat: '0.12.8' })[what] }, { version: '1.5.2', providers: [], packages: { 'npm:pi-optchat': optchat }, ...pi });
+  for (const { feed, pi, what, line, ...more } of cases) {
+    writeFileSync(join(optchat, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: 'has' in more ? more.has : '0.12.2' }));
+    const { request } = await setup(t, { latest: async what => ({ pi: feed, optchat: '0.12.8' })[what] }, { version: '1.5.2', providers: [], packages: { 'npm:pi-optchat': optchat }, ...pi });
     await request('setup', { fresh: true });
     assert.deepEqual(await request('install', { what: 'all', wait: true }), { done: false }, String(line));
     const { job } = await request('setup', {});

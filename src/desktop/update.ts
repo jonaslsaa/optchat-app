@@ -130,6 +130,17 @@ const words = (error: unknown): string => {
   const { message, cause } = error;
   return message === 'fetch failed' && cause !== undefined && words(cause instanceof AggregateError ? cause.errors[0] ?? '' : cause) || message;
 };
+/** What the menu's Check for Updates… says of a look you asked for (`asked`), as a dialog's message and detail, if anything: an
+ * update found says so itself. A look that failed says why, in the words it threw: the updater's state may still offer a
+ * Download found before, which a look that failed offline leaves there. */
+export async function answer(asked: Promise<'found' | 'none' | 'busy'>, version: string): Promise<{ message: string; detail?: string } | undefined> {
+  try {
+    const found = await asked;
+    // Not "the newest": a newer release whose app is not there for this Mac yet is no update either.
+    if (found === 'none') return { message: `There is no update for OptChat ${version}` };
+    if (found === 'busy') return { message: 'OptChat is looking for an update already', detail: 'If there is one it is downloaded now, and you are asked when it is ready.' };
+  } catch (error) { return { message: 'OptChat could not update', detail: words(error) }; }
+}
 /** What a click on the update button does, by what the updater is doing: it opens the page of an update this copy cannot
  * install, and else looks, as Check for Updates… does, which for an update that is ready asks whether to restart. */
 export function clicked(state: Updating | undefined, does: { open(page: string): void; look(): void }) {

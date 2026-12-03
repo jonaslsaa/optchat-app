@@ -11,7 +11,7 @@ import { loginEnvironment } from './environment.ts';
 import { destination } from './links.ts';
 import { appMenu } from './menu.ts';
 import { quitter } from './quit.ts';
-import { clicked, updater } from './update.ts';
+import { answer, clicked, updater } from './update.ts';
 import { contextMenu, placed, recovery } from './window.ts';
 
 /** The desktop app: a window around the same page the server serves to a browser, with the server in this process. It is built
@@ -149,11 +149,7 @@ else {
       setTimeout(look, 10_000);
       setInterval(look, 4 * 3_600_000);
       const say = (message: string, detail?: string) => void ask({ type: 'info', message, detail, buttons: ['OK'] });
-      check = () => void updates?.look('asked').then(found => {
-        // Not "the newest": a newer release whose app is not there for this Mac yet is no update either.
-        if (found === 'none') say(`There is no update for OptChat ${app.getVersion()}`);
-        if (found === 'busy') say('OptChat is looking for an update already', 'If there is one it is downloaded now, and you are asked when it is ready.');
-      }, () => { const now = updates?.state(); say('OptChat could not update', now?.state === 'failed' ? now.error : undefined); });
+      check = () => { if (updates) void answer(updates.look('asked'), app.getVersion()).then(said => { if (said) say(said.message, said.detail); }); };
     }
     // The menu bar, in place of Electron's own, which names the app by its package (menu.ts).
     Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu({ page: tell, keys: () => current()?.webContents.isFocused() ?? false, update: check, browse })));

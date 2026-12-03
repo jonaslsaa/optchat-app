@@ -204,13 +204,14 @@ export class Setup {
     if (this.busy) throw new Error('An install is already running.');
     this.busy = true;
     let each: What[], starts: string;
-    // What each is to reach: the version that is out now. Not what is out by the time it runs, nor whatever it is updated to.
+    // What each is to reach: the version that is out now, also for one that is not there or too old to run (where none is
+    // known, one that runs). Not what is out by the time it runs, nor whatever it is updated to.
     const targets = new Map<What, string | undefined>();
     try {
       const { state } = await this.current();
       each = what === 'all' ? (['pi', 'optchat'] as const).filter(what => state[what].installable) : [what];
       if (!each.length) throw new Error('Everything is up to date.');
-      for (const what of each) targets.set(what, state[what].latest);
+      for (const what of each) targets.set(what, this.out(what));
       const [[launch, args]] = await Promise.all(each.map(what => this.plan(what))); // Refused before anything runs.
       starts = `Running: ${shown(launch, args)}`;
       mkdirSync(this.options.app, { recursive: true });
@@ -322,15 +323,19 @@ export class Setup {
     this.options.push(await this.state());
   }
 
+  /** The newest Pi or pi-optchat the app knows is out: what its feed last said, and for pi-optchat never less than the one the
+   * app is built with, which is no answer from npm (`checked` is only said of what a feed answered). */
+  private out(what: What) {
+    const heard = this.newest[what], floor = what === 'optchat' ? this.options.built : undefined;
+    return heard && floor ? older(heard, floor) ? floor : heard : heard ?? floor;
+  }
   /** The last look, and a newer Pi or pi-optchat that is out beside one that is otherwise fine (`latest`): it has an Update and
    * the command that does it in a terminal, but for a pi-optchat that is a folder of yours, which is only told of. Its version
    * stays as fine as it was. */
   private async current(): Promise<Checked> {
-    const checked = await this.look(), { found, source, state } = checked, { pi: heardPi, optchat: heardOptchat } = this.newest, { built } = this.options;
+    const checked = await this.look(), { found, source, state } = checked, { pi: heardPi, optchat: heardOptchat } = this.newest;
     if (!found) return checked;
-    // pi-optchat's is never less than the one the app is built with, which is no answer from npm: `checked` is only said
-    // of what a feed answered.
-    const optchatOut = heardOptchat && built ? older(heardOptchat, built) ? built : heardOptchat : heardOptchat ?? built;
+    const optchatOut = this.out('optchat');
     const named = this.named(found), behind = (need: State['optchat'], out?: string): out is string => need.state === 'ok' && need.version !== undefined && out !== undefined && older(need.version, out);
     const piNeed: State['pi'] = { ...state.pi, ...heardPi && { checked: true } }, optchatNeed: State['optchat'] = { ...state.optchat, ...heardOptchat && { checked: true } };
     const pi: State['pi'] = behind(state.pi, heardPi) ? { ...piNeed, latest: heardPi, installable: true, ...found.managed

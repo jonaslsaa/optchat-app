@@ -401,6 +401,7 @@ test('an import runs on a model picked for it beside the sources, says what it c
   await page.getByRole('navigation', { name: 'Sources' }).getByText('Claude Code', { exact: true }).click();
   await page.getByRole('checkbox', { name: 'All of ~/tmp/scratch' }).check();
   await words.getByText(/^~\$[\d.]+(–\$[\d.]+)? with Claude Haiku 5\.5$|^under \$0\.10 with Claude Haiku 5\.5$/).waitFor();
+  await page.getByText('Estimated at API prices, not your subscription bill.').waitFor();
   // The composer's list, without whose model it is; a model with no price says how many summaries it writes.
   await chip.click();
   assert.equal(await focused(page), 'Search models');
@@ -408,6 +409,7 @@ test('an import runs on a model picked for it beside the sources, says what it c
   await page.keyboard.type('fable');
   await page.keyboard.press('Enter');
   await words.getByText(/^about [\d.k]+ summar(y|ies) with Claude Fable 5$/).waitFor();
+  await page.getByText('Pi lists no price for Claude Fable 5, so its cost is not known.').waitFor();
   // The pick went to its levels, and ← comes back to the typing.
   await page.keyboard.press('ArrowLeft');
   await list.getByRole('combobox', { name: 'Search models' }).fill('sonnet 5.5');
@@ -420,6 +422,10 @@ test('an import runs on a model picked for it beside the sources, says what it c
   assert.equal(await focused(page), 'Import model');
   await chip.getByText('Claude Sonnet 5.5').waitFor();
   await page.getByText('For this import only, in place of the profile\'s compactor, Claude Haiku 5.5.').waitFor();
+  // A pi-optchat older than 0.12.10 would run it on the compactor, so it is refused, and the pick stays for another try.
+  await page.getByRole('button', { name: 'Start import' }).click();
+  await page.getByRole('alert').filter({ hasText: 'older pi-optchat' }).waitFor();
+  await chip.getByText('Claude Sonnet 5.5').waitFor();
   // It goes with the import, which pi-optchat (0.12.10 on) keeps with it, and the card says it; the profile's compactor is as it was.
   const version = join(home, 'pi', 'pi-optchat', 'package.json');
   writeFileSync(version, JSON.stringify({ name: 'pi-optchat', version: '0.12.10' }));
@@ -434,6 +440,14 @@ test('an import runs on a model picked for it beside the sources, says what it c
     await client.request('importControl', { profile: 'priced', action: 'pause' });
     await client.request('importControl', { profile: 'priced', action: 'discard' });
   } finally { client.close(); }
+  // The pick was that import's: the next starts again from the profile's compactor.
+  await chip.getByText('Claude Haiku 5.5').waitFor();
+  await page.getByText('The profile\'s compactor, which writes its summaries.').waitFor();
+  // The compactor at another level is said by its level.
+  await chip.click();
+  await list.getByRole('radio', { name: 'Low', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.getByText('For this import only, in place of the profile\'s compactor, Claude Haiku 5.5 at Off.').waitFor();
 });
 
 test('Esc in a question Pi asks answers no, and the run goes on with that', async () => {

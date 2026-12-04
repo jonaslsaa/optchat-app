@@ -1,7 +1,7 @@
 import { CheckIcon, ChevronRightIcon, FileArchiveIcon, PauseIcon, PlayIcon, RefreshCwIcon, SearchIcon, Trash2Icon, TriangleAlertIcon, XIcon } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { Found, ImportPreview, ModelChoice, Result } from '../protocol.ts';
-import { asks, chosen, modes, underway, foundIn, key, LOCAL, NAMES, picked, progress, projects, RANGES, standing, summary, toggled, unit, type Mode, type Project, type Range, type Scans, type Source, type Through, type Underway } from './imports.ts';
+import { asks, chosen, modes, priced, underway, foundIn, key, LOCAL, NAMES, picked, progress, projects, RANGES, standing, summary, toggled, unit, type Mode, type Project, type Range, type Scans, type Source, type Through, type Underway } from './imports.ts';
 import { MACHINE, useOverlay } from './keys.ts';
 import { Mark } from './Mark.tsx';
 import { THINKING } from './config.ts';
@@ -88,11 +88,13 @@ const GAP = 8, WIDE = 552, TALL = 384;
  * does not cut it off where it scrolls. */
 function beside(button: HTMLElement): CSSProperties {
   const at = button.getBoundingClientRect(), width = Math.min(WIDE, innerWidth - 2 * GAP);
+  // Not over the page's top bar: in the desktop app that drags the window, and would take the clicks.
+  const roof = (button.closest('main')?.querySelector(':scope > header')?.getBoundingClientRect().bottom ?? 0) + GAP;
   if (innerWidth - at.right - 2 * GAP >= WIDE) {
-    const top = Math.max(GAP, Math.min(at.top, innerHeight - GAP - TALL));
+    const top = Math.max(roof, Math.min(at.top, innerHeight - GAP - TALL));
     return { left: at.right + GAP, top, width, maxHeight: innerHeight - top - GAP };
   }
-  const left = Math.max(GAP, Math.min(at.left, innerWidth - GAP - width)), under = innerHeight - at.bottom - 2 * GAP, over = at.top - 2 * GAP;
+  const left = Math.max(GAP, Math.min(at.left, innerWidth - GAP - width)), under = innerHeight - at.bottom - 2 * GAP, over = at.top - roof - GAP;
   return under >= over ? { left, top: at.bottom + GAP, width, maxHeight: under } : { left, bottom: innerHeight - at.top + GAP, width, maxHeight: over };
 }
 /** The model the import runs on, under the sources: the profile's compactor until another is picked, and that one is for
@@ -104,12 +106,16 @@ function ImportModel({ window, models, model, compactor, onPick }: { window: str
   useOverlay(shown, () => setOpen(undefined), root, chip);
   useEffect(() => {
     if (!shown) return;
-    const again = () => { if (chip.current) setOpen(beside(chip.current)); };
+    // The column it is beside scrolls, narrow the whole page does: it goes where the button went.
+    const again = (event: Event) => { if (chip.current && !(event.target instanceof Node && root.current?.contains(event.target))) setOpen(beside(chip.current)); };
     addEventListener('resize', again);
-    return () => removeEventListener('resize', again);
+    addEventListener('scroll', again, true);
+    return () => { removeEventListener('resize', again); removeEventListener('scroll', again, true); };
   }, [shown]);
   const own = model && compactor && !same(model, compactor);
-  const named = compactor && (listed(models?.models ?? [], compactor)?.name ?? compactor.model), found = listed(models?.models ?? [], model);
+  const kept = compactor && listed(models?.models ?? [], compactor), found = listed(models?.models ?? [], model);
+  // Only the level changed: the compactor is the same model, so it is said by its level too.
+  const named = compactor && `${kept?.name ?? compactor.model}${model && model.provider === compactor.provider && model.model === compactor.model ? ` at ${THINKING[compactor.thinking]}` : ''}`;
   return (
     <section aria-label="Summarized by" className="flex flex-col gap-1.5">
       <h2 className="px-2.5 font-medium text-muted-foreground text-xs">Summarized by</h2>
@@ -193,7 +199,7 @@ function Projects({ scans, sources, range, picks, now, onRange, onPicks }: { sca
 }
 
 function Footer({ count, preview, unread, mode, through, starting, refused, onMode, onStart }: { count: number; preview?: ImportPreview; unread?: string; mode: Mode; through: Through; starting: boolean; refused?: string; onMode: (mode: Mode) => void; onStart: () => void }) {
-  const [warned, setWarned] = useState(false), warnings = preview?.warnings ?? [], words = summary(count, preview, mode, through);
+  const [warned, setWarned] = useState(false), warnings = preview?.warnings ?? [], words = summary(count, preview, mode, through), price = priced(preview, through);
   return (
     <footer className="shrink-0 border-t bg-background/95 px-5 py-3 backdrop-blur">
       {/* Only a profile with messages has something to join them to: a new one is never asked. Append unless you say. */}
@@ -210,6 +216,7 @@ function Footer({ count, preview, unread, mode, through, starting, refused, onMo
       <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0 basis-full md:basis-0 md:flex-1">
           <p aria-live="polite" className="flex flex-wrap text-sm">{words.map((word, at) => <span key={word} className={cn('whitespace-nowrap', at > 0 && 'text-muted-foreground', at > 0 && "before:mx-1.5 before:text-muted-foreground/50 before:content-['·']")}>{word}</span>)}</p>
+          {price && <p className="text-muted-foreground/80 text-xs">{price}</p>}
           {unread && <p role="alert" className="text-error-foreground text-xs">{unread}</p>}
           {refused && <p role="alert" className="text-error-foreground text-xs">{refused}</p>}
           {warnings.length > 0 && (
@@ -353,7 +360,8 @@ export function ImportPage({ state, profile, from = [], onClose, onMemory, onCha
     const why = await app.startImport(profile, picking, asks(preview) ? mode : 'append', own);
     setStarting(false);
     setRefused(why);
-    if (!why) setPicks(new Set());
+    // Started, the pick and the model are done with: another import starts again from the profile's compactor.
+    if (!why) { setPicks(new Set()); setOwn(undefined); }
   };
   // The question goes to the main chat, which is put in front: the page may have been opened over a connected window.
   const ask = () => { app.keep(mainOf(profile), FIRST_QUESTION); app.select(mainOf(profile)); app.seenImport(profile); onChat(); };

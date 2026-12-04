@@ -30,7 +30,6 @@ const HEAD = 'flex h-8.25 shrink-0 items-center gap-2 border-border/70 border-b 
  * `style`). */
 export function ModelList({ label, models, model, onPick, busy, scope, className, style, children }: { label: string; models?: Result<'models'>; model?: ModelChoice; onPick: (choice: ModelChoice) => void; busy?: boolean; scope?: string; className: string; style: CSSProperties; children: ReactNode }) {
   const [typed, setTyped] = useState(''), [moved, setMoved] = useState<number>();
-  useEffect(() => setMoved(undefined), [scope]);
   const all = models?.models ?? [], now = listed(all, model), id = useId();
   const rows = useMemo(() => typed.trim() ? search(all, typed) : arranged(all), [all, typed]);
   // Until an arrow moves it, the one that would be picked is the model in use, or the best match of what is typed.
@@ -41,6 +40,8 @@ export function ModelList({ label, models, model, onPick, busy, scope, className
   // levels are the picked model's. One that does not think leaves the focus with the typing. The focus anywhere else (the
   // typing, what is under the list) ends that.
   const leveled = useRef(false);
+  // Another scope is another list: the arrows' place and the way to the levels start again, whatever the focus did first.
+  useEffect(() => { setMoved(undefined); leveled.current = false; }, [scope]);
   const toLevels = () => (radios().find(radio => radio.ariaChecked === 'true') ?? radios()[0] ?? field.current)?.focus();
   useEffect(() => { if (leveled.current) toLevels(); }, [now, model?.thinking]);
   const pick = (choice: ModelChoice, level = false) => {

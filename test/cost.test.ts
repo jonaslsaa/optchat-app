@@ -52,7 +52,13 @@ test('the cost follows how hard the model thinks, at a level it has, and a model
   for (const model of [{ ...sonnet, cost: undefined }, { ...sonnet, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }, undefined])
     assert.equal(cost(pick, 'append', model, 'medium'), undefined);
   // A model of no family it knows, with no price for a cache, costs something still.
-  assert.ok(middle(cost(pick, 'append', { provider: 'mistral', id: 'large', name: 'Large', levels: ['off'], cost: { input: 1, output: 3, cacheRead: 0, cacheWrite: 0 } }, 'off')) > 0);
+  const priced = { name: 'A model', levels: ['off'], cost: { input: 1, output: 3, cacheRead: 0, cacheWrite: 0 } } satisfies Partial<Offered>;
+  assert.ok(middle(cost(pick, 'append', { ...priced, provider: 'mistral', id: 'large' }, 'off')) > 0);
+  // OpenAI's o-models are OpenAI's through another provider too.
+  assert.deepEqual(cost(pick, 'append', { ...priced, provider: 'openrouter', id: 'openai/o3' }, 'off'), cost(pick, 'append', { ...priced, provider: 'openai', id: 'o3' }, 'off'));
+  assert.notDeepEqual(cost(pick, 'append', { ...priced, provider: 'openrouter', id: 'openai/o3' }, 'off'), cost(pick, 'append', { ...priced, provider: 'mistral', id: 'large' }, 'off'));
+  // Short messages onto a memory, each its own line and joining none, have nothing to summarize, so nothing to pay.
+  assert.deepEqual(cost(preview(3, 4, { summaries: 3, tokens: 900, longLeaves: 0, merges: 0 }), 'append', sonnet, 'medium'), [0, 0]);
 });
 
 test('dollars are said as a range rounded to what the larger end is worth', () => {

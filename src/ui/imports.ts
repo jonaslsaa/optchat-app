@@ -83,6 +83,12 @@ function costs(preview: ImportPreview, mode: Mode, through: Through) {
   const range = cost(preview, mode, through.model, through.thinking), n = written(preview, mode);
   return range ? dollars(range) : `about ${short(n)} ${n === 1 ? 'summary' : 'summaries'}`;
 }
+/** What the footer's cost is, said under it: dollars at the model's API price, as the usage page says its own, which is not
+ * what a subscription bills; and for a model Pi has no price of, that it has none, so the summaries are not taken for free. */
+export function priced(preview: ImportPreview | undefined, through: Through) {
+  if (!preview?.added) return undefined;
+  return cost(preview, 'append', through.model, through.thinking) ? 'Estimated at API prices, not your subscription bill.' : `Pi lists no price for ${through.name}, so its cost is not known.`;
+}
 /** The footer's line: what is picked and what it brings, by pi-optchat's preview, and what the model would cost for it. */
 export function summary(picks: number, preview: ImportPreview | undefined, mode: Mode, through: Through) {
   if (!picks) return ['Nothing picked yet'];

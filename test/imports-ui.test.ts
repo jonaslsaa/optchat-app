@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ImportPreview } from '../src/protocol.ts';
-import { asks, chosen, key, modes, picked, projects, summary, toggled, type Scans, type Through } from '../src/ui/imports.ts';
+import { asks, chosen, key, modes, picked, priced, projects, summary, toggled, type Scans, type Through } from '../src/ui/imports.ts';
 
 const now = Date.UTC(2026, 10, 17), day = 86_400_000;
 const found = (id: string, project: string, ago: number, title = `talk ${id}`) => ({ id, title, project, date: new Date(now - ago * day).toISOString(), size: 1000 });
@@ -54,4 +54,8 @@ test('the footer says what is picked and what it costs through the model it runs
   // Each way it can join a memory says what it costs, by its own estimate.
   assert.deepEqual(modes(preview, { ...sonnet, model: undefined }).map(m => [m.mode, m.line.split(' · ')[1]]), [['append', 'about 18.7k summaries'], ['rebuild', 'about 18.7k summaries']]);
   assert.equal(modes(preview, sonnet)[1].line.split(' · ')[1], '~$90–$140');
+  // Under it, what the dollars are, or that a model Pi has no price of is not free.
+  assert.equal(priced(preview, sonnet), 'Estimated at API prices, not your subscription bill.');
+  assert.equal(priced(preview, { ...sonnet, model: undefined }), 'Pi lists no price for Sonnet 5.5, so its cost is not known.');
+  assert.equal(priced({ ...preview, added: 0 }, sonnet), undefined);
 });

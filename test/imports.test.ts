@@ -73,35 +73,38 @@ test('an import runs in the profile\'s own Pi: previewed, started, paused and re
   assert.equal(done.state === 'idle' && done.last?.added, preview.added);
 });
 
-test('an import on a model of its own runs on it, and resumes on it, while the compactor stays; an older pi-optchat refuses it', { timeout: 30_000 }, async t => {
-  // The pi-optchat the profile's Pi loaded, as Pi's own folder lists it.
-  const folder = join(home, 'pi'), installed = join(folder, 'pi-optchat'), stands = (version: string) => writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: 'pi-optchat', version }));
+test('an import on a model of its own runs and resumes on it, the compactor stays, and an idle Pi on an older pi-optchat is started again for it', { timeout: 30_000 }, async t => {
+  // The pi-optchat the profile's Pi loads as it starts, as Pi's own folder lists it, and which it keeps (`fake-owner.ts`).
+  const folder = join(home, 'pi'), installed = join(folder, 'pi-optchat'), pull = (version: string) => writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: 'pi-optchat', version }));
   mkdirSync(installed, { recursive: true });
   writeFileSync(join(folder, 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic'], packages: { 'npm:pi-optchat': installed } }));
   process.env.FAKE_PI_HOME = folder;
   t.after(() => { delete process.env.FAKE_PI_HOME; });
-  const model = { provider: 'anthropic', model: 'claude-sonnet-5-5', thinking: 'high' } as const;
-  /** A profile whose Pi, started for its import, loads `version`, and the conversations it imports. */
-  const serve = async (profile: string, version: string) => {
-    stands(version);
-    const directory = createProfile(home, profile), server = await startServer({ home, cwd: home, pi, histories }), client = await connect(server.url);
-    t.after(async () => { client.close(); await server.close(); });
-    const picked = (await client.request('importScan', { source: 'codex' })).found.slice(0, 2).map(({ id }) => ({ source: 'codex' as const, id }));
-    return { directory, client, picked, compactor: () => JSON.parse(readFileSync(join(directory, 'config.json'), 'utf8')).compactor };
-  };
+  pull('0.12.9');
+  const directory = createProfile(home, 'pulled'), compactor = () => JSON.parse(readFileSync(join(directory, 'config.json'), 'utf8')).compactor, was = compactor();
+  const server = await startServer({ home, cwd: home, pi, histories }), client = await connect(server.url);
+  t.after(async () => { client.close(); await server.close(); });
+  const picked = (await client.request('importScan', { source: 'codex' })).found.slice(0, 2).map(({ id }) => ({ source: 'codex' as const, id }));
+  const model = { provider: 'anthropic', model: 'claude-sonnet-5-5', thinking: 'high' } as const, start = () => client.request('importStart', { profile: 'pulled', picked, mode: 'append', model });
+  const pid = async () => { const { data } = await client.request('command', { window: 'pulled/main', command: { type: 'get_state' } }); assert(typeof data === 'object' && data !== null && 'pid' in data); return data.pid; };
 
-  const newer = await serve('newer', '0.12.10'), compactor = newer.compactor();
-  const running = await newer.client.request('importStart', { profile: 'newer', picked: newer.picked, mode: 'append', model });
+  // A Pi on an older one would run it on the compactor, so it is refused, in pi-optchat's words, and nothing starts.
+  await assert.rejects(start(), /older pi-optchat/);
+  assert.deepEqual(await client.request('importStatus', { profile: 'pulled' }), { state: 'idle' });
+  // Once a newer one is installed, the idle Pi is started again on it, and the import runs on the model.
+  const before = await pid();
+  pull('0.12.10');
+  const running = await start();
   assert.deepEqual(running.state === 'running' && running.model, model);
-  await newer.client.request('importControl', { profile: 'newer', action: 'pause' });
-  const resumed = await newer.client.request('importControl', { profile: 'newer', action: 'resume' });
+  assert.notEqual(await pid(), before);
+  // Resumed, as it is kept, on a Pi started again on what is installed then.
+  await client.request('importControl', { profile: 'pulled', action: 'pause' });
+  const paused = await pid();
+  pull('0.12.11');
+  const resumed = await client.request('importControl', { profile: 'pulled', action: 'resume' });
   assert.deepEqual(resumed.state === 'running' && resumed.model, model);
-  assert.deepEqual(newer.compactor(), compactor);
-
-  // An older one would run it on the compactor, so it is refused, in pi-optchat's words, and nothing starts.
-  const older = await serve('older', '0.12.9');
-  await assert.rejects(older.client.request('importStart', { profile: 'older', picked: older.picked, mode: 'append', model }), /older pi-optchat/);
-  assert.deepEqual(await older.client.request('importStatus', { profile: 'older' }), { state: 'idle' });
+  assert.notEqual(await pid(), paused);
+  assert.deepEqual(compactor(), was);
 });
 
 test('a paused import is discarded with no Pi, and leaves the memory as it was', { timeout: 30_000 }, async t => {

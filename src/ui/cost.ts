@@ -12,7 +12,7 @@ type Family = 'claude' | 'gemini' | 'openai' | 'other';
 const family = ({ provider, id }: Offered): Family =>
   /claude/i.test(id) || provider === 'anthropic' ? 'claude'
   : /gemini/i.test(id) || provider.startsWith('google') ? 'gemini'
-  : /gpt|codex|^o\d/i.test(id) || provider.startsWith('openai') ? 'openai' : 'other';
+  : /gpt|codex|(?:^|\/)o\d/i.test(id) || provider.startsWith('openai') ? 'openai' : 'other';
 
 /** The tokens of output a summary takes at each level, thinking included (Pi counts it in the output, and bills it so): a
  * model that thinks little thinks little at any level, and one that thinks a lot gives most of the cost to it. */
@@ -58,6 +58,8 @@ export function cost(preview: ImportPreview, mode: Mode, model: Offered | undefi
   const price = model?.cost;
   if (!model || !price || !price.input && !price.output) return undefined;
   const kind = family(model), level = clamp(model.levels, thinking), calls = written(preview, mode);
+  // Nothing to summarize, nothing to send: the new messages are each their own line, and join none.
+  if (!calls) return [0, 0];
   const missed = kind === 'openai' && price.cacheWrite > 0, { view, read, write } = missed ? MISSED : READ[kind];
   const total = preview.memory.messages + preview.added + preview.conversations;
   const viewed = calls * view * filling(mode === 'append' ? preview.memory.messages : 0, total);

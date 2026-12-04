@@ -46,7 +46,7 @@ More in [ui.md](ui.md#run-it) and [desktop.md](desktop.md#run-it).
 5. ~~The agents panel: the main chat's agents, live, each one's chat to read, and telling, interrupting, stopping and resuming one from there.~~ Done ([ui.md](ui.md#agents)). An agent's words as it writes them are next.
 6. The clickable memory tree. Reading it is done: the main chat as the agent reads it, every line opening down to its messages, and a search that finds a message and opens the tree at it ([ui.md](ui.md#memory-view)). Changing it is next.
 7. The GitHub list. Its first part is done: the issues and pull requests the main chat named by link, with how they stand ([ui.md](ui.md#github)). Tracking them is next.
-8. ~~The Electron shell around the same page.~~ Done for macOS ([desktop.md](desktop.md)): `npm run dist` builds the app and a dmg, and the app updates itself from the releases ([desktop.md](desktop.md#updates)).
+8. ~~The Electron shell around the same page.~~ Done for macOS and Linux ([desktop.md](desktop.md)): `npm run dist` builds the app and a dmg, or an AppImage for x64 and arm64, and the app updates itself from the releases ([desktop.md](desktop.md#updates)). Linux is an AppImage alone, Ubuntu 24.04 first: one file that runs anywhere and can replace itself without a password, where a `.deb` would need one for each update. Its window has no title bar, with the buttons over the page as T3 Code's, and closing it quits ([desktop.md](desktop.md#linux)). It has not run on a real Ubuntu desktop yet.
 
 ## Being built
 
@@ -62,7 +62,7 @@ Decided, and named in the README as if they were there. Take one off this list w
 
 - Whether a connected window's first message should wake the main agent for a whole turn. From pi-optchat #312 on it does not: the window's start is told to the main agent with its next turn.
 - Whether a connected window should start on the model the profile keeps for its main chat. Today it starts on Pi's default.
-- Not decided, so not in the README: notifications and a Dock badge, watching a pull request, opening a folder, a ⌘K command palette, Windows and Linux, and an app signed with an Apple Developer ID.
+- Not decided, so not in the README: notifications and a Dock badge, watching a pull request, opening a folder, a ⌘K command palette, Windows, a `.deb` or other Linux packages, and an app signed with an Apple Developer ID.
 
 ## The README's pictures
 

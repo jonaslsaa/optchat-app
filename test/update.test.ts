@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { answer, clicked, newer, offered, RELEASES, replaceable, updater, type Update } from '../src/desktop/update.ts';
+import { answer, asset, clicked, newer, offered, relaunch, RELEASES, replaceable, updater, type Update } from '../src/desktop/update.ts';
 import type { Updating } from '../src/protocol.ts';
 import { temporaryHome } from './support.ts';
 
@@ -53,10 +53,10 @@ const versionOf = (app: string) => readFileSync(join(app, 'Contents', 'Resources
 function zipped(app: string, zip: string) { execFileSync('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip]); return readFileSync(zip); }
 /** GitHub, as far as the app asks it: the latest release at `/latest` and its zip. `served` is the zip as it is sent, which
  * may be another than the release says. */
-async function feed(version: string, zip: Buffer, served: (zip: Buffer) => Buffer = zip => zip) {
+async function feed(version: string, zip: Buffer, served: (zip: Buffer) => Buffer = zip => zip, name = asset(version, 'darwin', process.arch)) {
   let downloads = 0;
   const server = createServer((request, response) => {
-    const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`, name = `OptChat-${version}-${process.arch}.zip`;
+    const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     if (request.url === '/latest') response.end(JSON.stringify({ tag_name: `v${version}`, html_url: `${RELEASES}/tag/v${version}`, assets: [
       { name: `OptChat-${version}-${process.arch}.dmg`, size: 1, digest: `sha256:${'0'.repeat(64)}`, browser_download_url: `${at}/dmg` },
       { name, size: zip.length, digest: `sha256:${createHash('sha256').update(zip).digest('hex')}`, browser_download_url: `${at}/${name}` },
@@ -267,4 +267,84 @@ test('what the updater is doing is said as it changes: looking, each part of the
     const both = twice.state();
     assert.ok(both.state === 'failed' && /ECONNREFUSED/.test(both.error), JSON.stringify(both));
   } finally { await github.close(); }
+});
+
+test('on Linux a release is an update when it has the AppImage for this machine, which is never the mac\'s file', () => {
+  const sha256 = 'cd'.repeat(32), file = (name: string) => ({ name, size: 9, digest: `sha256:${sha256}`, browser_download_url: `https://example.com/${name}` });
+  const release = { tag_name: 'v1.5.0', html_url: `${RELEASES}/tag/v1.5.0`, assets: ['OptChat-1.5.0-arm64.dmg', 'OptChat-1.5.0-arm64.zip', 'OptChat-1.5.0-linux-x86_64.AppImage', 'OptChat-1.5.0-linux-arm64.AppImage'].map(file) };
+  // AppImages name x64 as x86_64.
+  assert.equal(offered(release, '1.4.0', 'x64', 'linux')?.url, 'https://example.com/OptChat-1.5.0-linux-x86_64.AppImage');
+  assert.equal(offered(release, '1.4.0', 'arm64', 'linux')?.url, 'https://example.com/OptChat-1.5.0-linux-arm64.AppImage');
+  // The mac's arm64 zip is the mac's, and a release with only the mac's files is no update on Linux.
+  assert.equal(offered(release, '1.4.0', 'arm64', 'darwin')?.url, 'https://example.com/OptChat-1.5.0-arm64.zip');
+  assert.equal(offered({ ...release, assets: release.assets.slice(0, 2) }, '1.4.0', 'arm64', 'linux'), undefined);
+});
+
+/** An AppImage as far as the updater looks: an ELF file with the AppImage's mark, and the version it is after it. */
+const appImage = (version: string) => Buffer.concat([Buffer.from('\x7fELF\x02\x01\x01\x00AI\x02', 'latin1'), Buffer.from(` OptChat ${version}`)]);
+/** A folder with the AppImage at `version` in it, as `~/.local/bin` has it, and an updater for it. */
+function linux(name: string, version: string, feed: string, file = true) {
+  const bundle = file ? join(home, name, 'OptChat.AppImage') : undefined;
+  const folder = join(home, name), said: string[] = [];
+  mkdirSync(folder);
+  if (bundle) { writeFileSync(bundle, appImage(version)); chmodSync(bundle, 0o755); }
+  const start = () => updater({ bundle, system: 'linux', version, feed, failed: join(folder, 'update-failed'), ready: update => said.push(`ready ${update.version}`), manual: update => said.push(`manual ${update.version}`) });
+  return { folder, bundle, said, start, beside: join(folder, '.OptChat-update') };
+}
+
+test('on Linux the AppImage is downloaded beside itself and replaced by one rename as the app quits, runnable', async () => {
+  const name = asset('0.2.0', 'linux', process.arch), github = await feed('0.2.0', appImage('0.2.0'), undefined, name);
+  const { bundle, said, start, beside } = linux('appimage', '0.1.0', github.latest), updates = start();
+  try {
+    assert.equal(await updates.look(), 'found');
+    assert.deepEqual(said, ['ready 0.2.0']);
+    assert.match(readFileSync(bundle!, 'latin1'), /OptChat 0\.1\.0$/, 'the AppImage that runs is untouched until the app quits');
+    assert.deepEqual(readdirSync(beside), ['OptChat.AppImage']);
+    assert.equal(updates.install(), true);
+    assert.match(readFileSync(bundle!, 'latin1'), /OptChat 0\.2\.0$/);
+    assert.equal(lstatSync(bundle!).mode & 0o777, 0o755);
+    // The new app's first look clears what the update left, and finds nothing newer than itself.
+    assert.equal(await updater({ bundle, system: 'linux', version: '0.2.0', feed: github.latest, failed: join(home, 'none'), ready: () => {}, manual: () => {} }).look(), 'none');
+    assert.equal(existsSync(beside), false);
+  } finally { await github.close(); }
+});
+
+test('on Linux a download that is not an AppImage is never put in place, and an app that is no AppImage of its own offers the page', async () => {
+  const name = asset('0.2.0', 'linux', process.arch), github = await feed('0.2.0', Buffer.from('<html>not an AppImage</html>'), undefined, name);
+  try {
+    const { bundle, said, start, beside } = linux('not-appimage', '0.1.0', github.latest);
+    await assert.rejects(start().look(), /cannot be installed from its release/);
+    assert.deepEqual([existsSync(beside), readFileSync(bundle!, 'latin1').endsWith('0.1.0')], [false, true]);
+    // The release's own file stays wrong: it is not downloaded again, and its page is offered.
+    await start().look();
+    assert.deepEqual([said, github.downloads()], [['manual 0.2.0'], 1]);
+    // Unpacked, or run where `APPIMAGE` names nothing: there is no file to replace.
+    const loose = linux('no-appimage', '0.1.0', github.latest, false);
+    assert.equal(await loose.start().look(), 'found');
+    assert.deepEqual([loose.said, github.downloads()], [['manual 0.2.0'], 1]);
+    // In a folder that is not yours, as /opt is.
+    const locked = linux('locked', '0.1.0', github.latest);
+    chmodSync(locked.folder, 0o555);
+    try { assert.equal(replaceable(locked.bundle, 'linux'), false); } finally { chmodSync(locked.folder, 0o755); }
+    assert.equal(replaceable(locked.bundle, 'linux'), true);
+    assert.equal(replaceable(locked.folder, 'linux'), false, 'a folder is no AppImage');
+  } finally { await github.close(); }
+});
+
+test('an AppImage that restarts is started again only once the app has ended', async () => {
+  const folder = join(home, 'relaunch'), started = join(folder, 'started');
+  mkdirSync(folder);
+  const fake = join(folder, 'OptChat.AppImage');
+  writeFileSync(fake, `#!/bin/sh\necho "$$" > '${started}'\n`);
+  chmodSync(fake, 0o755);
+  // The app, still quitting: a program that ends when it is told to.
+  const app = spawn('sleep', ['30']);
+  try {
+    relaunch(fake, app.pid);
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal(existsSync(started), false, 'not while the app is there');
+    app.kill();
+    for (let tries = 0; !existsSync(started) && tries < 50; tries++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(existsSync(started), true);
+  } finally { app.kill(); }
 });

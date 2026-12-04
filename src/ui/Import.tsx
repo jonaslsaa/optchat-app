@@ -2,6 +2,7 @@ import { CheckIcon, ChevronRightIcon, FileArchiveIcon, PauseIcon, PlayIcon, Refr
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { Found, ImportPreview } from '../protocol.ts';
 import { asks, chosen, modes, underway, foundIn, key, LOCAL, NAMES, picked, progress, projects, RANGES, standing, summary, toggled, unit, type Mode, type Project, type Range, type Scans, type Source, type Underway } from './imports.ts';
+import { MACHINE } from './keys.ts';
 import { Mark } from './Mark.tsx';
 import { app, mainOf, profileName, useApp, type State } from './store.ts';
 import { Button, Choice, cn, Spinner } from './ui.tsx';
@@ -62,7 +63,7 @@ function Sources({ state, sources, onSources }: { state: State; sources: Source[
         <Button variant="ghost-muted" size="icon-xs" aria-label="Look again" title="Look again" onClick={() => { for (const source of LOCAL) void app.scan(source, true); }}><RefreshCwIcon /></Button>
       </div>
       <ul className="grid grid-cols-2 gap-0.5 md:flex md:flex-col">{LOCAL.map(row)}{'chatgpt' in state.scans && row('chatgpt')}</ul>
-      {/* A ChatGPT export is not on the Mac where the page can find it: it is given, by a drop or by choosing it. */}
+      {/* A ChatGPT export is not on the machine where the page can find it: it is given, by a drop or by choosing it. */}
       <div onDragOver={event => { event.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={event => { event.preventDefault(); setOver(false); void give(event.dataTransfer.files[0]); }}
         className={cn('mx-1 flex items-center gap-x-2.5 gap-y-1.5 rounded-lg border border-dashed px-3 py-2 text-xs md:flex-col md:py-4 md:text-center', over ? 'border-foreground/40 bg-accent' : 'border-border')}>
         <FileArchiveIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -228,7 +229,7 @@ export function BringHistory({ state, profile, onEmpty, onChoose }: { state: Sta
   const none = LOCAL.every(source => state.scans[source] !== undefined && !foundIn(state.scans, source).length);
   if (none) return (
     <form onSubmit={event => { event.preventDefault(); onChoose([]); }}>
-      <p className="mt-1 text-muted-foreground text-xs">{name} starts with an empty memory. No history from Claude Code, Codex or Pi was found on this Mac.</p>
+      <p className="mt-1 text-muted-foreground text-xs">{name}{` starts with an empty memory. No history from Claude Code, Codex or Pi was found on this ${MACHINE}.`}</p>
       <p className="mt-2 text-muted-foreground text-xs">A ChatGPT export can still be brought in: the next page takes the ZIP, and shows what it would cost before anything starts.</p>
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost-muted" onClick={onEmpty}>Start empty</Button>
@@ -238,7 +239,7 @@ export function BringHistory({ state, profile, onEmpty, onChoose }: { state: Sta
   );
   return (
     <form onSubmit={event => { event.preventDefault(); onChoose(from); }}>
-      <p className="mt-1 text-muted-foreground text-xs">{name} starts with an empty memory. Claude Code, Codex and Pi kept what you did with them on this Mac: pick some, and {name} knows it from its first message.</p>
+      <p className="mt-1 text-muted-foreground text-xs">{name}{` starts with an empty memory. Claude Code, Codex and Pi kept what you did with them on this ${MACHINE}: pick some, and `}{name} knows it from its first message.</p>
       <ul aria-label="Sources" className="mt-3 grid gap-2 min-[30rem]:grid-cols-2">
         {LOCAL.map(source => {
           const { scan, found, status, projects } = standing(state.scans, source), on = from.includes(source);
@@ -298,7 +299,7 @@ export function ImportPage({ state, profile, from = [], onClose, onMemory, onCha
   const busy = underway(status);
   return (
     <main className="flex min-h-0 flex-1 flex-col bg-background">
-      <header className="window-bar window-start flex h-(--topbar-height) shrink-0 items-center gap-2 px-5">
+      <header className="window-bar window-start window-end flex h-(--topbar-height) shrink-0 items-center gap-2 px-5">
         <h1 className="min-w-0 flex-1 truncate font-medium text-sm">Import into <span className="text-foreground">{profileName(state, profile)}</span></h1>
         <Button variant="ghost-muted" size="icon-sm" aria-label="Close the import" onClick={onClose}><XIcon /></Button>
       </header>
@@ -308,7 +309,7 @@ export function ImportPage({ state, profile, from = [], onClose, onMemory, onCha
           {/* Narrow, the page scrolls as one, the sources over the projects; wide, each column scrolls by itself. */}
           <div className="enter mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-4 overflow-y-auto px-5 pt-2 md:flex-row md:gap-6 md:overflow-visible">
             <div className="shrink-0 md:w-60 md:overflow-y-auto">
-              <p className="px-2.5 pb-3 text-muted-foreground text-xs max-md:hidden">What other tools kept, found on this Mac. Nothing is picked until you pick it, and a big import keeps the compactor busy for a while.</p>
+              <p className="px-2.5 pb-3 text-muted-foreground text-xs max-md:hidden">{`What other tools kept, found on this ${MACHINE}. Nothing is picked until you pick it, and a big import keeps the compactor busy for a while.`}</p>
               <Sources state={state} sources={sources} onSources={setSources} />
             </div>
             <Projects scans={state.scans} sources={sources} range={range} picks={picks} now={now} onRange={setRange} onPicks={setPicks} />

@@ -214,7 +214,7 @@ export function Tabs({ state, onNew, onImport }: { state: State; onNew: () => vo
     setDrag(undefined);
   };
   return (
-    <div className="window-bar window-start flex h-10 shrink-0 items-center gap-1 border-b bg-sidebar px-2 in-data-shell:h-(--topbar-height)">
+    <div className="window-bar window-start window-end flex h-10 shrink-0 items-center gap-1 border-b bg-sidebar px-2 in-data-shell:h-(--topbar-height)">
       <div role="tablist" aria-label="Profiles" className="flex min-w-0 items-center gap-1">
         {state.tabs.map(tab => (
           <div key={tab} data-tab={tab} ref={element => { if (element) tabs.current.set(tab, element); else tabs.current.delete(tab); }}

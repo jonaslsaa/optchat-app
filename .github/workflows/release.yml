@@ -1,9 +1,10 @@
 name: Release
 
-# Builds the macOS app (Apple Silicon) and attaches it to a GitHub release twice: as the dmg you download, and as the zip the
-# app updates itself from (docs/desktop.md). A tag `v<version>` releases; a run started by hand only builds, also when it is
-# started on a tag, and keeps both as an artifact of the run. Nothing builds on a push or a pull request: a build takes a
-# macOS runner several minutes, and only a release needs one.
+# Builds the app and attaches it to one GitHub release: for macOS (Apple Silicon) as the dmg you download and as the zip the
+# app updates itself from, and for Linux as an AppImage for each kind of machine (x64 and arm64), which is both what you
+# download and what the app updates itself from (docs/desktop.md). A tag `v<version>` releases, once every build is done, so
+# a release never stands without one of its files; a run started by hand only builds, also when it is started on a tag, and
+# keeps the files as artifacts of the run. Nothing builds on a push or a pull request: only a release needs it.
 on:
   push:
     tags: ['v*']
@@ -13,7 +14,7 @@ permissions:
   contents: write
 
 jobs:
-  dmg:
+  mac:
     runs-on: macos-latest # Apple Silicon (arm64)
     steps:
       - uses: actions/checkout@v7
@@ -50,17 +51,66 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/OptChat.app "$zip"
           ditto -x -k "$zip" /tmp/optchat-zip
           codesign --verify --deep --strict /tmp/optchat-zip/OptChat.app
-      - name: Release
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/*.dmg release/*.zip --generate-notes --verify-tag
       - uses: actions/upload-artifact@v7
-        if: github.event_name != 'push'
         with:
-          name: OptChat-dmg
+          name: OptChat-mac
           path: |
             release/*.dmg
             release/*.zip
           if-no-files-found: error
           retention-days: 7
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Both AppImages from the one runner: nothing in the app is built for the machine, so the arm64 one is packed here too.
+      - run: npm run dist
+      # Each is an AppImage of this version and kind (`OptChat-<version>-linux-x86_64.AppImage`, `-linux-arm64`), which is the
+      # name the app looks for (src/desktop/update.ts), and nothing in it can be written by anyone but its owner
+      # (scripts/after-pack.ts). The x64 one is unpacked to look.
+      - name: The AppImages are whole
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          for arch in x86_64 arm64; do test -x "release/OptChat-$version-linux-$arch.AppImage"; done
+          cd release && "./OptChat-$version-linux-x86_64.AppImage" --appimage-extract > /dev/null
+          test -x squashfs-root/optchat
+          if find squashfs-root -not -type l -perm /022 | grep .; then echo "::error::Files anyone may write to."; exit 1; fi
+      # A build can pack fine and still not open. The unpacked x64 one is opened in Xvfb's screen as far as its first page, and
+      # its window's buttons are looked for over the page (scripts/launch-check.ts), with a picture of each kept.
+      - name: It opens
+        run: |
+          sudo apt-get install -y xvfb
+          xvfb-run -a -s '-screen 0 1280x800x24' node scripts/launch-check.ts release/squashfs-root/optchat launch-check
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: launch-check-linux
+          path: launch-check
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OptChat-linux
+          path: release/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.event_name == 'push'
+    needs: [mac, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: OptChat-*
+          path: release
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag

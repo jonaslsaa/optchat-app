@@ -17,6 +17,8 @@ import { killTree } from './pi.ts';
  * of it through the profile's socket: a word to an agent (0.11.11) and a change of settings (0.11.12). An older one drops the
  * connection instead, as does one before 0.12.2 asked to resume the agents a restart cut off. */
 export const MINIMUM_PI = '1.5.2', MINIMUM_OPTCHAT = '0.12.2';
+/** The Node.js Pi runs on (its `engines`), which is what npm installs it with. */
+export const MINIMUM_NODE = '22.19.0';
 const PI_PACKAGE = '@earendil-works/pi-coding-agent', OPTCHAT = 'npm:pi-optchat';
 /** What the app installs and updates. */
 type What = Exclude<Params<'install'>['what'], 'all'>;
@@ -124,6 +126,13 @@ function run({ command, args }: Launch, more: readonly string[], { cwd, timeout,
     child.once('error', error => done(null, 'code' in error && error.code === 'ENOENT'));
     child.once('close', code => done(code));
   });
+}
+/** Why Pi cannot be installed here, if it cannot: there is no npm, or the Node.js on the PATH is older than Pi runs on (`node`,
+ * its version, if there is one), as the one a Linux distribution installs often is. Said with what to do instead. */
+export function unrunnable(npm: boolean, node: string | undefined): string | undefined {
+  const get = 'Install it from nodejs.org or with nvm, then check again.';
+  if (!npm || !node) return `Not installed. Pi needs Node.js ${MINIMUM_NODE.replace(/\.0$/, '')} or newer with npm, and none was found on this machine. ${get}`;
+  if (older(node, MINIMUM_NODE)) return `Not installed. Pi needs Node.js ${MINIMUM_NODE.replace(/\.0$/, '')} or newer, and this machine has ${node}. ${get.replace('it', 'a newer one')}`;
 }
 /** What opens a `.command` file in a terminal of its own on this system: macOS's `open`. Elsewhere there is none yet, and the
  * page shows the command to run. */
@@ -253,6 +262,13 @@ export class Setup {
     if (!found) throw new Error('Install Pi first.');
     return [found, [need.state === 'missing' ? 'install' : 'update', OPTCHAT]];
   }
+  /** The Node.js `npm` runs on: npm's command itself where that is Node running npm's script (args), else the one beside it, as
+   * Node.js installs the two, else the PATH's, which npm's own script asks for. */
+  private node(npm: string) {
+    if (this.options.npm.args.length) return npm;
+    const beside = join(dirname(npm), 'node');
+    return runs(beside) ? beside : where('node');
+  }
   /** The npm that installs Pi into the app's folder, by its whole path, and what it is told to install there. */
   private npm() { const { npm } = this.options; return { ...npm, command: where(npm.command) ?? npm.command }; }
   private into(range: string) { return ['install', '--prefix', join(this.options.app, 'pi'), '--ignore-scripts', '--no-audit', '--no-fund', `${PI_PACKAGE}@${range}`]; }
@@ -370,7 +386,13 @@ export class Setup {
   }
   private async check(): Promise<Checked> {
     const found = await this.find(), unknown = { state: 'unknown' as const };
-    if (!found) return { state: { pi: { state: 'missing', installable: true, message: 'Not installed. The app can install it into its own folder, where it changes nothing else on this machine.' }, optchat: unknown, login: { ...unknown, providers: [] } } };
+    if (!found) {
+      // The app installs Pi with npm: with no npm, or a Node.js too old for Pi, it says so in place of an Install that fails.
+      const npm = where(this.options.npm.command), node = npm && this.node(npm);
+      const version = node && /v?(\d+\.\d+\.\d+)/.exec((await this.ask({ command: node, args: [] }, ['--version'], 10_000)).output)?.[1];
+      const why = unrunnable(npm !== undefined, version);
+      return { state: { pi: { state: 'missing', ...why ? { message: why } : { installable: true, message: 'Not installed. The app can install it into its own folder, where it changes nothing else on this machine.' } }, optchat: unknown, login: { ...unknown, providers: [] } } };
+    }
     const { path, managed, listed, version } = found, named = this.named(found);
     const pi: State['pi'] = {
       version, path,

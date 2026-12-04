@@ -8,7 +8,7 @@ import { connect } from '../src/client.ts';
 import type { Push, Setup } from '../src/protocol.ts';
 import { startServer, type ServerOptions } from '../src/server/server.ts';
 import { appHome, readSettings } from '../src/server/settings.ts';
-import { newest } from '../src/server/setup.ts';
+import { newest, unrunnable } from '../src/server/setup.ts';
 import { createProfile, temporaryHome } from './support.ts';
 
 const home = temporaryHome();
@@ -420,4 +420,15 @@ test('what is out is never older than the pi-optchat the app is built with, and 
   t.after(() => { if (kept === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = kept; });
   process.env.PI_OFFLINE = '1';
   assert.deepEqual([await newest('pi'), await newest('optchat')], [undefined, undefined]);
+});
+
+test('without npm, or with a Node.js older than Pi runs on, Pi is not offered to be installed but what to do instead', async t => {
+  // Ubuntu's own Node.js is 18, beside its npm: an install with it would only fail.
+  const bin = mkdtempSync(join(home, 'apt-'));
+  for (const [name, script] of [['node', 'echo v18.19.1'], ['npm', 'exit 1']]) { writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`); chmodSync(join(bin, name), 0o755); }
+  const { request } = await setup(t, { pi: nowhere, npm: { command: join(bin, 'npm'), args: [] } });
+  assert.deepEqual((await request('setup', {})).pi, { state: 'missing', message: 'Not installed. Pi needs Node.js 22.19 or newer, and this machine has 18.19.1. Install a newer one from nodejs.org or with nvm, then check again.' });
+  assert.equal(unrunnable(false, '24.1.0'), 'Not installed. Pi needs Node.js 22.19 or newer with npm, and none was found on this machine. Install it from nodejs.org or with nvm, then check again.');
+  assert.match(unrunnable(true, undefined) ?? '', /none was found/);
+  for (const version of ['22.19.0', '24.1.0']) assert.equal(unrunnable(true, version), undefined);
 });

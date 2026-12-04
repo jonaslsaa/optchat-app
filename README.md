@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/jonaslsaa/optchat-app/releases/latest"><b>Download</b></a>
-  &nbsp;·&nbsp; macOS, Apple Silicon
+  &nbsp;·&nbsp; macOS (Apple Silicon) and Linux (x64, arm64)
 </p>
 
 <p align="center">
@@ -69,11 +69,13 @@ Open a connected window for a side task. It reads the same memory, and **Complet
 - **A composer that keeps up.** Type at any time: Enter steers a running agent, ⌘Enter (or the send button with ⌘ held) queues for after it, Esc twice stops it (one stray press never does), and ⌥↑ takes back what it has not read yet to edit. Paste or drop images, `/` for commands and skills, also anywhere in a message and several at once (each skill shows as its name where you named it, not its whole file), `@` to name a file of the folder the chat runs in, ↑ for earlier messages, ⌘F to find in the chat or in an agent's, and cite any selection, a whole message, or a line of the memory, with an optional comment attached to each citation: the words you cite stay marked, and a click on them opens their comment. Sent, a click on a quote takes you to what it quotes, lit up in the chat, or in the memory view when it is further back. Drafts survive a restart.
 - **Nothing hidden.** While the agent thinks, one click shows what it is thinking. A tool call reads as what it did and opens to what it printed and the pictures it returned (a screenshot the agent read, large on a click), and a file the agent changed opens as the diff, with the lines put in and taken out counted beside its name. Code is highlighted, formulas are typeset, a picture the agent saved (a screenshot, a chart) shows in its reply, a picture opens large to zoom into and step through the rest of its message's, a table copies as Markdown or CSV, a file a reply names opens in your editor, every reply has a copy button, and notices from Pi show in the chat.
 - **Themes.** Six to pick from in Settings, each in light and dark, some with a night sky at the top of the sidebar, and your own as small files.
-- **A proper Mac app.** It follows light and dark, keeps the Mac awake while agents work, remembers where its window was, and asks before it quits on running agents.
+- **A proper desktop app, on macOS and Linux.** It follows light and dark, keeps the computer awake while agents work, remembers where its window was, and asks before it quits on running agents.
 - **Setup in the app.** It installs Pi and pi-optchat, signs you in, and keeps every setting on one page. Once a newer Pi or pi-optchat is installed, the app moves its chats onto it as soon as they have nothing running, and asks first when they do.
 - **One place for updates.** The round button at the foot of the sidebar gets a mark when OptChat, Pi or pi-optchat has a newer version out. Click it to see all three and update each, or all at once. Pi and pi-optchat update only when you click; OptChat downloads its own update and asks before it restarts into it.
 
 ## Install
+
+### macOS
 
 1. [Download the dmg](https://github.com/jonaslsaa/optchat-app/releases/latest), open it, and drag OptChat to Applications.
 2. Open it. The app is not signed with an Apple Developer ID, so macOS stops the first open: press **Done**, then System Settings → Privacy & Security → **Open Anyway**.
@@ -83,6 +85,22 @@ Downloaded with the GitHub CLI instead, it opens like any other app:
 ```sh
 gh release download --repo jonaslsaa/optchat-app --pattern '*.dmg' --dir ~/Downloads
 ```
+
+### Linux
+
+One AppImage runs on Ubuntu 22.04 and later and on most other distributions. This puts it in `~/.local/bin` and adds OptChat to your apps, with its icon:
+
+```sh
+arch=$(uname -m | sed 's/aarch64/arm64/')
+url=$(curl -fsSL https://api.github.com/repos/jonaslsaa/optchat-app/releases/latest | grep -o "https://[^\"]*-linux-$arch\.AppImage")
+mkdir -p ~/.local/bin ~/.local/share/applications ~/.local/share/icons
+curl -fL "$url" -o ~/.local/bin/OptChat.AppImage && chmod +x ~/.local/bin/OptChat.AppImage
+curl -fsSL https://raw.githubusercontent.com/jonaslsaa/optchat-app/main/build/icon.png -o ~/.local/share/icons/optchat.png
+printf '[Desktop Entry]\nType=Application\nName=OptChat\nExec=%s\nIcon=%s\nCategories=Development;\nStartupWMClass=optchat\n' \
+  ~/.local/bin/OptChat.AppImage ~/.local/share/icons/optchat.png > ~/.local/share/applications/optchat.desktop
+```
+
+Or [download the AppImage](https://github.com/jonaslsaa/optchat-app/releases/latest) for your machine (`x86_64` or `arm64`, as `uname -m` says), make it executable and run it. Kept in a folder of yours, it updates itself.
 
 The first run sets up the rest: Pi, pi-optchat and your model login. It needs Node.js 22.19 or newer. After that OptChat keeps itself up to date: a new version downloads in the background, and it asks before it restarts.
 

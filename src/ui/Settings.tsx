@@ -3,6 +3,7 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from '
 import { PROFILE_NAME, type Settings as Kept } from '../protocol.ts';
 import { Appearance } from './Appearance.tsx';
 import { Config, Instructions } from './Config.tsx';
+import { MACHINE } from './keys.ts';
 import { missing, Setup } from './Setup.tsx';
 import { app, givenName, mainOf, profileName, type State } from './store.ts';
 import { Button, cn, Switch } from './ui.tsx';
@@ -27,7 +28,7 @@ export function Page({ title, action, children }: { title: string; action?: Reac
     <main className="min-h-0 flex-1 overflow-y-auto bg-background">
       <div className="enter mx-auto max-w-2xl px-5 pb-10">
         {/* The heading is in the middle column, 1.25rem in from its edge: it reaches the desktop window's buttons only in a narrow window. */}
-        <header className="window-bar window-start flex h-(--topbar-height) items-center gap-2 [--window-start:calc(1.25rem+max(0px,(100vw-42rem)/2))] in-data-shell:sticky in-data-shell:top-0 in-data-shell:z-10 in-data-shell:bg-background"><h1 className="flex-1 font-medium text-sm">{title}</h1>{action}</header>
+        <header className="window-bar window-start window-end flex h-(--topbar-height) items-center gap-2 [--window-start:calc(1.25rem+max(0px,(100vw-42rem)/2))] [--window-end:var(--window-start)] in-data-shell:sticky in-data-shell:top-0 in-data-shell:z-10 in-data-shell:bg-background"><h1 className="flex-1 font-medium text-sm">{title}</h1>{action}</header>
         {children}
       </div>
     </main>
@@ -68,11 +69,11 @@ function ProfileName({ profile, kept = '' }: { profile: string; kept?: string })
 function Choices({ settings }: { settings: Kept }) {
   return (
     <>
-      {/* Only the desktop app can keep the Mac awake: in a browser there is nothing to turn on. */}
+      {/* Only the desktop app can keep the machine awake: in a browser there is nothing to turn on. */}
       <Section title="While agents work" className="hidden in-data-shell:block">
         <div className="flex items-center justify-between gap-4 text-sm">
-          <span>Keep the Mac awake<span className="block text-muted-foreground">It does not fall asleep by itself under a long job. The screen may still turn off, and closing the lid still puts it to sleep.</span></span>
-          <Switch label="Keep the Mac awake while agents work" checked={settings.awake} onChange={awake => void app.saveSettings({ awake })} />
+          <span>{`Keep the ${MACHINE} awake`}<span className="block text-muted-foreground">It does not fall asleep by itself under a long job. The screen may still turn off, and closing the lid still puts it to sleep.</span></span>
+          <Switch label={`Keep the ${MACHINE} awake while agents work`} checked={settings.awake} onChange={awake => void app.saveSettings({ awake })} />
         </div>
       </Section>
       <Section title="New windows" hint="The folder a window's agent works in when the window is opened.">

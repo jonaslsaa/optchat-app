@@ -88,9 +88,12 @@
 [data-shell] .window-bar :is(button, a, input, label, select, textarea) { -webkit-app-region: no-drag; }
 /* The row at the window's top left leaves the window's buttons their room, which a window that fills the screen does not
  * need. A row under another bar is not at the top (`window-start`), unless it lies over that bar (`window-corner`).
- * `--window-start` is how far from the window's edge a row starts by itself. */
-@utility window-start { :root[data-shell='windowed'] &:not(.window-bar ~ * &) { padding-inline-start: max(0px, var(--window-buttons) - var(--window-start, 0px)); } }
-@utility window-corner { :root[data-shell='windowed'] & { padding-inline-start: var(--window-buttons); } }
+ * `--window-start` is how far from the window's edge a row starts by itself. The same at the top right, for a window whose
+ * buttons are drawn over the page there (Linux, `data-buttons='end'`): `window-end`, `window-corner-end` and `--window-end`. */
+@utility window-start { :root[data-shell='windowed']:not([data-buttons='end']) &:not(.window-bar ~ * &) { padding-inline-start: max(0px, var(--window-buttons) - var(--window-start, 0px)); } }
+@utility window-corner { :root[data-shell='windowed']:not([data-buttons='end']) & { padding-inline-start: var(--window-buttons); } }
+@utility window-end { :root[data-shell='windowed'][data-buttons='end'] &:not(.window-bar ~ * &) { padding-inline-end: max(0px, var(--window-controls) - var(--window-end, 0px)); } }
+@utility window-corner-end { :root[data-shell='windowed'][data-buttons='end'] & { padding-inline-end: var(--window-controls); } }
 /* So what the app has to tell you, which a browser has above everything, is at the window's foot. */
 [data-shell] .notice { order: 1; }
 /* What comes onto the page comes in over 150 ms, not at once: `enter` out of nothing, with `enter-grow` from 98% of its size
@@ -116,7 +119,11 @@
   --topbar-height: 52px;
   --sidebar-width: 16rem;
   --panel-width: 26rem;
+  /* How much room the window's buttons take in the desktop app: macOS's three at the left, and on Linux those drawn over the
+   * page's top right corner, where the window says how much of its top row is the page's (`env(titlebar-area-*)`, as T3 Code
+   * reads it). */
   --window-buttons: 6rem;
+  --window-controls: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
   --glass-blur: 12px;
   --glass-opacity: 80%;
   --glass-saturation: 1.14;

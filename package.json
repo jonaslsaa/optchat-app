@@ -6,6 +6,7 @@
   "type": "module",
   "main": "dist/desktop/main.js",
   "description": "A desktop app for pi-optchat: one chat per profile, with its memory, windows and agents visible.",
+  "desktopName": "optchat.desktop",
   "engines": {
     "node": ">=22.19.0"
   },
@@ -21,7 +22,7 @@
     "screenshots": "node scripts/screenshots.ts",
     "build:desktop": "vite build && vite build -c vite.desktop.config.ts",
     "desktop": "npm run build:desktop && electron .",
-    "dist": "npm run build:desktop && electron-builder --mac --publish never",
+    "dist": "npm run build:desktop && electron-builder --publish never",
     "dmg:art": "sips -s format png -z 432 640 build/background.svg --out build/background.png && sips -s format png -z 864 1280 build/background.svg --out build/background@2x.png"
   },
   "dependencies": {

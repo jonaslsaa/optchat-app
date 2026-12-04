@@ -8,7 +8,7 @@ import { connect } from '../src/client.ts';
 import type { Push, Setup } from '../src/protocol.ts';
 import { startServer, type ServerOptions } from '../src/server/server.ts';
 import { appHome, readSettings } from '../src/server/settings.ts';
-import { newest } from '../src/server/setup.ts';
+import { newest, unrunnable } from '../src/server/setup.ts';
 import { createProfile, temporaryHome } from './support.ts';
 
 const home = temporaryHome();
@@ -420,4 +420,29 @@ test('what is out is never older than the pi-optchat the app is built with, and 
   t.after(() => { if (kept === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = kept; });
   process.env.PI_OFFLINE = '1';
   assert.deepEqual([await newest('pi'), await newest('optchat')], [undefined, undefined]);
+});
+
+test('without npm, or with a Node.js older than Pi runs on, Pi is not offered to be installed but what to do instead', async t => {
+  /** A folder of commands, each a script that says what it is told to. */
+  const commands = (name: string, scripts: Record<string, string>) => {
+    const bin = mkdtempSync(join(home, `${name}-`));
+    for (const [command, script] of Object.entries(scripts)) { writeFileSync(join(bin, command), `#!/bin/sh\n${script}\n`); chmodSync(join(bin, command), 0o755); }
+    return bin;
+  };
+  // npm and Pi run on the PATH's Node.js (`#!/usr/bin/env node`), not on the one beside npm: here Ubuntu's own, 18, is first on
+  // the PATH, and a newer one is beside npm, as nvm puts them.
+  const apt = commands('apt', { node: 'echo v18.19.1' }), nvm = commands('nvm', { node: 'echo v24.1.0', npm: 'exit 1' });
+  // A shim that says a version and fails, as a version manager's does with no version picked.
+  const shim = commands('shim', { node: 'echo v24.1.0; exit 1' });
+  const kept = process.env.PATH;
+  t.after(() => { process.env.PATH = kept; });
+  process.env.PATH = [apt, nvm, kept].join(delimiter);
+  const { request } = await setup(t, { pi: nowhere, npm: { command: 'npm', args: [] } });
+  assert.deepEqual((await request('setup', {})).pi, { state: 'missing', message: 'Not installed. Pi needs Node.js 22.19 or newer, and this machine has 18.19.1. Install a newer one from nodejs.org or with nvm, then quit and open OptChat again.' });
+  process.env.PATH = [shim, nvm, kept].join(delimiter);
+  assert.match((await request('setup', { fresh: true })).pi.message ?? '', /none was found/);
+  process.env.PATH = [nvm, apt, kept].join(delimiter);
+  assert.deepEqual((await request('setup', { fresh: true })).pi, { state: 'missing', installable: true, message: 'Not installed. The app can install it into its own folder, where it changes nothing else on this machine.' });
+  assert.equal(unrunnable(false, '24.1.0'), 'Not installed. Pi needs Node.js 22.19 or newer with npm, and none was found on this machine. Install it from nodejs.org or with nvm, then quit and open OptChat again.');
+  for (const version of ['22.19.0', '24.1.0']) assert.equal(unrunnable(true, version), undefined);
 });

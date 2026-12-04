@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { awake } from '../src/desktop/awake.ts';
-import { loginEnvironment, parseEnvironment } from '../src/desktop/environment.ts';
+import { loginEnvironment, loginShell, merged, parseEnvironment } from '../src/desktop/environment.ts';
 import { destination } from '../src/desktop/links.ts';
 import { appMenu } from '../src/desktop/menu.ts';
 import { quitter } from '../src/desktop/quit.ts';
-import { contextMenu, placed, recovery } from '../src/desktop/window.ts';
+import { contextMenu, frame, placed, recovery } from '../src/desktop/window.ts';
+import { own } from '../scripts/after-pack.ts';
 import { temporaryHome } from './support.ts';
 
 const MARK = '__OPTCHAT_APP_ENVIRONMENT__';
@@ -34,6 +35,52 @@ test('a login shell that leaves something running, or never answers, does not ke
   const alive = () => { try { return process.kill(Number(readFileSync(marker, 'utf8')), 0); } catch { return false; } };
   for (let tries = 0; alive() && tries < 50; tries++) await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(alive(), false, 'what the shell started is gone with it');
+  // A shell that ends well without saying anything (it ran something other than what it was asked) is not waited for.
+  const quick = Date.now();
+  assert.equal(await loginEnvironment(shell('says-nothing', 'exit 0'), 10_000), undefined);
+  assert.ok(Date.now() - quick < 2000, 'an empty answer is not waited for till the time is up');
+});
+
+test('the login shell is yours as $SHELL or your account names it, else bash, else sh', () => {
+  assert.equal(loginShell({ SHELL: '/bin/sh' }, () => '/bin/bash'), '/bin/sh');
+  // A desktop session that set no $SHELL, or one that names a shell that is not there.
+  assert.equal(loginShell({}, () => '/bin/sh'), '/bin/sh');
+  assert.equal(loginShell({ SHELL: '/nowhere/zsh' }, () => { throw new Error('No such account.'); }), '/bin/bash');
+  assert.equal(loginShell({ SHELL: 'zsh' }, () => ''), '/bin/bash', 'a shell by its name alone is not taken');
+});
+
+test('the login shell\'s environment is taken whole but for the desktop session\'s own, with every folder of both PATHs', () => {
+  const there = new Set(['/home/me/.local/bin', '/snap/bin', '/run/user/1000/bus']), exists = (path: string) => there.has(path);
+  const session = { PATH: '/usr/bin:/bin:/snap/bin', DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0', XDG_RUNTIME_DIR: '/run/user/1000', XDG_CURRENT_DESKTOP: 'ubuntu:GNOME', HOME: '/home/me' };
+  const shell = { PATH: '/home/me/.nvm/versions/node/v24.1.0/bin:/usr/bin', DISPLAY: ':99', ANTHROPIC_API_KEY: 'sk', HOME: '/home/me' };
+  assert.deepEqual(merged(session, shell, { home: '/home/me', uid: 1000, exists }), {
+    // The shell's folders first, so its node is the one found; then the session's, then what tools of yours put in your home.
+    PATH: '/home/me/.nvm/versions/node/v24.1.0/bin:/usr/bin:/bin:/snap/bin:/home/me/.local/bin',
+    DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0', XDG_RUNTIME_DIR: '/run/user/1000', XDG_CURRENT_DESKTOP: 'ubuntu:GNOME',
+    ANTHROPIC_API_KEY: 'sk', HOME: '/home/me',
+    // A session that named no bus is given the usual one.
+    DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+  });
+  // A shell that did not answer: the app keeps what it has, with those folders after it.
+  assert.deepEqual(merged({ PATH: '/usr/bin', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/elsewhere' }, undefined, { home: '/home/me', uid: 1000, exists }),
+    { PATH: '/usr/bin:/home/me/.local/bin:/snap/bin', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/elsewhere' });
+});
+
+test('on Linux the window has no title bar and no menu bar, and its buttons are drawn over the page in its ink', () => {
+  assert.deepEqual(frame('darwin', true, '/icon.png'), { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 19 } });
+  assert.deepEqual(frame('linux', false, '/icon.png'), { titleBarStyle: 'hidden', titleBarOverlay: { color: '#01000000', symbolColor: '#1f2937', height: 52 }, autoHideMenuBar: true, icon: '/icon.png' });
+  assert.equal((frame('linux', true, '/icon.png').titleBarOverlay as { symbolColor: string }).symbolColor, '#f8fafc');
+});
+
+test('what is packed for Linux can be written by its owner alone, and a link out of it is not followed', async () => {
+  const folder = temporaryHome(), outside = join(folder, 'outside'), app = join(folder, 'app');
+  mkdirSync(join(app, 'locales'), { recursive: true });
+  writeFileSync(join(app, 'optchat'), ''); writeFileSync(outside, '');
+  for (const [path, mode] of [[join(app, 'optchat'), 0o777], [join(app, 'locales'), 0o777], [outside, 0o666]] as const) chmodSync(path, mode);
+  symlinkSync(outside, join(app, 'link'));
+  await own(app);
+  const mode = (path: string) => lstatSync(path).mode & 0o777;
+  assert.deepEqual([mode(join(app, 'optchat')), mode(join(app, 'locales')), mode(outside)], [0o755, 0o755, 0o666]);
 });
 
 test('the window stays on the app\'s own page: a web link goes to the browser, and nothing else is opened', () => {
@@ -62,6 +109,10 @@ test('the window opens where it was closed only if that is still whole on a scre
   assert.equal(placed({ x: -2, y: 0, width: 1512, height: 982 }, [laptop]), undefined);
   // A file that is not a window's place: never written, cut off, or from another version.
   for (const saved of [undefined, null, 'x', {}, { x: 0, y: 0, width: 0, height: 900 }, { x: 0.5, y: 0, width: 800, height: 600 }, { x: '0', y: 0, width: 800, height: 600 }]) assert.equal(placed(saved, [laptop]), undefined);
+  // On Wayland a window does not know where it is, and was kept at 0, 0: it keeps its size, if a screen there is now is that
+  // large, and the desktop puts it where it puts windows.
+  assert.deepEqual(placed({ x: 0, y: 0, width: 2000, height: 1200 }, [laptop, beside], true), { width: 2000, height: 1200 });
+  assert.equal(placed({ x: 0, y: 0, width: 2000, height: 1200 }, [laptop], true), undefined);
 });
 
 test('a page that crashed is loaded again after a longer wait each time, and not for ever', () => {
@@ -234,9 +285,9 @@ test('the menu bar names the app, asks the page for what the page does, and leav
     .map(item => item.type === 'separator' ? '-' : `${item.label ?? item.role}${item.accelerator ? ` [${item.accelerator}]` : ''}${item.enabled === false ? ' (off)' : ''}`);
   assert.deepEqual(menu.map(top => top.label ?? top.role), ['OptChat', 'File', 'editMenu', 'View', 'windowMenu', 'help']);
   // Electron's own entries would name the app by its package: every one that names it is written out.
-  assert.deepEqual(shown('OptChat'), ['About OptChat', 'Check for Updates…', '-', 'Settings… [Cmd+,]', '-', 'services', '-', 'Hide OptChat', 'hideOthers', 'unhide', '-', 'Quit OptChat']);
-  assert.deepEqual(shown('File'), ['New Connected Window [Shift+Cmd+O]', 'New Profile…', 'Import History…', '-', 'close']);
-  assert.deepEqual(shown('View').slice(0, 6), ['Find in Chat [Cmd+F]', 'Search Memory [Shift+Cmd+F]', 'Chat or Memory', 'Usage', 'Show or Hide Sidebar [Cmd+B]', '-']);
+  assert.deepEqual(shown('OptChat'), ['About OptChat', 'Check for Updates…', '-', 'Settings… [CmdOrCtrl+,]', '-', 'services', '-', 'Hide OptChat', 'hideOthers', 'unhide', '-', 'Quit OptChat']);
+  assert.deepEqual(shown('File'), ['New Connected Window [CmdOrCtrl+Shift+O]', 'New Profile…', 'Import History…', '-', 'close']);
+  assert.deepEqual(shown('View').slice(0, 6), ['Find in Chat [CmdOrCtrl+F]', 'Search Memory [CmdOrCtrl+Shift+F]', 'Chat or Memory', 'Usage', 'Show or Hide Sidebar [CmdOrCtrl+B]', '-']);
   assert.deepEqual(shown('help'), ['Report a Problem', 'OptChat on GitHub']);
   // A key without ⌘ would go to the menu before the page, and be taken from it: no entry has one.
   assert.deepEqual(menu.flatMap(under).flatMap(item => item.accelerator && !item.accelerator.includes('Cmd') ? [item.label] : []), []);
@@ -257,4 +308,12 @@ test('the menu bar names the app, asks the page for what the page does, and leav
   assert.deepEqual(did.splice(0), ['settings']);
   click('Check for Updates…'); click('Report a Problem'); click('OptChat on GitHub');
   assert.deepEqual(did, ['update', 'https://github.com/jonaslsaa/optchat-app/issues/new', 'https://github.com/jonaslsaa/optchat-app']);
+
+  // On Linux the menu is never shown, and is there for its keys: the app's own entries are under File and Help, and nothing
+  // has Ctrl+W, which would close the window and with it the app.
+  const linux = appMenu({ ...does, update: () => {} }, 'linux');
+  assert.deepEqual(linux.map(top => top.label ?? top.role), ['File', 'editMenu', 'View', 'help']);
+  assert.deepEqual(shown('File', linux), ['New Connected Window [CmdOrCtrl+Shift+O]', 'New Profile…', 'Import History…', '-', 'Settings… [CmdOrCtrl+,]', 'Check for Updates…', '-', 'Quit OptChat']);
+  assert.deepEqual(shown('help', linux), ['Report a Problem', 'OptChat on GitHub', '-', 'About OptChat']);
+  assert.ok(!linux.flatMap(under).some(item => item.role === 'close' || item.role === 'windowMenu' || item.accelerator?.endsWith('+W')));
 });

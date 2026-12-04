@@ -130,7 +130,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
       {/* The keys in this column are the chat's, or the memory view's while that stands in its place (keys.ts): its top row
           too, where the focus is right after the memory view is chosen. */}
       <main data-keys={memory ? 'memory' : 'chat'} className="flex min-w-0 flex-1 flex-col bg-background">
-        <header className={cn('flex h-(--topbar-height) shrink-0 items-center gap-2 px-3 sm:px-5', !covered && 'window-bar', sidebar ? 'max-md:window-start' : 'window-start')}>
+        <header className={cn('flex h-(--topbar-height) shrink-0 items-center gap-2 px-3 sm:px-5', !covered && 'window-bar', sidebar ? 'max-md:window-start' : 'window-start', !(panel && !own && !sheet) && 'window-end')}>
           <Button ref={opener} variant="ghost-muted" size="icon-sm" aria-label="Toggle the sidebar" aria-pressed={sidebar} onClick={toggle}><PanelLeftIcon /></Button>
           {/* The update button is at the sidebar's foot. With the sidebar closed it is here, while it has something to say; on a
               narrow page, where the row is full, only while that is for you to act on, and not while something looks or installs. */}

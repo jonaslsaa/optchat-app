@@ -1,4 +1,5 @@
 import { SOURCES, type Found, type ImportPreview, type ImportStatus, type Params, type Result } from '../protocol.ts';
+import { MACHINE } from './keys.ts';
 import { short } from './usage.ts';
 
 /** The Import page as data, with no DOM: which conversations a pick is, how projects are listed and filtered, and what the
@@ -28,7 +29,7 @@ export const foundIn = (scans: Scans, source: Source) => { const scan = scans[so
  * while it is looked for, when it could not be read and when it found nothing. */
 export const standing = (scans: Scans, source: Source) => {
   const scan = scans[source], found = foundIn(scans, source), groups = new Set(found.map(f => f.project)).size;
-  const status = !scan ? 'Looking…' : 'error' in scan ? 'Could not be read' : !found.length ? source === 'chatgpt' ? 'Not given yet' : 'None on this Mac' : undefined;
+  const status = !scan ? 'Looking…' : 'error' in scan ? 'Could not be read' : !found.length ? source === 'chatgpt' ? 'Not given yet' : `None on this ${MACHINE}` : undefined;
   return { scan, found, status, projects: `${groups} ${groups === 1 ? 'project' : 'projects'}` };
 };
 /** A conversation's name in a pick: its source and its id, which is unique only within the source. */

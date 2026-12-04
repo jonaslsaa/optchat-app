@@ -37,7 +37,7 @@ test('an editor is found by its command or, with launchd\'s PATH, inside its app
   const put = (file: string) => { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, ''); chmodSync(file, 0o755); };
   // The `zed` on the PATH is OpenZFS's event daemon, which has Zed's name: Zed's app is looked in first.
   for (const file of [join(bin, 'code'), join(bin, 'vim'), join(bin, 'zed'), join(apps, 'Zed.app/Contents/MacOS/cli'), join(apps, 'Cursor.app/Contents/Resources/app/bin/cursor')]) put(file);
-  const found = installed({ env: { PATH: '/usr/bin:/bin' }, extra: [bin], apps: [apps] });
+  const found = installed({ env: { PATH: '/usr/bin:/bin' }, extra: [bin], apps: [apps], platform: 'darwin' });
   assert.deepEqual([...found], [['cursor', join(apps, 'Cursor.app/Contents/Resources/app/bin/cursor')], ['vscode', join(bin, 'code')], ['zed', join(apps, 'Zed.app/Contents/MacOS/cli')], ['finder', '/usr/bin/open']]);
   assert.equal(preferred(found, undefined, {}), 'vscode');
   assert.equal(preferred(found, undefined, { EDITOR: 'zed --wait' }), 'zed');
@@ -50,7 +50,7 @@ test('an editor is found by its command or, with launchd\'s PATH, inside its app
   // Yours, named by its whole path, is the one started, before one on the PATH.
   const own = join(mkdtempSync(join(home, 'own-')), 'code');
   put(own);
-  assert.equal(installed({ env: { PATH: '/usr/bin:/bin', EDITOR: `${own} --wait` }, extra: [bin], apps: [apps] }).get('vscode'), own);
+  assert.equal(installed({ env: { PATH: '/usr/bin:/bin', EDITOR: `${own} --wait` }, extra: [bin], apps: [apps], platform: 'darwin' }).get('vscode'), own);
   const all: Installed = new Map([['cursor', '/c'], ['zed', '/z'], ['idea', '/i'], ['finder', '/usr/bin/open']]);
   assert.deepEqual(opening(all, 'cursor', '/a/b.ts', 42), { command: '/c', args: ['--classic', '-g', '/a/b.ts:42'] });
   // `-g` only with a line: a name that ends in `:12` is the file's whole name.
@@ -59,7 +59,26 @@ test('an editor is found by its command or, with launchd\'s PATH, inside its app
   assert.deepEqual(opening(all, 'idea', '/a/b.ts', 42), { command: '/i', args: ['--line', '42', '/a/b.ts'] });
   assert.deepEqual(opening(all, 'finder', '/a/b.ts', 42), { command: '/usr/bin/open', args: ['-R', '/a/b.ts'] });
   // With no editor, the Mac's text editor: `open` on the file itself would run a script.
-  assert.deepEqual(opening(all, undefined, '/a/run.command'), { command: 'open', args: ['-t', '/a/run.command'] });
+  assert.deepEqual(opening(all, undefined, '/a/run.command', undefined, 'darwin'), { command: 'open', args: ['-t', '/a/run.command'] });
+});
+
+test('on Linux an editor is found by any name it is installed under, never Finder or ZFS\'s zed, and your file manager shows a folder', () => {
+  const root = mkdtempSync(join(home, 'linux-')), at = (path: string) => join(root, path);
+  const put = (file: string) => { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, ''); chmodSync(file, 0o755); };
+  // Ubuntu's PATH has its sbin folders, where OpenZFS's `zed` is; VS Code is a Flatpak, IntelliJ from JetBrains Toolbox, PyCharm a snap.
+  for (const file of ['usr/sbin/zed', 'usr/bin/xdg-open', 'flatpak/com.visualstudio.code', 'toolbox/idea', 'snap/pycharm-community']) put(at(file));
+  const found = installed({ env: { PATH: `${at('usr/sbin')}:${at('usr/bin')}` }, extra: [at('flatpak'), at('toolbox'), at('snap')], apps: [], platform: 'linux' });
+  // Not Finder, though Ubuntu has a /usr/bin/open (openvt, which starts a program on another console).
+  assert.deepEqual([...found], [['vscode', at('flatpak/com.visualstudio.code')], ['idea', at('toolbox/idea')], ['pycharm', at('snap/pycharm-community')], ['files', at('usr/bin/xdg-open')]]);
+  // Zed where its install puts it is Zed.
+  put(at('home/.local/bin/zed'));
+  assert.equal(installed({ env: { PATH: `${at('usr/sbin')}:${at('home/.local/bin')}` }, extra: [], apps: [], platform: 'linux' }).get('zed'), at('home/.local/bin/zed'));
+  // Your file manager is only ever picked, as Finder is.
+  assert.equal(preferred(new Map([['files', '/usr/bin/xdg-open']]), undefined, {}), undefined);
+  assert.equal(preferred(found, undefined, { EDITOR: 'pycharm-community' }), 'pycharm');
+  assert.deepEqual(opening(found, 'files', '/a/b.ts', 3), { command: at('usr/bin/xdg-open'), args: ['/a'] });
+  // With no editor it shows the file's folder: `xdg-open` on the file itself would start a `.desktop` file.
+  assert.deepEqual(opening(new Map(), undefined, '/a/run.desktop', undefined, 'linux'), { command: 'xdg-open', args: ['/a'] });
 });
 
 test('a profile\'s instructions open in the editor of your choice, which is one of the editors found and is kept', async t => {

@@ -24,32 +24,41 @@ export interface MenuDoes {
  * window, or the focus outside the page, nothing else hears the key and the menu runs it. A click always does.
  *
  * A key without ⌘ goes to the menu first and never to the page (Chromium's `performKeyEquivalent:`), so ⌥M is not shown
- * with its entry: the menu would take it from the page, and from a field in which ⌥M types µ. */
-export function appMenu(does: MenuDoes): MenuItemConstructorOptions[] {
-  const separator: MenuItemConstructorOptions = { type: 'separator' };
+ * with its entry: the menu would take it from the page, and from a field in which ⌥M types µ.
+ *
+ * On Linux the window shows no menu bar (`frame` in window.ts), and the menu is there for its keys, with Ctrl for ⌘: the page
+ * has them first there too. There is no app menu, so Settings…, Check for Updates… and Quit are under File, and About under
+ * Help, as T3 Code has them; and no Close Window or Window menu, whose Ctrl+W would close the window, which quits the app. */
+export function appMenu(does: MenuDoes, platform: NodeJS.Platform = 'darwin'): MenuItemConstructorOptions[] {
+  const separator: MenuItemConstructorOptions = { type: 'separator' }, mac = platform === 'darwin';
   const page = (label: string, action: MenuAction, accelerator?: string): MenuItemConstructorOptions =>
     ({ label, accelerator, click: (_item, _window, event) => { if (!event.triggeredByAccelerator || !does.keys()) does.page(action); } });
+  const updates: MenuItemConstructorOptions = { label: 'Check for Updates…', enabled: does.update !== undefined, click: () => does.update?.() };
+  const settings = page('Settings…', 'settings', 'CmdOrCtrl+,'), about: MenuItemConstructorOptions = { role: 'about', label: `About ${NAME}` }, quit: MenuItemConstructorOptions = { role: 'quit', label: `Quit ${NAME}` };
   return [
-    { label: NAME, submenu: [
-      { role: 'about', label: `About ${NAME}` },
-      { label: 'Check for Updates…', enabled: does.update !== undefined, click: () => does.update?.() },
-      separator, page('Settings…', 'settings', 'Cmd+,'),
+    ...mac ? [{ label: NAME, submenu: [
+      about, updates,
+      separator, settings,
       separator, { role: 'services' },
       separator, { role: 'hide', label: `Hide ${NAME}` }, { role: 'hideOthers' }, { role: 'unhide' },
-      separator, { role: 'quit', label: `Quit ${NAME}` },
+      separator, quit,
+    ] } satisfies MenuItemConstructorOptions] : [],
+    { label: 'File', submenu: [
+      page('New Connected Window', 'newWindow', 'CmdOrCtrl+Shift+O'), page('New Profile…', 'newProfile'), page('Import History…', 'import'),
+      ...mac ? [separator, { role: 'close' } satisfies MenuItemConstructorOptions] : [separator, settings, updates, separator, quit],
     ] },
-    { label: 'File', submenu: [page('New Connected Window', 'newWindow', 'Shift+Cmd+O'), page('New Profile…', 'newProfile'), page('Import History…', 'import'), separator, { role: 'close' }] },
     { role: 'editMenu' },
     { label: 'View', submenu: [
-      page('Find in Chat', 'find', 'Cmd+F'), page('Search Memory', 'search', 'Shift+Cmd+F'), page('Chat or Memory', 'memory'), page('Usage', 'usage'), page('Show or Hide Sidebar', 'sidebar', 'Cmd+B'),
+      page('Find in Chat', 'find', 'CmdOrCtrl+F'), page('Search Memory', 'search', 'CmdOrCtrl+Shift+F'), page('Chat or Memory', 'memory'), page('Usage', 'usage'), page('Show or Hide Sidebar', 'sidebar', 'CmdOrCtrl+B'),
       separator, { role: 'reload' }, { role: 'toggleDevTools' },
       separator, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
       separator, { role: 'togglefullscreen' },
     ] },
-    { role: 'windowMenu' },
+    ...mac ? [{ role: 'windowMenu' } satisfies MenuItemConstructorOptions] : [],
     { role: 'help', submenu: [
       { label: 'Report a Problem', click: () => does.browse(`${REPOSITORY}/issues/new`) },
       { label: `${NAME} on GitHub`, click: () => does.browse(REPOSITORY) },
+      ...mac ? [] : [separator, about],
     ] },
   ];
 }

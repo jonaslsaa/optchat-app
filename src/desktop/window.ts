@@ -1,4 +1,4 @@
-import type { ContextMenuParams, MenuItemConstructorOptions } from 'electron';
+import type { BrowserWindowConstructorOptions, ContextMenuParams, MenuItemConstructorOptions, TitleBarOverlayOptions } from 'electron';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import type { RowAction } from '../menu.ts';
@@ -11,11 +11,27 @@ const Bounds = Type.Object({ x: Type.Integer(), y: Type.Integer(), width: Type.I
 type Bounds = Type.Static<typeof Bounds>;
 /** Where the window was when it was last closed (`saved`, as it was kept), if it is still whole on one of the screens there
  * are now: a window kept from a screen that is gone would open where nobody sees it. A window at a screen's edge can be a
- * pixel past it, as T3 Code found. Without a place the window opens as a new one does. */
-export function placed(saved: unknown, screens: readonly Bounds[]): Bounds | undefined {
+ * pixel past it, as T3 Code found. Without a place the window opens as a new one does. On Wayland a window does not know
+ * where it is (it was kept at 0, 0) and is put where the desktop puts it: only its size is kept, if a screen is that large. */
+export function placed(saved: unknown, screens: readonly Bounds[], wayland = false): Bounds | Pick<Bounds, 'width' | 'height'> | undefined {
   if (!Value.Check(Bounds, saved)) return undefined;
   const { x, y, width, height } = saved;
+  if (wayland) return screens.some(screen => width <= screen.width + 1 && height <= screen.height + 1) ? { width, height } : undefined;
   return screens.some(screen => x >= screen.x - 1 && y >= screen.y - 1 && x + width <= screen.x + screen.width + 1 && y + height <= screen.y + screen.height + 1) ? { x, y, width, height } : undefined;
+}
+
+/** The height of the page's top row (`--topbar-height`), which the window's own buttons stand in the middle of. */
+const TOP = 52;
+/** The window's buttons drawn over the page on Linux, as T3 Code has them (`apps/desktop/src/window/DesktopWindow.ts`): on
+ * nothing of their own, so the page's top row is behind them (a colour with no alpha at all is drawn black on Linux), in the
+ * page's ink. */
+export const overlay = (dark: boolean): TitleBarOverlayOptions => ({ color: '#01000000', symbolColor: dark ? '#f8fafc' : '#1f2937', height: TOP });
+/** The window's frame. On macOS it has no title bar: the page's top row is it, with the three buttons inset in it. Elsewhere
+ * it has none either, and its buttons are drawn over the page's top right corner (`overlay`), whose rows leave them their room
+ * (`env(titlebar-area-*)`, index.css); there is no menu bar, whose keys still work, and the window has the app's icon. */
+export function frame(platform: NodeJS.Platform, dark: boolean, icon: string): BrowserWindowConstructorOptions {
+  return platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 19 } }
+    : { titleBarStyle: 'hidden', titleBarOverlay: overlay(dark), autoHideMenuBar: true, icon };
 }
 
 /** Says, each time the page's process is gone, after how long the page is loaded again: half a second, then one, then two,

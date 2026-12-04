@@ -4,6 +4,8 @@ import { MENU_ACTIONS, MENU_EVENT, type MenuAction } from '../menu.ts';
 /** Keyboard shortcuts, written as `mod+shift+o`: `mod` is ⌘ on a Mac and Ctrl elsewhere. Letters and digits are matched by the
  * key's place on the keyboard, so Alt+1 is found though a Mac types ¡ for it. */
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+/** What the machine is called in what the page says: the Mac, or elsewhere the computer. */
+export const MACHINE = isMac ? 'Mac' : 'computer';
 
 type Pressed = Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
 export function matches(event: Pressed, shortcut: string) {

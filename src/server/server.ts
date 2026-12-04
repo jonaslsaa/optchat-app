@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { dataHome } from 'pi-optchat/files';
 import { Value } from 'typebox/value';
 import { WebSocket, WebSocketServer } from 'ws';
-import { Envelope, methods, REFUSED, type Method, type Params, type Push, type Result, type ServerMessage, type Updating } from '../protocol.ts';
+import { Envelope, methods, REFUSED, type Method, type Params, type Push, type Result, type ServerMessage, type Settings, type Updating } from '../protocol.ts';
 import { Agents } from './agents.ts';
 import { inside, installed, picture, opening, preferred, EDITORS, type Installed, type Launch as Opened } from './files.ts';
 import { GitHub } from './github.ts';
@@ -62,6 +62,8 @@ export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'gr
    * its updater is doing (`updating`). `look`: only look, quietly. A server without it has no updater, and its pages show
    * nothing of the app's own updates. */
   update?: (params: Params<'updateNow'>) => void;
+  /** Told the settings each time a page changed them: the desktop app draws its window's buttons in the theme's ink. */
+  changed?: (settings: Settings) => void;
   /** The secret a client connects with (`url`, and `page` after its #): a new one each start unless said, so a page or a
    * program from before it started again is refused. A test that starts a server again on the same address names it. */
   token?: string;
@@ -73,7 +75,7 @@ const loopback = (url: string) => { try { return LOOPBACK.includes(new URL(url).
 /** Starts the app's server on this machine only: the protocol of `protocol.ts` on a WebSocket at `/ws`, a profile's images at
  * `/images/<profile>/<name>`, a picture on this machine a reply shows at `/file?path=<path>&token=<token>` (`picture`), and the
  * UI's page everywhere else. `close` stops every Pi it started and waits for them. */
-export async function startServer({ port = 0, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), cwd, pi, flags = [], npm, gh, opener, latest, built, launcher, editors = () => installed(), update, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
+export async function startServer({ port = 0, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), cwd, pi, flags = [], npm, gh, opener, latest, built, launcher, editors = () => installed(), update, changed, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
   ui = resolve(ui);
   home = resolve(home); // Pi runs in each window's directory, and has to find the same profiles from there.
   app = resolve(app); // And npm runs in the app's folder, where a path that is not whole would be another folder.
@@ -138,7 +140,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     update: () => ({ ...updating && { update: updating } }),
     updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },
     settings: () => settings,
-    setSettings: params => { settings = writeSettings(app, settings, params); push({ push: 'settings', settings }); return settings; },
+    setSettings: params => { settings = writeSettings(app, settings, params); push({ push: 'settings', settings }); changed?.(settings); return settings; },
     themes: () => readThemes(app),
     openThemes: () => {
       if (!launcher) throw new Error('This server opens no folder.');

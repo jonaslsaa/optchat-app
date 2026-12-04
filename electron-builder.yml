@@ -1,14 +1,19 @@
-# The macOS app: Electron around dist/ (the page, and the main process with the server bundled in). `npm run dist`.
+# The desktop app: Electron around dist/ (the page, and the main process with the server bundled in). `npm run dist` builds it
+# for the system it runs on: a dmg on macOS, AppImages on Linux.
 appId: com.jonaslsaa.optchat
 productName: OptChat
 directories:
   output: release
-# Everything the app runs is in dist: no node_modules go in. The icon is build/icon.icns, where it is looked for.
+# Everything the app runs is in dist: no node_modules go in. The icon is build/icon.icns on macOS, where it is looked for; on
+# Linux the window takes build/icon.png, which is packed for it.
 files:
   - dist/ui
   - dist/desktop
+  - build/icon.png
   - package.json
   - "!node_modules"
+# Takes the write bits of everyone else off what Electron's Linux zips ship (scripts/after-pack.ts).
+afterPack: ./scripts/after-pack.ts
 mac:
   category: public.app-category.developer-tools
   target:
@@ -31,3 +36,22 @@ dmg:
   contents:
     - { x: 166, y: 214, type: file }
     - { x: 474, y: 214, type: link, path: /Applications }
+# Linux: one AppImage for each kind of machine, which is the whole app in a file that runs where it is put and replaces
+# itself on an update (docs/desktop.md). Named with `linux` in it, so none is ever taken for the mac's zip of the same arch.
+linux:
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+  artifactName: ${productName}-${version}-linux-${arch}.${ext}
+  executableName: optchat
+  icon: build/icon.png
+  category: Development
+  synopsis: One chat per profile for pi-optchat, with its memory, windows and agents visible.
+  # The launcher a dock matches the window to: the app names itself `optchat.desktop` (`desktopName` in package.json), which
+  # is its window class on X11 and its app id on Wayland.
+  desktop:
+    entry:
+      StartupWMClass: optchat
+# The static AppImage runtime, so Ubuntu 22.04 and later run it without libfuse2.
+toolsets:
+  appimage: "1.0.3"

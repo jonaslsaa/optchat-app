@@ -41,7 +41,7 @@ test('a pick is what was ticked of the chosen sources in the range; the filter o
 });
 
 test('the footer says what is picked and what it costs through the model it runs on', () => {
-  const preview: ImportPreview = { conversations: 214, added: 12_960, skipped: 5440, warnings: [], memory: { messages: 10, summaries: 9 }, append: { tokens: 3_000_000, summaries: 26_000, bytes: 12_000_000 }, rebuild: { tokens: 3_100_000, summaries: 26_020, bytes: 12_400_000 } };
+  const preview: ImportPreview = { conversations: 214, added: 12_960, skipped: 5440, warnings: [], memory: { messages: 10, summaries: 9 }, append: { tokens: 3_000_000, summaries: 26_000, bytes: 12_000_000, longLeaves: 5_800, merges: 12_920 }, rebuild: { tokens: 3_100_000, summaries: 26_020, bytes: 12_400_000, longLeaves: 5_810, merges: 12_930 } };
   const sonnet: Through = { name: 'Sonnet 5.5', thinking: 'medium', model: { provider: 'anthropic', id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', levels: ['low', 'medium', 'high'], cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } } };
   assert.deepEqual(summary(0, undefined, 'append', sonnet), ['Nothing picked yet']);
   assert.deepEqual(summary(214, undefined, 'append', sonnet), ['214 picked', 'Counting…']);

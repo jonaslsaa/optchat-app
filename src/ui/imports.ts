@@ -1,5 +1,5 @@
 import type { Thinking } from '../models.ts';
-import { SOURCES, type Found, type ImportPreview, type ImportStatus, type ModelChoice, type Offered, type Params, type Result } from '../protocol.ts';
+import { SOURCES, type Found, type ImportPreview, type ImportStatus, type Offered, type Params, type Result } from '../protocol.ts';
 import { cost, dollars, written } from './cost.ts';
 import { MACHINE } from './keys.ts';
 import { short } from './usage.ts';
@@ -105,8 +105,8 @@ export function modes(preview: ImportPreview, through: Through): { mode: Mode; n
 /** Whether to ask how the history joins the memory: only a profile that has messages has a choice. */
 export const asks = (preview: ImportPreview | undefined): preview is ImportPreview => (preview?.memory.messages ?? 0) > 0;
 
-/** An import that is not idle, with the model it runs on when it was given one (pi-optchat says so from 0.12.10 on). */
-export type Underway = Exclude<ImportStatus, { state: 'idle' }> & { model?: ModelChoice };
+/** An import that is not idle: running, paused or failed, with its numbers and the model it was given, if one was. */
+export type Underway = Exclude<ImportStatus, { state: 'idle' }>;
 /** An import that is under way, paused or failed: what takes the profile's chat. */
 export const underway = (status: ImportStatus | undefined): Underway | undefined => status?.state === 'idle' ? undefined : status;
 /** How far an import is: the messages indexed of all the memory will have, as a share and in words. */

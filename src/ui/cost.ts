@@ -8,11 +8,6 @@ import type { ImportPreview, Offered, Params } from '../protocol.ts';
  * each of those cost. */
 
 type Mode = Params<'importStart'>['mode'];
-/** pi-optchat's estimate of one way to import (`ImportEstimate`). From pi-optchat 0.12.10 on it counts the summaries the model
- * writes: of each message too long to be its own line (`longLeaves`) and of each two lines joined (`merges`). Before that, about
- * 72% of all its summaries are written. */
-type Estimate = ImportPreview['append'] & { longLeaves?: number; merges?: number };
-
 type Family = 'claude' | 'gemini' | 'openai' | 'other';
 const family = ({ provider, id }: Offered): Family =>
   /claude/i.test(id) || provider === 'anthropic' ? 'claude'
@@ -53,11 +48,9 @@ function filling(from: number, to: number) {
   return to > from ? (filled(to) - filled(from)) / (to - from) : 1;
 }
 
-/** How many summaries a model writes for an import: all but those of the short messages, which are their own line. */
-export function written(preview: ImportPreview, mode: Mode) {
-  const { summaries, longLeaves, merges }: Estimate = preview[mode];
-  return longLeaves !== undefined && merges !== undefined ? longLeaves + merges : Math.round(summaries * 0.72);
-}
+/** How many summaries a model writes for an import, by pi-optchat's count of them: one for each message too long to be its own
+ * line (`longLeaves`), and one for each two lines joined (`merges`). A short message is its own line. */
+export const written = (preview: ImportPreview, mode: Mode) => preview[mode].longLeaves + preview[mode].merges;
 
 /** What an import through `model` at `thinking` would cost in dollars, as a low and a high end, or nothing for a model Pi has
  * no price of. The range is wider for a model that thinks hard, which some summaries make think far longer than others. */

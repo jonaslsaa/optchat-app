@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ImportPreview, Offered } from '../src/protocol.ts';
-import { cost, dollars, written } from '../src/ui/cost.ts';
+import { cost, dollars } from '../src/ui/cost.ts';
 
 // Prices as Pi 1.8.0's catalog has them, in dollars per million tokens.
 const ALL: Offered['levels'] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -14,7 +14,7 @@ const luna: Offered = { provider: 'github-copilot', id: 'gpt-6-luna', name: 'GPT
 const codex: Offered = { provider: 'github-copilot', id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex', levels: ['low', 'medium', 'high', 'xhigh'], cost: { input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 0 } };
 
 /** A preview of `added` messages in one conversation, onto a memory of `messages`, with the estimate pi-optchat gave each way. */
-const preview = (added: number, messages: number, estimate: { summaries: number; tokens: number; longLeaves?: number; merges?: number }): ImportPreview =>
+const preview = (added: number, messages: number, estimate: { summaries: number; tokens: number; longLeaves: number; merges: number }): ImportPreview =>
   ({ conversations: 1, added: added - 1, skipped: 0, warnings: [], memory: { messages, summaries: 0 }, append: { bytes: 4 * estimate.tokens, ...estimate }, rebuild: { bytes: 4 * estimate.tokens, ...estimate } });
 const middle = (range?: [number, number]) => { assert.ok(range); return (range[0] + range[1]) / 2; };
 const near = (range: [number, number] | undefined, actual: number, within: number) => {
@@ -24,9 +24,10 @@ const near = (range: [number, number] | undefined, actual: number, within: numbe
 };
 
 test('an import costs what the imports and compactor runs it was measured against cost, within their spread', () => {
-  // Two profiles' months of compactor calls on Sonnet 5.5 at medium, from before pi-optchat counted the long messages.
-  near(cost(preview(10_966, 0, { summaries: 21_932, tokens: 4_210_000 }), 'rebuild', sonnet, 'medium'), 99.12, 0.05);
-  near(cost(preview(10_665, 0, { summaries: 21_330, tokens: 5_080_000 }), 'rebuild', sonnet, 'medium'), 110.46, 0.12);
+  // Two profiles' months of compactor calls on Sonnet 5.5 at medium: a join for every message but one, and the long messages
+  // as many as the ledgers have calls besides (about 44% of them).
+  near(cost(preview(10_966, 0, { summaries: 21_932, tokens: 4_210_000, longLeaves: 4_826, merges: 10_965 }), 'rebuild', sonnet, 'medium'), 99.12, 0.05);
+  near(cost(preview(10_665, 0, { summaries: 21_330, tokens: 5_080_000, longLeaves: 4_694, merges: 10_664 }), 'rebuild', sonnet, 'medium'), 110.46, 0.12);
   // 160 messages rebuilt, half of them long, and 40 more appended to them: the view still fills in the one, not in the other.
   const rebuilt = preview(160, 0, { summaries: 318, tokens: 31_938, longLeaves: 80, merges: 158 }), appended = preview(40, 160, { summaries: 79, tokens: 8_124, longLeaves: 20, merges: 39 });
   near(cost(rebuilt, 'rebuild', flash, 'medium'), 1.91, 0.1);
@@ -34,12 +35,6 @@ test('an import costs what the imports and compactor runs it was measured agains
   near(cost(appended, 'append', sol, 'medium'), 1.044, 0.2);
   near(cost(appended, 'append', neon, 'medium'), 2.77, 0.2);
   near(cost(appended, 'append', codex, 'medium'), 1.337, 0.2);
-});
-
-test('the summaries written are pi-optchat\'s count of the long messages and the joins, or a share of all before it counts them', () => {
-  assert.equal(written(preview(160, 0, { summaries: 318, tokens: 1, longLeaves: 80, merges: 158 }), 'rebuild'), 238);
-  assert.equal(written(preview(1000, 0, { summaries: 2000, tokens: 1 }), 'append'), 1440);
-  assert.equal(written(preview(1000, 0, { summaries: 2000, tokens: 1, longLeaves: 500 }), 'append'), 1440, 'both counts, or neither');
 });
 
 test('the cost follows how hard the model thinks, at a level it has, and a model with no price has none', () => {

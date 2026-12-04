@@ -391,13 +391,9 @@ test('an import runs from the Import page with the chat waiting under it, says w
   assert.equal(await page.getByRole('heading', { name: 'Imported into brought' }).count(), 0);
 });
 
-test('an import runs on a model picked for it beside the sources, says what it costs as it is picked, and the compactor stays', async () => {
+test('an import runs on a model picked for it beside the sources, says what it costs as it is picked, and the compactor stays', async t => {
   const page = await open('priced'), chip = page.getByRole('button', { name: 'Import model' }), list = page.getByRole('dialog', { name: 'Import model' });
-  const words = page.locator('footer p[aria-live]'), sent: string[] = [];
-  // What the page asks of the server, from the start: the import is started with the model picked for it.
-  page.on('websocket', socket => socket.on('framesent', ({ payload }) => { if (typeof payload === 'string') sent.push(payload); }));
-  await page.reload();
-  await page.getByRole('textbox', { name: 'Message' }).waitFor();
+  const words = page.locator('footer p[aria-live]');
   await page.getByRole('button', { name: 'Open a profile' }).click();
   await page.getByRole('button', { name: 'Import history…' }).click();
   // Until another is picked, the import runs on the profile's compactor.
@@ -424,11 +420,14 @@ test('an import runs on a model picked for it beside the sources, says what it c
   assert.equal(await focused(page), 'Import model');
   await chip.getByText('Claude Sonnet 5.5').waitFor();
   await page.getByText('For this import only, in place of the profile\'s compactor, Claude Haiku 5.5.').waitFor();
-  // It goes with the import, which pi-optchat keeps with it; the profile's compactor is as it was.
+  // It goes with the import, which pi-optchat (0.12.10 on) keeps with it, and the card says it; the profile's compactor is as it was.
+  const version = join(home, 'pi', 'pi-optchat', 'package.json');
+  writeFileSync(version, JSON.stringify({ name: 'pi-optchat', version: '0.12.10' }));
+  t.after(() => writeFileSync(version, JSON.stringify({ name: 'pi-optchat', version: '0.12.2' })));
   await page.getByRole('button', { name: 'Start import' }).click();
   await page.getByRole('heading', { name: 'Importing into priced' }).waitFor();
-  const started = sent.map(frame => JSON.parse(frame)).find(frame => frame.method === 'importStart');
-  assert.deepEqual(started?.params.model, { provider: 'anthropic', model: 'claude-sonnet-5-5', thinking: 'high' });
+  await page.getByText('Summarized by').getByText('Claude Sonnet 5.5').waitFor();
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'profiles', 'priced', 'imports', 'pending.json'), 'utf8')).model, { provider: 'anthropic', model: 'claude-sonnet-5-5', thinking: 'high' });
   const client = await connect(server.url);
   try {
     assert.deepEqual((await client.request('config', { profile: 'priced' })).compactor, { provider: 'anthropic', model: 'claude-haiku-5-5', thinking: 'off' });

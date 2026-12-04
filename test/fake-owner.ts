@@ -12,8 +12,8 @@ import { older } from '../src/server/setup.ts';
 /** A Pi that owns a profile, as far as the app asks it things: pi-optchat's socket in the profile's folder, answering `attach`,
  * `say`, `interrupt`, `stop` and `resume`, and `resume-cut-off`, as pi-optchat does (its window-bridge.ts), by changing the agent's record on disk and
  * refusing in pi-optchat's words, `configure` by changing the profile's settings, and `import-*` by writing an import's files as pi-optchat does. No agent runs. It is the fake Pi's (`fake-pi.ts`), and lasts as long as its process.
- * `optchat` is the version of pi-optchat it stands for: one before 0.12.2 does not know `resume-cut-off`, and one before 0.12.10
- * not `import-start-model`, and it hangs up on them. */
+ * `optchat` is the version of pi-optchat it stands for: one before 0.12.2 does not know `resume-cut-off`, one before 0.12.10
+ * not `import-start-model` and one before 0.12.11 not `import-resume-model`, and it hangs up on them. */
 export async function fakeOwner(directory: string, clock: () => number, optchat = '0.12.2') {
   const path = profileSocket(directory, 'windows');
   const run = (id: string) => readRuns(directory).find(run => run.id === id);
@@ -44,6 +44,7 @@ export async function fakeOwner(directory: string, clock: () => number, optchat 
   const importing: Record<string, (text: string) => Promise<void> | void> = {
     // One on a model of its own, which pi-optchat keeps with the import (from 0.12.10 on; an older one hangs up on it).
     'import-start-model': text => importing['import-start'](text),
+    'import-resume-model': () => importing['import-resume'](''),
     'import-start': async text => {
       if (existsSync(pending)) throw new Error('An import is already pending: resume or discard it first.');
       const selection: ImportSelection = JSON.parse(text), exported = selection.chatgpt ? (await scanChatGPT(selection.chatgpt)).conversations : [];
@@ -75,7 +76,7 @@ export async function fakeOwner(directory: string, clock: () => number, optchat 
       if (frame.kind !== 'request') return;
       const { action, text = '' } = frame;
       if (action === 'resume-cut-off' && older(optchat, '0.12.2')) { socket.destroy(); return; }
-      if (action === 'import-start-model' && older(optchat, '0.12.10')) { socket.destroy(); return; }
+      if (action === 'import-start-model' && older(optchat, '0.12.10') || action === 'import-resume-model' && older(optchat, '0.12.11')) { socket.destroy(); return; }
       try {
         // An import's step, answered with how the import stands then, as pi-optchat's own Pi answers it.
         if (importing[action]) { await importing[action](text); send({ kind: 'reply', id: frame.id, text: JSON.stringify(await readImport(directory)) }); return; }

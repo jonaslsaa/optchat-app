@@ -426,9 +426,9 @@ test('an import runs on a model picked for it beside the sources, says what it c
   await page.getByRole('button', { name: 'Start import' }).click();
   await page.getByRole('alert').filter({ hasText: 'older pi-optchat' }).waitFor();
   await chip.getByText('Claude Sonnet 5.5').waitFor();
-  // It goes with the import, which pi-optchat (0.12.10 on) keeps with it, and the card says it; the profile's compactor is as it was.
+  // It goes with the import, which pi-optchat (0.12.10 on, 0.12.11 to resume on it) keeps with it, and the card says it; the profile's compactor is as it was.
   const version = join(home, 'pi', 'pi-optchat', 'package.json');
-  writeFileSync(version, JSON.stringify({ name: 'pi-optchat', version: '0.12.10' }));
+  writeFileSync(version, JSON.stringify({ name: 'pi-optchat', version: '0.12.11' }));
   t.after(() => writeFileSync(version, JSON.stringify({ name: 'pi-optchat', version: '0.12.2' })));
   await page.getByRole('button', { name: 'Start import' }).click();
   await page.getByRole('heading', { name: 'Importing into priced' }).waitFor();

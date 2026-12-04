@@ -73,7 +73,7 @@ test('an import runs in the profile\'s own Pi: previewed, started, paused and re
   assert.equal(done.state === 'idle' && done.last?.added, preview.added);
 });
 
-test('an import on a model of its own runs and resumes on it, the compactor stays, and an idle Pi on an older pi-optchat is started again for it', { timeout: 30_000 }, async t => {
+test('an import on a model of its own runs and resumes on it, the compactor stays, an older pi-optchat refuses either, and an idle Pi on one is started again for it', { timeout: 30_000 }, async t => {
   // The pi-optchat the profile's Pi loads as it starts, as Pi's own folder lists it, and which it keeps (`fake-owner.ts`).
   const folder = join(home, 'pi'), installed = join(folder, 'pi-optchat'), pull = (version: string) => writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: 'pi-optchat', version }));
   mkdirSync(installed, { recursive: true });
@@ -97,11 +97,15 @@ test('an import on a model of its own runs and resumes on it, the compactor stay
   const running = await start();
   assert.deepEqual(running.state === 'running' && running.model, model);
   assert.notEqual(await pid(), before);
-  // Resumed, as it is kept, on a Pi started again on what is installed then.
+  // Resuming it on its model needs 0.12.11: one older refuses that too, and it stays paused.
   await client.request('importControl', { profile: 'pulled', action: 'pause' });
+  const resume = () => client.request('importControl', { profile: 'pulled', action: 'resume' });
+  await assert.rejects(resume(), /older pi-optchat/);
+  assert.equal((await client.request('importStatus', { profile: 'pulled' })).state, 'paused');
+  // Resumed, as it is kept, on a Pi started again on what is installed then.
   const paused = await pid();
   pull('0.12.11');
-  const resumed = await client.request('importControl', { profile: 'pulled', action: 'resume' });
+  const resumed = await resume();
   assert.deepEqual(resumed.state === 'running' && resumed.model, model);
   assert.notEqual(await pid(), paused);
   assert.deepEqual(compactor(), was);

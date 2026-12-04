@@ -46,7 +46,7 @@ const folder = process.env.FAKE_PI_HOME, kept = folder && join(folder, 'state.js
 const installed: Installed = { version: '1.5.2', providers: [], packages: {}, ...kept && existsSync(kept) && JSON.parse(readFileSync(kept, 'utf8')) };
 /** Models as Pi lists them (`get_available_models`), a few of each provider it knows, with the fields the app reads; a
  * provider it does not know has one model, named as the id is, as one a user adds in Pi's models.json. */
-interface Model { provider: string; id: string; name: string; reasoning: boolean; thinkingLevelMap?: Record<string, string | null> }
+interface Model { provider: string; id: string; name: string; reasoning: boolean; thinkingLevelMap?: Record<string, string | null>; cost?: { input: number; output: number; cacheRead: number; cacheWrite: number; tiers: [] } }
 const ALL = { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }, HIGHEST = { off: null, xhigh: 'xhigh', max: 'max' };
 const NONE = { off: 'none', minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }, MINIMAL = { ...NONE, minimal: 'low' };
 const KNOWN: Record<string, [id: string, name: string, map?: Model['thinkingLevelMap'], reasoning?: boolean][]> = {
@@ -55,7 +55,16 @@ const KNOWN: Record<string, [id: string, name: string, map?: Model['thinkingLeve
   openai: [['gpt-4.1', 'GPT-4.1', undefined, false], ['gpt-5.5', 'GPT-5.5', { ...NONE, max: null }], ['gpt-6-sol', 'GPT-6 Sol', NONE], ['gpt-6.1-terra', 'GPT-6.1 Terra', NONE], ['o3', 'o3', { ...ALL, xhigh: null, max: null }]],
   'openai-codex': [['gpt-5.6-luna', 'GPT-5.6 Luna', { xhigh: 'xhigh', max: 'max', minimal: 'low' }], ['gpt-6-sol', 'GPT-6 Sol', MINIMAL]],
 };
-const models: Model[] = installed.providers.flatMap(provider => (KNOWN[provider] ?? [['a-model', 'a-model']]).map(([id, name, thinkingLevelMap, reasoning = true]) => ({ provider, id, name, reasoning, ...thinkingLevelMap && { thinkingLevelMap } })));
+/** What some of them cost, in dollars per million tokens of input, output, cache read and cache write, as Pi's catalog has it;
+ * the others have no price, as a model a user adds may not. */
+const COST: Record<string, [number, number, number, number]> = {
+  'claude-haiku-5-5': [0.1, 0.5, 0.01, 0.125], 'claude-opus-5-5': [4, 20, 0.2, 5], 'claude-sonnet-5-5': [2, 10, 0.1, 2.5], 'claude-opus-5.5': [4, 20, 0.2, 5],
+  'gemini-4-argon': [1.5, 9, 0.15, 0], 'gpt-4.1': [2, 8, 0.5, 0], 'gpt-5.5': [1.25, 10, 0.125, 0], 'gpt-6-sol': [2, 10, 0.1, 2.5], 'gpt-6.1-terra': [0.5, 3, 0.05, 0.625],
+};
+const models: Model[] = installed.providers.flatMap(provider => (KNOWN[provider] ?? [['a-model', 'a-model']]).map(([id, name, thinkingLevelMap, reasoning = true]) => {
+  const cost = COST[id];
+  return { provider, id, name, reasoning, ...thinkingLevelMap && { thinkingLevelMap }, ...cost && { cost: { input: cost[0], output: cost[1], cacheRead: cost[2], cacheWrite: cost[3], tiers: [] } } };
+}));
 const [verb, source = ''] = process.argv.slice(2);
 if (verb === '--version') { console.log(installed.version); process.exit(0); }
 if (verb === 'list') {

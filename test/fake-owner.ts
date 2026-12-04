@@ -12,7 +12,8 @@ import { older } from '../src/server/setup.ts';
 /** A Pi that owns a profile, as far as the app asks it things: pi-optchat's socket in the profile's folder, answering `attach`,
  * `say`, `interrupt`, `stop` and `resume`, and `resume-cut-off`, as pi-optchat does (its window-bridge.ts), by changing the agent's record on disk and
  * refusing in pi-optchat's words, `configure` by changing the profile's settings, and `import-*` by writing an import's files as pi-optchat does. No agent runs. It is the fake Pi's (`fake-pi.ts`), and lasts as long as its process.
- * `optchat` is the version of pi-optchat it stands for: one before 0.12.2 does not know `resume-cut-off`, and hangs up on it. */
+ * `optchat` is the version of pi-optchat it stands for: one before 0.12.2 does not know `resume-cut-off`, one before 0.12.10
+ * not `import-start-model` and one before 0.12.11 not `import-resume-model`, and it hangs up on them. */
 export async function fakeOwner(directory: string, clock: () => number, optchat = '0.12.2') {
   const path = profileSocket(directory, 'windows');
   const run = (id: string) => readRuns(directory).find(run => run.id === id);
@@ -41,6 +42,9 @@ export async function fakeOwner(directory: string, clock: () => number, optchat 
   const job = () => JSON.parse(readFileSync(pending, 'utf8'));
   const stand = (state: 'running' | 'paused') => { const { id, total, added } = job(), messages = total - added + Math.round(added / 3); writeFileSync(progress, JSON.stringify({ id, state, pid: process.pid, messages, summaries: Math.floor(messages * 0.9) })); };
   const importing: Record<string, (text: string) => Promise<void> | void> = {
+    // One on a model of its own, which pi-optchat keeps with the import (from 0.12.10 on; an older one hangs up on it).
+    'import-start-model': text => importing['import-start'](text),
+    'import-resume-model': () => importing['import-resume'](''),
     'import-start': async text => {
       if (existsSync(pending)) throw new Error('An import is already pending: resume or discard it first.');
       const selection: ImportSelection = JSON.parse(text), exported = selection.chatgpt ? (await scanChatGPT(selection.chatgpt)).conversations : [];
@@ -49,7 +53,7 @@ export async function fakeOwner(directory: string, clock: () => number, optchat 
       if (!preview.added) throw new Error('Nothing new to import.');
       const id = randomUUID();
       mkdirSync(join(directory, 'memories', id), { recursive: true });
-      writeFileSync(pending, JSON.stringify({ id, mode: selection.mode, previous: '.', target: `memories/${id}`, created: new Date(clock()).toISOString(), added: preview.added, skipped: preview.skipped, total: preview.memory.messages + preview.added, inputBytes: 4 * preview[selection.mode].tokens }));
+      writeFileSync(pending, JSON.stringify({ id, mode: selection.mode, previous: '.', target: `memories/${id}`, created: new Date(clock()).toISOString(), added: preview.added, skipped: preview.skipped, total: preview.memory.messages + preview.added, inputBytes: 4 * preview[selection.mode].tokens, ...selection.model && { model: selection.model } }));
       stand('running');
     },
     'import-pause': () => {
@@ -72,6 +76,7 @@ export async function fakeOwner(directory: string, clock: () => number, optchat 
       if (frame.kind !== 'request') return;
       const { action, text = '' } = frame;
       if (action === 'resume-cut-off' && older(optchat, '0.12.2')) { socket.destroy(); return; }
+      if (action === 'import-start-model' && older(optchat, '0.12.10') || action === 'import-resume-model' && older(optchat, '0.12.11')) { socket.destroy(); return; }
       try {
         // An import's step, answered with how the import stands then, as pi-optchat's own Pi answers it.
         if (importing[action]) { await importing[action](text); send({ kind: 'reply', id: frame.id, text: JSON.stringify(await readImport(directory)) }); return; }

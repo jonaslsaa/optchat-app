@@ -525,11 +525,11 @@ export class App {
     if (status && JSON.stringify(status) !== JSON.stringify(this.state.imports[profile])) this.importing(profile, status);
   }
   /** Starts, pauses, resumes or discards a profile's import, or says why not, in pi-optchat's words. */
-  async startImport(profile: string, picked: Params<'importStart'>['picked'], mode: Params<'importStart'>['mode']) {
+  async startImport(profile: string, picked: Params<'importStart'>['picked'], mode: Params<'importStart'>['mode'], model?: ModelChoice) {
     try {
       const { [profile]: _, ...imported } = this.state.imported;
       this.set({ imported });
-      this.importing(profile, await this.request('importStart', { profile, picked, mode }));
+      this.importing(profile, await this.request('importStart', { profile, picked, mode, ...model && { model } }));
     } catch (error) { return reason(error); }
   }
   async controlImport(profile: string, action: Params<'importControl'>['action']) {

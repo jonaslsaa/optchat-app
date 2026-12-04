@@ -69,7 +69,9 @@ test('a model picked before the main chat\'s Pi runs is what it starts on, and a
   const { models, preset } = await client.request('models', { window: window.id });
   assert.deepEqual(preset, { provider: 'anthropic', model: 'claude-fable-5', thinking: 'medium' });
   assert.deepEqual([...new Set(models.map(model => model.provider))], ['anthropic', 'openai']);
-  assert.deepEqual(models.find(model => model.id === 'gpt-4.1'), { provider: 'openai', id: 'gpt-4.1', name: 'GPT-4.1', levels: ['off'] });
+  // Each with its price where Pi has one, without the tiers of very long requests; one Pi has no price of has none.
+  assert.deepEqual(models.find(model => model.id === 'gpt-4.1'), { provider: 'openai', id: 'gpt-4.1', name: 'GPT-4.1', levels: ['off'], cost: { input: 2, output: 8, cacheRead: 0.5, cacheWrite: 0 } });
+  assert.equal(models.find(model => model.id === 'claude-fable-5')?.cost, undefined);
   assert.deepEqual(models.find(model => model.id === 'claude-opus-5-5')?.levels, ['low', 'medium', 'high', 'xhigh', 'max']);
 
   // The pick is the window's at once, and no Pi is started for it.

@@ -135,7 +135,14 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     complete: params => windows.complete(params), close: params => windows.close(params), rename: params => windows.rename(params), records: params => windows.records(params),
     command: params => windows.command(params), answer: params => windows.answer(params), commands: params => windows.commands(params), models: params => windows.models(params), setModel: params => windows.setModel(params),
     importScan: params => imports.found(params), importUpload: params => imports.receive(params), importPreview: params => imports.preview(params),
-    importStart: params => imports.start(params), importControl: params => imports.control(params), importStatus: params => imports.status(params),
+    // On a model of its own, an import needs a pi-optchat that keeps it: an idle Pi of the app's on an older one is started
+    // again first, as for resuming agents, rather than refuse it. Resuming one on its own model does the same.
+    importStart: async params => { if (params.model) await current(params.profile); return imports.start(params); },
+    importControl: async params => {
+      if (params.action === 'resume') { const status = await imports.status(params); if (status.state !== 'idle' && status.model) await current(params.profile); }
+      return imports.control(params);
+    },
+    importStatus: params => imports.status(params),
     usage: ({ profile, range }) => usage(profileDirectory(home, profile), range, now()),
     update: () => ({ ...updating && { update: updating } }),
     updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },

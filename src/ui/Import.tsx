@@ -1,9 +1,12 @@
 import { CheckIcon, ChevronRightIcon, FileArchiveIcon, PauseIcon, PlayIcon, RefreshCwIcon, SearchIcon, Trash2Icon, TriangleAlertIcon, XIcon } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import type { Found, ImportPreview } from '../protocol.ts';
-import { asks, chosen, modes, underway, foundIn, key, LOCAL, NAMES, picked, progress, projects, RANGES, standing, summary, toggled, unit, type Mode, type Project, type Range, type Scans, type Source, type Underway } from './imports.ts';
-import { MACHINE } from './keys.ts';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import type { Found, ImportPreview, ModelChoice, Result } from '../protocol.ts';
+import { asks, chosen, modes, underway, foundIn, key, LOCAL, NAMES, picked, progress, projects, RANGES, standing, summary, toggled, unit, type Mode, type Project, type Range, type Scans, type Source, type Through, type Underway } from './imports.ts';
+import { MACHINE, useOverlay } from './keys.ts';
 import { Mark } from './Mark.tsx';
+import { THINKING } from './config.ts';
+import { ModelList, ModelName } from './Model.tsx';
+import { listed, provider, thinks } from './models.ts';
 import { app, mainOf, profileName, useApp, type State } from './store.ts';
 import { Button, Choice, cn, Spinner } from './ui.tsx';
 
@@ -78,6 +81,60 @@ function Sources({ state, sources, onSources }: { state: State; sources: Source[
   );
 }
 
+const same = (a: ModelChoice, b: ModelChoice) => a.provider === b.provider && a.model === b.model && a.thinking === b.thinking;
+const GAP = 8, WIDE = 552, TALL = 384;
+/** Where the list of models opens: beside the button, right of the column, where there is room for it; else under the button
+ * or over it, on the side with more room, and no taller than that. It lies over the page (`fixed`), so the column it is in
+ * does not cut it off where it scrolls. */
+function beside(button: HTMLElement): CSSProperties {
+  const at = button.getBoundingClientRect(), width = Math.min(WIDE, innerWidth - 2 * GAP);
+  if (innerWidth - at.right - 2 * GAP >= WIDE) {
+    const top = Math.max(GAP, Math.min(at.top, innerHeight - GAP - TALL));
+    return { left: at.right + GAP, top, width, maxHeight: innerHeight - top - GAP };
+  }
+  const left = Math.max(GAP, Math.min(at.left, innerWidth - GAP - width)), under = innerHeight - at.bottom - 2 * GAP, over = at.top - 2 * GAP;
+  return under >= over ? { left, top: at.bottom + GAP, width, maxHeight: under } : { left, bottom: innerHeight - at.top + GAP, width, maxHeight: over };
+}
+/** The model the import runs on, under the sources: the profile's compactor until another is picked, and that one is for
+ * this import alone (pi-optchat keeps it with the import, and the profile's compactor stays as it was). The list is the
+ * composer's, without the switch of whose model it is, read again each time it opens; Esc or a click beside it closes it. */
+function ImportModel({ window, models, model, compactor, onPick }: { window: string; models?: Result<'models'>; model?: ModelChoice; compactor?: ModelChoice; onPick: (choice: ModelChoice) => void }) {
+  const [open, setOpen] = useState<CSSProperties>(), root = useRef<HTMLDivElement>(null), chip = useRef<HTMLButtonElement>(null), shown = open !== undefined;
+  useEffect(() => { if (shown) void app.readModels(window); }, [shown]);
+  useOverlay(shown, () => setOpen(undefined), root, chip);
+  useEffect(() => {
+    if (!shown) return;
+    const again = () => { if (chip.current) setOpen(beside(chip.current)); };
+    addEventListener('resize', again);
+    return () => removeEventListener('resize', again);
+  }, [shown]);
+  const own = model && compactor && !same(model, compactor);
+  const named = compactor && (listed(models?.models ?? [], compactor)?.name ?? compactor.model), found = listed(models?.models ?? [], model);
+  return (
+    <section aria-label="Summarized by" className="flex flex-col gap-1.5">
+      <h2 className="px-2.5 font-medium text-muted-foreground text-xs">Summarized by</h2>
+      <div ref={root}>
+        {/* The name over its provider and level, as a source's row has its count: the column is too narrow for one line. */}
+        <button ref={chip} type="button" aria-label="Import model" title="Model and thinking level for this import" aria-haspopup="dialog" aria-expanded={shown} disabled={!model} onClick={event => setOpen(open ? undefined : beside(event.currentTarget))}
+          className="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-2.5 rounded-lg border bg-background px-2.5 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 aria-expanded:bg-accent">
+          <Mark provider={model?.provider} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{model ? found?.name ?? model.model : 'Compactor'}</span>
+            <span className="block truncate text-muted-foreground text-xs">{model ? `${provider(model.provider)}${thinks(found) ? ` · ${THINKING[model.thinking]}` : ''}` : 'Reading the profile…'}</span>
+          </span>
+          <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+        {open && (
+          <ModelList label="Import model" models={models} model={model} onPick={onPick} style={open} className="fixed origin-top-left">
+            <p className="min-w-0 flex-1 truncate text-muted-foreground">For this import only: the profile's compactor stays as it is</p>
+          </ModelList>
+        )}
+      </div>
+      <p className="px-2.5 text-muted-foreground text-xs">{own ? `For this import only, in place of the profile's compactor, ${named}.` : 'The profile\'s compactor, which writes its summaries.'}</p>
+    </section>
+  );
+}
+
 function Conversation({ source, found, picks, now, onPicks }: { source: Source; found: Found; picks: Set<string>; now: number; onPicks: (picks: Set<string>) => void }) {
   const k = key(source, found.id), on = picks.has(k);
   return (
@@ -135,14 +192,14 @@ function Projects({ scans, sources, range, picks, now, onRange, onPicks }: { sca
   );
 }
 
-function Footer({ count, preview, unread, mode, compactor, starting, refused, onMode, onStart }: { count: number; preview?: ImportPreview; unread?: string; mode: Mode; compactor: string; starting: boolean; refused?: string; onMode: (mode: Mode) => void; onStart: () => void }) {
-  const [warned, setWarned] = useState(false), warnings = preview?.warnings ?? [], words = summary(count, preview, mode, compactor);
+function Footer({ count, preview, unread, mode, through, starting, refused, onMode, onStart }: { count: number; preview?: ImportPreview; unread?: string; mode: Mode; through: Through; starting: boolean; refused?: string; onMode: (mode: Mode) => void; onStart: () => void }) {
+  const [warned, setWarned] = useState(false), warnings = preview?.warnings ?? [], words = summary(count, preview, mode, through);
   return (
     <footer className="shrink-0 border-t bg-background/95 px-5 py-3 backdrop-blur">
       {/* Only a profile with messages has something to join them to: a new one is never asked. Append unless you say. */}
       {asks(preview) && (
         <div role="radiogroup" aria-label="How the history joins the memory" className="mx-auto mb-3 grid max-w-5xl gap-2 sm:grid-cols-2">
-          {modes(preview).map(option => (
+          {modes(preview, through).map(option => (
             <label key={option.mode} className={cn('flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring', mode === option.mode ? 'border-foreground/25 bg-accent' : 'hover:bg-accent/50')}>
               <input type="radio" name="import-mode" checked={mode === option.mode} onChange={() => onMode(option.mode)} className="mt-0.5 shrink-0 accent-foreground" />
               <span className="min-w-0 text-sm"><span className="font-medium">{option.name}</span><span className="block text-muted-foreground text-xs">{option.line}</span></span>
@@ -175,7 +232,7 @@ const Bar = ({ share, moving }: { share: number; moving: boolean }) => (
     <div className={cn('h-full rounded-full transition-[width] duration-500', moving ? 'bg-sky-500 dark:bg-sky-400' : 'bg-foreground/40')} style={{ width: `${Math.max(2, 100 * share)}%` }} />
   </div>
 );
-function Underway({ profile, name, status }: { profile: string; name: string; status: Underway }) {
+function Underway({ profile, name, status, model, models }: { profile: string; name: string; status: Underway; model?: ModelChoice; models?: Result<'models'> }) {
   const [refused, setRefused] = useState<string>(), [sure, setSure] = useState(false), [asking, setAsking] = useState(false), { share, text, percent } = progress(status);
   const act = async (action: 'pause' | 'resume' | 'discard') => { setAsking(true); setRefused(await app.controlImport(profile, action)); setAsking(false); setSure(false); };
   const title = { running: `Importing into ${name}`, paused: 'Import paused', failed: 'Import stopped' }[status.state];
@@ -184,6 +241,7 @@ function Underway({ profile, name, status }: { profile: string; name: string; st
       <div>
         <h2 className="font-medium text-lg">{title}</h2>
         <p className="text-muted-foreground text-sm">{status.mode === 'append' ? 'Appended to the memory' : 'Rebuilt in date order'} · {status.added.toLocaleString('en-US')} new messages{status.skipped ? ` · ${status.skipped.toLocaleString('en-US')} already there` : ''}</p>
+        {model && <p className="mt-1 flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">Summarized by<span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground/80"><ModelName model={model} models={models} /></span></p>}
       </div>
       <div className="flex flex-col gap-1.5">
         <Bar share={share} moving={status.state === 'running'} />
@@ -286,10 +344,13 @@ export function ImportPage({ state, profile, from = [], onClose, onMemory, onCha
     const timer = setTimeout(() => void app.preview(profile, picking).then(answer => { if (current) { setPreview(answer.preview); setUnread(answer.error); } }), 250);
     return () => { current = false; clearTimeout(timer); };
   }, [profile, asked]);
-  const compactor = config ? state.models[mainOf(profile)]?.models.find(model => model.provider === config.compactor.provider && model.id === config.compactor.model)?.name ?? config.compactor.model : 'the compactor';
+  // The model is the profile's compactor until another is picked here: that one is this import's alone.
+  const [own, setOwn] = useState<ModelChoice>(), compactor = config?.compactor, model = own ?? compactor, models = state.models[mainOf(profile)];
+  const offered = listed(models?.models ?? [], model), through: Through = { name: model ? offered?.name ?? model.model : 'the compactor', model: offered, thinking: model?.thinking ?? 'medium' };
+  const pick = (choice: ModelChoice) => setOwn(compactor && same(choice, compactor) ? undefined : choice);
   const start = async () => {
     setStarting(true);
-    const why = await app.startImport(profile, picking, asks(preview) ? mode : 'append');
+    const why = await app.startImport(profile, picking, asks(preview) ? mode : 'append', own);
     setStarting(false);
     setRefused(why);
     if (!why) setPicks(new Set());
@@ -303,18 +364,21 @@ export function ImportPage({ state, profile, from = [], onClose, onMemory, onCha
         <h1 className="min-w-0 flex-1 truncate font-medium text-sm">Import into <span className="text-foreground">{profileName(state, profile)}</span></h1>
         <Button variant="ghost-muted" size="icon-sm" aria-label="Close the import" onClick={onClose}><XIcon /></Button>
       </header>
-      {busy ? <div className="flex min-h-0 flex-1 overflow-y-auto p-5"><Underway profile={profile} name={profileName(state, profile)} status={busy} /></div>
+      {busy ? <div className="flex min-h-0 flex-1 overflow-y-auto p-5"><Underway profile={profile} name={profileName(state, profile)} status={busy} model={busy.model ?? compactor} models={models} /></div>
         : done ? <div className="flex min-h-0 flex-1 overflow-y-auto p-5"><Done name={profileName(state, profile)} added={done.added} onMemory={() => { app.seenImport(profile); onMemory(); }} onAsk={ask} onMore={() => app.seenImport(profile)} /></div>
         : <>
           {/* Narrow, the page scrolls as one, the sources over the projects; wide, each column scrolls by itself. */}
           <div className="enter mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-4 overflow-y-auto px-5 pt-2 md:flex-row md:gap-6 md:overflow-visible">
             <div className="shrink-0 md:w-60 md:overflow-y-auto">
               <p className="px-2.5 pb-3 text-muted-foreground text-xs max-md:hidden">{`What other tools kept, found on this ${MACHINE}. Nothing is picked until you pick it, and a big import keeps the compactor busy for a while.`}</p>
-              <Sources state={state} sources={sources} onSources={setSources} />
+              <div className="flex flex-col gap-5 md:pb-4">
+                <Sources state={state} sources={sources} onSources={setSources} />
+                <ImportModel window={mainOf(profile)} models={models} model={model} compactor={compactor} onPick={pick} />
+              </div>
             </div>
             <Projects scans={state.scans} sources={sources} range={range} picks={picks} now={now} onRange={setRange} onPicks={setPicks} />
           </div>
-          <Footer count={picking.length} preview={preview} unread={unread} mode={mode} compactor={compactor} starting={starting} refused={refused} onMode={setMode} onStart={() => void start()} />
+          <Footer count={picking.length} preview={preview} unread={unread} mode={mode} through={through} starting={starting} refused={refused} onMode={setMode} onStart={() => void start()} />
         </>}
     </main>
   );

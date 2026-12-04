@@ -1,5 +1,5 @@
 import { CheckIcon, SearchIcon } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { ModelChoice, Result, WindowState } from '../protocol.ts';
 import { THINKING } from './config.ts';
 import { useOverlay } from './keys.ts';
@@ -25,16 +25,12 @@ const HEAD = 'flex h-8.25 shrink-0 items-center gap-2 border-border/70 border-b 
 /** The list a model is picked from: every model Pi can use, each provider's under its name, found by typing; beside it the
  * levels the picked model can think at. A click picks, and the list stays open for the level. The look and the keys are
  * T3 Code's model picker (MIT, see THIRD_PARTY_NOTICES.md): the arrows move through the models while the typing goes on, Enter
- * picks and goes to the levels, as → does without a pick, and ← comes back. What Pi or pi-optchat refuses is said under it.
- *
- * The switch under it says whose model it is: the window's own agent's (`own`), or that of the agents the profile's chats
- * start (`subagent`), which pi-optchat keeps in the profile and is the judge of: what it refuses is said in its words, and
- * one change is made at a time. */
-function Picker({ window, models, own, subagent, place }: { window: WindowState; models?: Result<'models'>; own?: ModelChoice; subagent?: ModelChoice; place: Place }) {
+ * picks and goes to the levels, as → does without a pick, and ← comes back. Under it is `children`, what says whose model it
+ * is; `scope` names that, and the arrows' place is forgotten when it changes. Where it lies is its user's (`className`,
+ * `style`). */
+export function ModelList({ label, models, model, onPick, busy, scope, className, style, children }: { label: string; models?: Result<'models'>; model?: ModelChoice; onPick: (choice: ModelChoice) => void; busy?: boolean; scope?: string; className: string; style: CSSProperties; children: ReactNode }) {
   const [typed, setTyped] = useState(''), [moved, setMoved] = useState<number>();
-  const [whose, setWhose] = useState<'own' | 'subagents'>('own'), [refused, setRefused] = useState<string>(), [keeping, setKeeping] = useState(false);
-  const model = whose === 'own' ? own : subagent;
-  useEffect(() => { void app.readConfig(window.profile); }, [window.profile]);
+  useEffect(() => setMoved(undefined), [scope]);
   const all = models?.models ?? [], now = listed(all, model), id = useId();
   const rows = useMemo(() => typed.trim() ? search(all, typed) : arranged(all), [all, typed]);
   // Until an arrow moves it, the one that would be picked is the model in use, or the best match of what is typed.
@@ -42,24 +38,21 @@ function Picker({ window, models, own, subagent, place }: { window: WindowState;
   const levels = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null);
   const radios = () => [...levels.current?.querySelectorAll<HTMLButtonElement>('[role=radio]') ?? []];
   // A picked model is followed by its level, so the focus goes there, as in T3 Code: to the level it thinks at, once the
-  // levels are the picked model's. One that does not think leaves the focus with the typing.
+  // levels are the picked model's. One that does not think leaves the focus with the typing. The focus anywhere else (the
+  // typing, what is under the list) ends that.
   const leveled = useRef(false);
   const toLevels = () => (radios().find(radio => radio.ariaChecked === 'true') ?? radios()[0] ?? field.current)?.focus();
   useEffect(() => { if (leveled.current) toLevels(); }, [now, model?.thinking]);
-  const pick = async (choice: ModelChoice, level = false) => {
-    if (keeping) return;
-    setRefused(undefined);
+  const pick = (choice: ModelChoice, level = false) => {
+    if (busy) return;
     if (!level) { leveled.current = true; toLevels(); }
-    if (whose === 'own') return setRefused(await app.setModel(window.id, choice));
-    setKeeping(true);
-    setRefused(await app.configure(window.profile, 'subagent', choice));
-    setKeeping(false);
+    onPick(choice);
   };
   const typing = (event: KeyboardEvent<HTMLInputElement>) => {
     const { key, currentTarget: { selectionStart, value } } = event;
     if (event.nativeEvent.isComposing) return;
     if (key === 'ArrowDown' || key === 'ArrowUp') { event.preventDefault(); setMoved(stepped(key, at, rows.length)); }
-    else if (key === 'Enter' && rows[at]) { event.preventDefault(); void pick(picked(rows[at], model)); }
+    else if (key === 'Enter' && rows[at]) { event.preventDefault(); pick(picked(rows[at], model)); }
     else if (key === 'ArrowRight' && selectionStart === value.length) (radios().find(radio => radio.ariaChecked === 'true') ?? radios()[0])?.focus();
   };
   const leveling = (event: KeyboardEvent) => {
@@ -68,7 +61,7 @@ function Picker({ window, models, own, subagent, place }: { window: WindowState;
     else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); all[(here + (event.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus(); }
   };
   return (
-    <div role="dialog" aria-label="Model" style={place.below ? { top: place.at, maxHeight: place.room } : { bottom: place.at, maxHeight: place.room }} className={cn('absolute right-0 z-50 flex w-[min(34.5rem,100%)] flex-col overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] enter enter-grow', place.below ? 'origin-top-right' : 'origin-bottom-right')}>
+    <div role="dialog" aria-label={label} style={style} className={cn('z-50 flex flex-col overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] enter enter-grow', className)}>
       <div className="flex min-h-0 sm:h-86.5 max-sm:flex-col">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:h-56 max-sm:flex-initial">
           <div className="shrink-0 px-3 pt-2.5">
@@ -78,7 +71,7 @@ function Picker({ window, models, own, subagent, place }: { window: WindowState;
                 value={typed} onChange={event => { setTyped(event.target.value); setMoved(undefined); }} onKeyDown={typing} onFocus={() => { leveled.current = false; }} className="h-6.5 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-placeholder" />
             </label>
           </div>
-          <Options id={id} label="Models" rows={rows} at={at} selected={now} onPick={(row, k) => { setMoved(k); void pick(picked(row, model)); }}
+          <Options id={id} label="Models" rows={rows} at={at} selected={now} onPick={(row, k) => { setMoved(k); pick(picked(row, model)); }}
             head={(row, k) => !typed.trim() && rows[k - 1]?.provider !== row.provider && <p className="px-2 pt-2 pb-1 font-medium text-2xs text-muted-foreground select-none">{provider(row.provider)}</p>}
             empty={!models ? 'Asking Pi for its models…' : all.length ? 'No models found' : 'Pi lists no model: no provider is logged in.'}>
             {row => (
@@ -95,7 +88,7 @@ function Picker({ window, models, own, subagent, place }: { window: WindowState;
           <div className="shrink-0 px-3 pt-2.5"><p className={HEAD}><span className="text-muted-foreground">Thinking</span></p></div>
           <div ref={levels} role="radiogroup" aria-label="Thinking" onKeyDown={leveling} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pt-2.5 pb-1.5 max-sm:flex-row max-sm:flex-wrap">
             {model && now && thinks(now) ? now.levels.map(level => (
-              <button key={level} type="button" role="radio" aria-checked={level === model.thinking} tabIndex={level === model.thinking ? 0 : -1} onClick={() => void pick({ ...model, thinking: level }, true)}
+              <button key={level} type="button" role="radio" aria-checked={level === model.thinking} tabIndex={level === model.thinking ? 0 : -1} onClick={() => pick({ ...model, thinking: level }, true)}
                 className={cn(ROW, 'shrink-0 hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] max-sm:w-auto')}>
                 <span className="min-w-0 flex-1 truncate">{THINKING[level]}</span>{level === model.thinking && <CheckIcon className="size-3.5 shrink-0 text-muted-foreground" />}
               </button>
@@ -103,12 +96,31 @@ function Picker({ window, models, own, subagent, place }: { window: WindowState;
           </div>
         </div>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-border/70 border-t bg-muted/40 px-3 py-2 text-xs">
-        <Choice label="Whose model" name={`${id}-whose`} options={[[window.role === 'main' ? 'Main chat' : 'This window', 'own'], ['Subagents', 'subagents']]} value={whose} onChange={whose => { leveled.current = false; setWhose(whose); setMoved(undefined); setRefused(undefined); }} />
-        {refused ? <p role="alert" className="min-w-0 flex-1 text-error-foreground [overflow-wrap:anywhere]">{refused}</p>
-          : <p className="min-w-0 flex-1 truncate text-muted-foreground">{whose === 'subagents' ? 'The agents this profile\'s chats start' : window.role === 'main' ? 'Kept for this profile' : 'For this window only'}</p>}
-      </div>
+      <div onFocus={() => { leveled.current = false; }} className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-border/70 border-t bg-muted/40 px-3 py-2 text-xs">{children}</div>
     </div>
+  );
+}
+
+/** The composer's list. The switch under it says whose model it is: the window's own agent's (`own`), or that of the agents
+ * the profile's chats start (`subagent`), which pi-optchat keeps in the profile and is the judge of: what it refuses is said in
+ * its words, and one change is made at a time. What Pi refuses of the window's own is said there too. */
+function Picker({ window, models, own, subagent, place }: { window: WindowState; models?: Result<'models'>; own?: ModelChoice; subagent?: ModelChoice; place: Place }) {
+  const [whose, setWhose] = useState<'own' | 'subagents'>('own'), [refused, setRefused] = useState<string>(), [keeping, setKeeping] = useState(false), id = useId();
+  useEffect(() => { void app.readConfig(window.profile); }, [window.profile]);
+  const pick = async (choice: ModelChoice) => {
+    setRefused(undefined);
+    if (whose === 'own') return setRefused(await app.setModel(window.id, choice));
+    setKeeping(true);
+    setRefused(await app.configure(window.profile, 'subagent', choice));
+    setKeeping(false);
+  };
+  return (
+    <ModelList label="Model" models={models} model={whose === 'own' ? own : subagent} busy={keeping} scope={whose} onPick={choice => void pick(choice)}
+      style={place.below ? { top: place.at, maxHeight: place.room } : { bottom: place.at, maxHeight: place.room }} className={cn('absolute right-0 w-[min(34.5rem,100%)]', place.below ? 'origin-top-right' : 'origin-bottom-right')}>
+      <Choice label="Whose model" name={`${id}-whose`} options={[[window.role === 'main' ? 'Main chat' : 'This window', 'own'], ['Subagents', 'subagents']]} value={whose} onChange={whose => { setWhose(whose); setRefused(undefined); }} />
+      {refused ? <p role="alert" className="min-w-0 flex-1 text-error-foreground [overflow-wrap:anywhere]">{refused}</p>
+        : <p className="min-w-0 flex-1 truncate text-muted-foreground">{whose === 'subagents' ? 'The agents this profile\'s chats start' : window.role === 'main' ? 'Kept for this profile' : 'For this window only'}</p>}
+    </ModelList>
   );
 }
 

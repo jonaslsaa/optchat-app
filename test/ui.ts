@@ -104,6 +104,7 @@ mkdirSync(join(home, 'new'));
 // Another tool's history on a made-up Mac, and a profile with no messages to import it into.
 writeHistories(join(home, 'mac'), Date.now());
 const brought = createProfile(home, 'brought');
+createProfile(home, 'priced');
 
 let server: Awaited<ReturnType<typeof startServer>>, fresh: typeof server, browser: Browser;
 // What would have started your editor: nothing does here. The editors found are these, whatever this machine has.
@@ -388,6 +389,52 @@ test('an import runs from the Import page with the chat waiting under it, says w
   await page.getByRole('button', { name: 'Import history…' }).click();
   await page.getByRole('button', { name: 'Start import' }).waitFor();
   assert.equal(await page.getByRole('heading', { name: 'Imported into brought' }).count(), 0);
+});
+
+test('an import runs on a model picked for it beside the sources, says what it costs as it is picked, and the compactor stays', async () => {
+  const page = await open('priced'), chip = page.getByRole('button', { name: 'Import model' }), list = page.getByRole('dialog', { name: 'Import model' });
+  const words = page.locator('footer p[aria-live]'), sent: string[] = [];
+  // What the page asks of the server, from the start: the import is started with the model picked for it.
+  page.on('websocket', socket => socket.on('framesent', ({ payload }) => { if (typeof payload === 'string') sent.push(payload); }));
+  await page.reload();
+  await page.getByRole('textbox', { name: 'Message' }).waitFor();
+  await page.getByRole('button', { name: 'Open a profile' }).click();
+  await page.getByRole('button', { name: 'Import history…' }).click();
+  // Until another is picked, the import runs on the profile's compactor.
+  await chip.getByText('Claude Haiku 5.5').waitFor();
+  await page.getByRole('navigation', { name: 'Sources' }).getByText('Claude Code', { exact: true }).click();
+  await page.getByRole('checkbox', { name: 'All of ~/tmp/scratch' }).check();
+  await words.getByText(/^~\$[\d.]+(–\$[\d.]+)? with Claude Haiku 5\.5$|^under \$0\.10 with Claude Haiku 5\.5$/).waitFor();
+  // The composer's list, without whose model it is; a model with no price says how many summaries it writes.
+  await chip.click();
+  assert.equal(await focused(page), 'Search models');
+  assert.equal(await list.getByRole('radiogroup', { name: 'Whose model' }).count(), 0);
+  await page.keyboard.type('fable');
+  await page.keyboard.press('Enter');
+  await words.getByText(/^about [\d.k]+ summar(y|ies) with Claude Fable 5$/).waitFor();
+  // The pick went to its levels, and ← comes back to the typing.
+  await page.keyboard.press('ArrowLeft');
+  await list.getByRole('combobox', { name: 'Search models' }).fill('sonnet 5.5');
+  await page.keyboard.press('Enter');
+  await list.getByRole('radio', { name: 'High', exact: true }).click();
+  await words.getByText(/with Claude Sonnet 5\.5$/).waitFor();
+  // Esc closes the list and not the page, and gives the focus back to its button.
+  await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'detached' });
+  assert.equal(await focused(page), 'Import model');
+  await chip.getByText('Claude Sonnet 5.5').waitFor();
+  await page.getByText('For this import only, in place of the profile\'s compactor, Claude Haiku 5.5.').waitFor();
+  // It goes with the import, which pi-optchat keeps with it; the profile's compactor is as it was.
+  await page.getByRole('button', { name: 'Start import' }).click();
+  await page.getByRole('heading', { name: 'Importing into priced' }).waitFor();
+  const started = sent.map(frame => JSON.parse(frame)).find(frame => frame.method === 'importStart');
+  assert.deepEqual(started?.params.model, { provider: 'anthropic', model: 'claude-sonnet-5-5', thinking: 'high' });
+  const client = await connect(server.url);
+  try {
+    assert.deepEqual((await client.request('config', { profile: 'priced' })).compactor, { provider: 'anthropic', model: 'claude-haiku-5-5', thinking: 'off' });
+    await client.request('importControl', { profile: 'priced', action: 'pause' });
+    await client.request('importControl', { profile: 'priced', action: 'discard' });
+  } finally { client.close(); }
 });
 
 test('Esc in a question Pi asks answers no, and the run goes on with that', async () => {

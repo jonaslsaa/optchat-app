@@ -47,9 +47,13 @@ export type ModelChoice = Static<typeof ModelChoice>;
  * (`skill:<name>`). */
 export const Command = Type.Object({ name: Type.String(), description: Type.Optional(Type.String()), source: Type.Enum(['extension', 'prompt', 'skill']) });
 export type Command = Static<typeof Command>;
-/** A model Pi can use now, as Pi lists it: its `name`, and the `levels` it can think at (`off` alone for one that does not
- * reason). */
-export const Offered = Type.Object({ provider: Type.String(), id: Type.String(), name: Type.String(), levels: Type.Array(Thinking) });
+/** What a model costs, in dollars per million tokens, as Pi's catalog has it: of input that is new, of output (its thinking
+ * too), of input read from a cache and written to one. A provider of models that are free, or one Pi has no price of, says 0. */
+export const Price = Type.Object({ input: Type.Number(), output: Type.Number(), cacheRead: Type.Number(), cacheWrite: Type.Number() });
+export type Price = Static<typeof Price>;
+/** A model Pi can use now, as Pi lists it: its `name`, the `levels` it can think at (`off` alone for one that does not
+ * reason), and its `cost`, where Pi has one. */
+export const Offered = Type.Object({ provider: Type.String(), id: Type.String(), name: Type.String(), levels: Type.Array(Thinking), cost: Type.Optional(Price) });
 export type Offered = Static<typeof Offered>;
 /** A file or a folder (`dir`) a message can name with `@`, by its path under the folder the window runs in. */
 export const Mention = Type.Object({ path: Type.String(), dir: Type.Boolean() });
@@ -405,7 +409,7 @@ export const methods = {
   importPreview: method(Type.Object({ profile: Type.String(), picked: Picked }), Type.Unsafe<ImportPreview>(Type.Object({}))),
   /** Starts an import of the picked conversations in the Pi that has the profile open, which is started first if none has
    * (pi-optchat's `startImport`). Answers once it runs. Refused in pi-optchat's words. */
-  importStart: method(Type.Object({ profile: Type.String(), picked: Picked, mode: Type.Enum([...MODES]) }), Status),
+  importStart: method(Type.Object({ profile: Type.String(), picked: Picked, mode: Type.Enum([...MODES]), model: Type.Optional(ModelChoice) }), Status),
   /** Pauses, resumes or discards a profile's import (pi-optchat's `controlImport`). Resuming starts the profile's Pi if none has it. */
   importControl: method(Type.Object({ profile: Type.String(), action: Type.Enum([...ACTIONS]) }), Status),
   /** How a profile's import stands, from its files (pi-optchat's `readImport`): no Pi is needed. */

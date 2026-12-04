@@ -1182,6 +1182,19 @@ async function pictures(browser: Browser, control: Client) {
     await counted(into);
     await shot(into, '186-import-rebuild');
     await into.getByText('Append', { exact: true }).click();
+    // The model the import runs on, beside the sources: its list, and another model picked for this import alone, which the
+    // footer prices. Then the compactor again, for the shots after.
+    const model = into.getByRole('button', { name: 'Import model' }), list = into.getByRole('dialog', { name: 'Import model' });
+    await model.click();
+    await list.getByRole('option').first().waitFor();
+    await shot(into, '186a-import-model-list');
+    await list.getByRole('option', { name: 'Claude Haiku 5.5' }).click();
+    await into.keyboard.press('Escape');
+    await counted(into);
+    await shot(into, '186b-import-model-picked');
+    await model.click();
+    await list.getByRole('option', { name: 'Claude Sonnet 5.5' }).click();
+    await into.keyboard.press('Escape');
     await into.getByRole('button', { name: /warning/ }).click();
     await shot(into, '174-import-warnings');
     await into.getByRole('textbox', { name: 'Filter projects and conversations' }).fill('tide');
@@ -1190,6 +1203,10 @@ async function pictures(browser: Browser, control: Client) {
     const shade = await toImport('history', { dark: true });
     await pickSome(shade);
     await shot(shade, '176-import-picked-dark');
+    await shade.getByRole('button', { name: 'Import model' }).click();
+    await shade.getByRole('dialog', { name: 'Import model' }).getByRole('option').first().waitFor();
+    await shot(shade, '186c-import-model-list-dark');
+    await shade.keyboard.press('Escape');
     const thin = await toImport('history', { width: 420, height: 800 });
     await pickSome(thin);
     await shot(thin, '177-import-picked-narrow');

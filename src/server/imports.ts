@@ -101,11 +101,13 @@ export class Imports {
     }
     finally { if (this.previews.get(profile) === cut) this.previews.delete(profile); }
   }
-  async start({ profile, picked, mode }: Params<'importStart'>): Promise<Result<'importStart'>> {
+  /** Starts an import, on `model` when one is given in place of the profile's compactor: that is for this import alone, which
+   * pi-optchat keeps with it, so it resumes on the same model, and the profile's compactor stays as it was. */
+  async start({ profile, picked, mode, model }: Params<'importStart'>): Promise<Result<'importStart'>> {
     const conversations = await this.picked(picked), directory = profileDirectory(this.home, profile);
     await this.owned(profile);
     const chatgpt = conversations.some(c => c.source === 'chatgpt') && this.exported;
-    return startImport(directory, { conversations, mode, ...chatgpt && { chatgpt } });
+    return startImport(directory, { conversations, mode, ...chatgpt && { chatgpt }, ...model && { model } });
   }
   async control({ profile, action }: Params<'importControl'>): Promise<Result<'importControl'>> {
     // Resuming needs the Pi that runs it; discarding and pausing do not start one.

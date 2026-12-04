@@ -1,4 +1,6 @@
-import { SOURCES, type Found, type ImportPreview, type ImportStatus, type Params, type Result } from '../protocol.ts';
+import type { Thinking } from '../models.ts';
+import { SOURCES, type Found, type ImportPreview, type ImportStatus, type ModelChoice, type Offered, type Params, type Result } from '../protocol.ts';
+import { cost, dollars, written } from './cost.ts';
 import { MACHINE } from './keys.ts';
 import { short } from './usage.ts';
 
@@ -73,31 +75,38 @@ export function chosen(scans: Scans, sources: readonly Source[], range: Range, n
 }
 
 const count = (n: number) => n.toLocaleString('en-US');
-/** The footer's line: what is picked and what it brings, by pi-optchat's preview, and what the compactor would read for it.
- * pi-optchat says a summary reads about three times the text it summarizes (its docs/import.md, "Cost"). */
-export function summary(picks: number, preview: ImportPreview | undefined, mode: Mode, compactor: string) {
+/** The model an import runs on, as the footer says it: by its name, with what Pi lists of it (its price and its levels) when
+ * Pi lists it, and how hard it thinks. */
+export interface Through { name: string; model?: Offered; thinking: Thinking }
+/** What an import costs one way, in dollars (`cost.ts`), or for a model Pi has no price of, how many summaries it writes. */
+function costs(preview: ImportPreview, mode: Mode, through: Through) {
+  const range = cost(preview, mode, through.model, through.thinking), n = written(preview, mode);
+  return range ? dollars(range) : `about ${short(n)} ${n === 1 ? 'summary' : 'summaries'}`;
+}
+/** The footer's line: what is picked and what it brings, by pi-optchat's preview, and what the model would cost for it. */
+export function summary(picks: number, preview: ImportPreview | undefined, mode: Mode, through: Through) {
   if (!picks) return ['Nothing picked yet'];
   if (!preview) return [`${count(picks)} picked`, 'Counting…'];
   return [
     `${count(preview.conversations)} ${preview.conversations === 1 ? 'conversation' : 'conversations'}`,
     `${count(preview.added)} new ${preview.added === 1 ? 'message' : 'messages'}`,
     ...preview.skipped ? [`${count(preview.skipped)} already in memory`] : [],
-    ...preview.added ? [`about ${short(3 * preview[mode].tokens)} tokens through ${compactor}`] : [],
+    ...preview.added ? [`${costs(preview, mode, through)} with ${through.name}`] : [],
   ];
 }
-/** The two ways history joins a memory that has messages, each in one line with what it costs, from pi-optchat's estimate
- * for each. */
-export function modes(preview: ImportPreview): { mode: Mode; name: string; line: string }[] {
+/** The two ways history joins a memory that has messages, each in one line with what it costs. */
+export function modes(preview: ImportPreview, through: Through): { mode: Mode; name: string; line: string }[] {
   const { summaries } = preview.memory;
   return [
-    { mode: 'append', name: 'Append', line: `${summaries ? `Keeps its ${count(summaries)} ${summaries === 1 ? 'summary' : 'summaries'}` : 'Keeps the memory as it is'} and summarizes only what is new · about ${short(3 * preview.append.tokens)} tokens` },
-    { mode: 'rebuild', name: 'Rebuild from scratch', line: `Puts everything in order by when each conversation began and summarizes the whole memory again · about ${short(3 * preview.rebuild.tokens)} tokens` },
+    { mode: 'append', name: 'Append', line: `${summaries ? `Keeps its ${count(summaries)} ${summaries === 1 ? 'summary' : 'summaries'}` : 'Keeps the memory as it is'} and summarizes only what is new · ${costs(preview, 'append', through)}` },
+    { mode: 'rebuild', name: 'Rebuild from scratch', line: `Puts everything in order by when each conversation began and summarizes the whole memory again · ${costs(preview, 'rebuild', through)}` },
   ];
 }
 /** Whether to ask how the history joins the memory: only a profile that has messages has a choice. */
 export const asks = (preview: ImportPreview | undefined): preview is ImportPreview => (preview?.memory.messages ?? 0) > 0;
 
-export type Underway = Exclude<ImportStatus, { state: 'idle' }>;
+/** An import that is not idle, with the model it runs on when it was given one (pi-optchat says so from 0.12.10 on). */
+export type Underway = Exclude<ImportStatus, { state: 'idle' }> & { model?: ModelChoice };
 /** An import that is under way, paused or failed: what takes the profile's chat. */
 export const underway = (status: ImportStatus | undefined): Underway | undefined => status?.state === 'idle' ? undefined : status;
 /** How far an import is: the messages indexed of all the memory will have, as a share and in words. */

@@ -6,7 +6,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSy
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { answer, asset, clicked, newer, offered, relaunch, RELEASES, replaceable, updater, type Update } from '../src/desktop/update.ts';
+import { answer, asset, clicked, newer, offered, ownAppImage, relaunch, RELEASES, replaceable, updater, type Update } from '../src/desktop/update.ts';
 import type { Updating } from '../src/protocol.ts';
 import { temporaryHome } from './support.ts';
 
@@ -329,6 +329,17 @@ test('on Linux a download that is not an AppImage is never put in place, and an 
     assert.equal(replaceable(locked.bundle, 'linux'), true);
     assert.equal(replaceable(locked.folder, 'linux'), false, 'a folder is no AppImage');
   } finally { await github.close(); }
+});
+
+test('the AppImage this app is replaced as is the one that mounted it, never one an AppImage it was started from names', () => {
+  const folder = join(home, 'mounts'), ours = join(folder, 'ours'), editor = join(folder, 'editor'), program = join(ours, 'optchat');
+  mkdirSync(ours, { recursive: true }); mkdirSync(editor); mkdirSync(`${ours}-not`);
+  writeFileSync(program, '');
+  assert.equal(ownAppImage({ APPIMAGE: '/home/me/OptChat.AppImage', APPDIR: ours }, program), '/home/me/OptChat.AppImage');
+  // An unpacked OptChat started from the terminal of an editor that is an AppImage, which names the editor's.
+  assert.equal(ownAppImage({ APPIMAGE: '/home/me/Editor.AppImage', APPDIR: editor }, program), undefined);
+  assert.equal(ownAppImage({ APPIMAGE: '/home/me/Editor.AppImage', APPDIR: `${ours}-not` }, program), undefined, 'a folder whose name only begins as ours');
+  assert.equal(ownAppImage({ APPIMAGE: '/home/me/OptChat.AppImage' }, program), undefined);
 });
 
 test('an AppImage that restarts is started again only once the app has ended', async () => {

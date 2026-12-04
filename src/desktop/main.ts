@@ -11,7 +11,7 @@ import { loginEnvironment, merged } from './environment.ts';
 import { destination } from './links.ts';
 import { appMenu } from './menu.ts';
 import { quitter } from './quit.ts';
-import { answer, clicked, relaunch, updater, type System } from './update.ts';
+import { answer, clicked, ownAppImage, relaunch, updater, type System } from './update.ts';
 import { contextMenu, frame, overlay, placed, recovery } from './window.ts';
 
 /** The desktop app: a window around the same page the server serves to a browser, with the server in this process. It is built
@@ -28,9 +28,19 @@ if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform-h
 // One app at a time: a second one would only find every profile held by the first.
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  // What the AppImage's runtime said of the app is read first: a login shell may say otherwise.
+  const launched = { APPIMAGE: process.env.APPIMAGE, APPDIR: process.env.APPDIR };
   // Opened from the Finder, the app has launchd's environment, and opened from a Linux desktop often less than a terminal has.
   // Run from a terminal it has yours already, and what you typed stays.
   if (app.isPackaged) Object.assign(process.env, merged(process.env, await loginEnvironment()));
+  // The packaged app updates itself (update.ts): it looks soon after it opens and every four hours, downloads a newer
+  // release, and asks once. It never restarts on its own: a restart stops every Pi, as quitting does. What it is doing
+  // is said to the server, whose pages show it in their update button. On macOS the app is three folders above what runs:
+  // OptChat.app/Contents/MacOS/OptChat. On Linux it is the AppImage, which says where it is (`APPIMAGE`), when this app is
+  // the one it mounted (`ownAppImage`); an app that is no AppImage offers an update's page. Run from the checkout there is no
+  // app to replace and no updater, unless a test names an app of its own to stand for it (`OPTCHAT_APP_BUNDLE`, with the feed
+  // in `OPTCHAT_APP_UPDATES`). A restart starts the same app again, and on Linux a replaced one too (`relaunch`).
+  const bundle = !app.isPackaged ? process.env.OPTCHAT_APP_BUNDLE : system === 'darwin' ? resolve(process.execPath, '../../..') : ownAppImage(launched, process.execPath);
   let updates: ReturnType<typeof updater> | undefined;
   /** Looks for an update because you asked, and answers whatever it finds: an update is said as at any other look. */
   let check: (() => void) | undefined;
@@ -140,13 +150,6 @@ else {
     // The window closed, the app is still in the Dock, and a click on it there opens the window again.
     app.on('activate', () => { if (!current() && !leaving) open(); });
     app.on('second-instance', front);
-    // The packaged app updates itself (update.ts): it looks soon after it opens and every four hours, downloads a newer
-    // release, and asks once. It never restarts on its own: a restart stops every Pi, as quitting does. What it is doing
-    // is said to the server, whose pages show it in their update button. On macOS the app is three folders above what runs:
-    // OptChat.app/Contents/MacOS/OptChat. On Linux it is the AppImage, which says where it is (`APPIMAGE`); an app that is
-    // no AppImage offers an update's page. Run from the checkout there is no app to replace and no updater, unless a test
-    // names an app of its own to stand for it (`OPTCHAT_APP_BUNDLE`, with the feed in `OPTCHAT_APP_UPDATES`).
-    const bundle = !app.isPackaged ? process.env.OPTCHAT_APP_BUNDLE : system === 'darwin' ? resolve(process.execPath, '../../..') : process.env.APPIMAGE;
     if (system && (app.isPackaged || bundle)) {
       const offer = (message: string, detail: string, yes: string) => ask({ type: 'info', message, detail, buttons: [yes, 'Later'], defaultId: 0, cancelId: 1 });
       updates = updater({
@@ -157,7 +160,7 @@ else {
           // not asked about a second time: this was the question.
           if (await offer(`OptChat ${version} is ready`, `${now}A restart stops every chat and its agents, as quitting does. Later, it is installed when you quit.`, 'Restart')) {
             sure = true;
-            if (process.platform === 'linux' && process.env.APPIMAGE) restart = true; else app.relaunch();
+            if (system === 'linux') restart = true; else app.relaunch();
             app.quit();
           }
         },
@@ -196,6 +199,6 @@ else {
   // with this app, so on Linux the AppImage is started by `relaunch` (update.ts) once this app has ended.
   app.on('quit', () => {
     updates?.install();
-    if (restart && process.env.APPIMAGE) relaunch(process.env.APPIMAGE);
+    if (restart && bundle) relaunch(bundle);
   });
 }

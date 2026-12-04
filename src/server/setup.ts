@@ -130,7 +130,8 @@ function run({ command, args }: Launch, more: readonly string[], { cwd, timeout,
 /** Why Pi cannot be installed here, if it cannot: there is no npm, or the Node.js on the PATH is older than Pi runs on (`node`,
  * its version, if there is one), as the one a Linux distribution installs often is. Said with what to do instead. */
 export function unrunnable(npm: boolean, node: string | undefined): string | undefined {
-  const get = 'Install it from nodejs.org or with nvm, then check again.';
+  // The app reads your shell's PATH as it starts, so a Node.js installed or picked since is seen once it is started again.
+  const get = 'Install it from nodejs.org or with nvm, then quit and open OptChat again.';
   if (!npm || !node) return `Not installed. Pi needs Node.js ${MINIMUM_NODE.replace(/\.0$/, '')} or newer with npm, and none was found on this machine. ${get}`;
   if (older(node, MINIMUM_NODE)) return `Not installed. Pi needs Node.js ${MINIMUM_NODE.replace(/\.0$/, '')} or newer, and this machine has ${node}. ${get.replace('it', 'a newer one')}`;
 }
@@ -262,13 +263,9 @@ export class Setup {
     if (!found) throw new Error('Install Pi first.');
     return [found, [need.state === 'missing' ? 'install' : 'update', OPTCHAT]];
   }
-  /** The Node.js `npm` runs on: npm's command itself where that is Node running npm's script (args), else the one beside it, as
-   * Node.js installs the two, else the PATH's, which npm's own script asks for. */
-  private node(npm: string) {
-    if (this.options.npm.args.length) return npm;
-    const beside = join(dirname(npm), 'node');
-    return runs(beside) ? beside : where('node');
-  }
+  /** The Node.js npm and Pi run on: the PATH's, which both ask for (`#!/usr/bin/env node`), whatever is beside npm; or npm's
+   * command itself where that is Node running npm's script (`args`). */
+  private node() { const { command, args } = this.options.npm; return where(args.length ? command : 'node'); }
   /** The npm that installs Pi into the app's folder, by its whole path, and what it is told to install there. */
   private npm() { const { npm } = this.options; return { ...npm, command: where(npm.command) ?? npm.command }; }
   private into(range: string) { return ['install', '--prefix', join(this.options.app, 'pi'), '--ignore-scripts', '--no-audit', '--no-fund', `${PI_PACKAGE}@${range}`]; }
@@ -388,8 +385,10 @@ export class Setup {
     const found = await this.find(), unknown = { state: 'unknown' as const };
     if (!found) {
       // The app installs Pi with npm: with no npm, or a Node.js too old for Pi, it says so in place of an Install that fails.
-      const npm = where(this.options.npm.command), node = npm && this.node(npm);
-      const version = node && /v?(\d+\.\d+\.\d+)/.exec((await this.ask({ command: node, args: [] }, ['--version'], 10_000)).output)?.[1];
+      const npm = where(this.options.npm.command), node = npm && this.node();
+      // A Node.js that does not run to its end (a version manager's shim with no version picked) is none.
+      const said = node ? await this.ask({ command: node, args: [] }, ['--version'], 10_000) : undefined;
+      const version = said?.code === 0 ? /v?(\d+\.\d+\.\d+)/.exec(said.output)?.[1] : undefined;
       const why = unrunnable(npm !== undefined, version);
       return { state: { pi: { state: 'missing', ...why ? { message: why } : { installable: true, message: 'Not installed. The app can install it into its own folder, where it changes nothing else on this machine.' } }, optchat: unknown, login: { ...unknown, providers: [] } } };
     }

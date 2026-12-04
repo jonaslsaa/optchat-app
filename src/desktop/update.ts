@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { accessSync, chmodSync, closeSync, constants, createWriteStream, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { accessSync, chmodSync, closeSync, constants, createWriteStream, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { Type, type Static } from 'typebox';
@@ -63,6 +63,16 @@ export async function latest(feed: string, current: string, system: System): Pro
   return response.ok ? offered(await response.json(), current, process.arch, system) : undefined;
 }
 
+/** The AppImage this app runs from: the one `APPIMAGE` names, once `APPDIR`, where the AppImage's runtime mounted it, holds
+ * the program that runs. Both are passed down to whatever an AppImage starts, so an OptChat started from the terminal of an
+ * editor that is an AppImage has the editor's, which it must never replace. */
+export function ownAppImage({ APPIMAGE, APPDIR }: NodeJS.ProcessEnv, executable: string): string | undefined {
+  if (!APPIMAGE || !APPDIR) return undefined;
+  try {
+    const inside = relative(realpathSync(APPDIR), realpathSync(executable));
+    return inside && !inside.startsWith('..') && !isAbsolute(inside) ? APPIMAGE : undefined;
+  } catch { return undefined; }
+}
 /** The folder beside the app an update is made ready in, and the app it replaced is left in: on the app's own disk, so the two
  * change places by name alone. */
 const beside = (bundle: string) => join(dirname(bundle), '.OptChat-update');

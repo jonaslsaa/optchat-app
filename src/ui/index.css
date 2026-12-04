@@ -121,9 +121,10 @@
   --panel-width: 26rem;
   /* How much room the window's buttons take in the desktop app: macOS's three at the left, and on Linux those drawn over the
    * page's top right corner, where the window says how much of its top row is the page's (`env(titlebar-area-*)`, as T3 Code
-   * reads it). */
+   * reads it, with 0.75rem more so the row's last button is not up against them). */
   --window-buttons: 6rem;
-  --window-controls: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  --window-overlay: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  --window-controls: calc(var(--window-overlay) + 0.75rem);
   --glass-blur: 12px;
   --glass-opacity: 80%;
   --glass-saturation: 1.14;

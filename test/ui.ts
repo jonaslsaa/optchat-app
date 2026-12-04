@@ -3213,7 +3213,7 @@ test('New Profile…: the menu and the list of profiles open a dialog that makes
       await welcome.getByRole('textbox', { name: 'Profile name' }).fill('first');
       await welcome.keyboard.press('Enter');
       const empty = welcome.getByRole('dialog', { name: 'Bring your history' });
-      await empty.getByText('No history from Claude Code, Codex or Pi was found on this Mac.').waitFor();
+      await empty.getByText(/No history from Claude Code, Codex or Pi was found on this /).waitFor();
       assert.deepEqual([await empty.getByText(/kept what you did/).count(), await empty.getByRole('checkbox').count(), await focused(welcome), await theme.count()], [0, 0, 'Bring a ChatGPT export…', 0]);
       // ⌘, opens no page under the dialog: started empty, the new chat is what is there.
       await welcome.keyboard.press('ControlOrMeta+Comma');

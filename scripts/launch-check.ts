@@ -7,11 +7,12 @@ import { _electron, type ElectronApplication } from 'playwright-core';
 /** Opens a packaged app as you would, in a home of its own with nothing in it, and checks it gets as far as its first page: a
  * build that packs fine can still not start (a module left out, a server that will not listen). On Linux it also checks what
  * only a real window tells: that the window's buttons are over the page's top right, which the page leaves room for. The
- * release workflow runs it on the unpacked AppImage under Xvfb, as T3 Code's `scripts/smoke-desktop-app.ts` does, and keeps a
- * picture of the page and of the whole screen. It is for a machine with no OptChat open: on macOS Chromium keeps its folder
- * in your real home whatever `HOME` says, so it would find that app running and quit.
+ * release workflow runs it on the AppImage itself under Xvfb, unpacked by its runtime (`APPIMAGE_EXTRACT_AND_RUN`, where
+ * FUSE is not to be had), so the AppImage's own start runs: its `AppRun` adds `--no-sandbox` where Chromium's sandbox is not
+ * allowed, as on Ubuntu 24.04. After T3 Code's `scripts/smoke-desktop-app.ts`. It keeps a picture of the page and of the whole
+ * screen. Chromium's folder and Pi's are throwaway ones too, so an OptChat that is open is never found or touched.
  *
- *   node scripts/launch-check.ts <the app's executable> [<folder for the pictures>] */
+ *   node scripts/launch-check.ts <the app's executable, or its AppImage> [<folder for the pictures>] */
 const [executable, pictures = 'launch-check'] = process.argv.slice(2);
 if (!executable) throw new Error('Usage: node scripts/launch-check.ts <executable> [<folder for the pictures>]');
 const home = mkdtempSync(join(tmpdir(), 'optchat-launch-')), out = resolve(pictures), timeout = 60_000;
@@ -20,11 +21,12 @@ let step = 'starting the app', app: ElectronApplication | undefined;
 try {
   app = await _electron.launch({
     executablePath: resolve(executable),
-    // A CI runner allows none of the user namespaces Chromium's sandbox is made of.
-    args: ['--no-sandbox'],
-    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), OPTCHAT_HOME: join(home, '.optchat'), OPTCHAT_APP_HOME: join(home, '.optchat-app') },
+    args: [`--user-data-dir=${join(home, 'chromium')}`],
+    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), OPTCHAT_HOME: join(home, '.optchat'), OPTCHAT_APP_HOME: join(home, '.optchat-app'), PI_CODING_AGENT_DIR: join(home, '.pi') },
     timeout,
   });
+  // What the app was started with, and where it found its AppImage: an AppImage's `AppRun` adds `--no-sandbox` where it must.
+  console.log('The app:', JSON.stringify(await app.evaluate(() => ({ argv: process.argv.slice(1), appImage: process.env.APPIMAGE, appDir: process.env.APPDIR, executable: process.execPath }))));
   step = 'waiting for its window';
   const page = await app.firstWindow({ timeout });
   step = 'waiting for the first run\'s page';

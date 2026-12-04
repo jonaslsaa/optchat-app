@@ -81,12 +81,16 @@ jobs:
           cd release && "./OptChat-$version-linux-x86_64.AppImage" --appimage-extract > /dev/null
           test -x squashfs-root/optchat
           if find squashfs-root -not -type l -perm /022 | grep .; then echo "::error::Files anyone may write to."; exit 1; fi
-      # A build can pack fine and still not open. The unpacked x64 one is opened in Xvfb's screen as far as its first page, and
-      # its window's buttons are looked for over the page (scripts/launch-check.ts), with a picture of each kept.
+      # A build can pack fine and still not open. The x64 AppImage is opened in Xvfb's screen as far as its first page, by its
+      # own runtime and AppRun (unpacked by the runtime, so FUSE is not needed), and its window's buttons are looked for
+      # over the page (scripts/launch-check.ts), with a picture of each kept.
       - name: It opens
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
-          sudo apt-get install -y xvfb imagemagick
-          xvfb-run -a -s '-screen 0 1280x800x24' node scripts/launch-check.ts release/squashfs-root/optchat launch-check
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick
+          version="$(node -p "require('./package.json').version")"
+          xvfb-run -a -s '-screen 0 1280x800x24' node scripts/launch-check.ts "release/OptChat-$version-linux-x86_64.AppImage" launch-check
       - uses: actions/upload-artifact@v7
         if: always()
         with:

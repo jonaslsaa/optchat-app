@@ -92,15 +92,16 @@ One AppImage runs on Ubuntu 22.04 and later and on most other distributions. Thi
 
 ```sh
 arch=$(uname -m | sed 's/aarch64/arm64/')
-url=$(curl -fsSL https://api.github.com/repos/jonaslsaa/optchat-app/releases/latest | grep -o "https://[^\"]*-linux-$arch\.AppImage")
-mkdir -p ~/.local/bin ~/.local/share/applications ~/.local/share/icons
-curl -fL "$url" -o ~/.local/bin/OptChat.AppImage && chmod +x ~/.local/bin/OptChat.AppImage
-curl -fsSL https://raw.githubusercontent.com/jonaslsaa/optchat-app/main/build/icon.png -o ~/.local/share/icons/optchat.png
-printf '[Desktop Entry]\nType=Application\nName=OptChat\nExec=%s\nIcon=%s\nCategories=Development;\nStartupWMClass=optchat\n' \
-  ~/.local/bin/OptChat.AppImage ~/.local/share/icons/optchat.png > ~/.local/share/applications/optchat.desktop
+url=$(curl -fsSL https://api.github.com/repos/jonaslsaa/optchat-app/releases/latest | grep -o "https://[^\"]*-linux-$arch\.AppImage" | head -n1)
+app=~/.local/bin/OptChat.AppImage icon=~/.local/share/icons/optchat.png
+mkdir -p ~/.local/bin ~/.local/share/applications ~/.local/share/icons &&
+  curl -fL "$url" -o "$app.download" && chmod +x "$app.download" && mv -f "$app.download" "$app" &&
+  curl -fsSL https://raw.githubusercontent.com/jonaslsaa/optchat-app/main/build/icon.png -o "$icon" &&
+  printf '[Desktop Entry]\nType=Application\nName=OptChat\nExec="%s"\nIcon=%s\nCategories=Development;\nStartupWMClass=optchat\n' \
+    "$app" "$icon" > ~/.local/share/applications/optchat.desktop
 ```
 
-Or [download the AppImage](https://github.com/jonaslsaa/optchat-app/releases/latest) for your machine (`x86_64` or `arm64`, as `uname -m` says), make it executable and run it. Kept in a folder of yours, it updates itself.
+Or [download the AppImage](https://github.com/jonaslsaa/optchat-app/releases/latest) for your machine (`x86_64` or `arm64`, as `uname -m` says), make it executable and run it. Kept in a folder of yours, it updates itself. On Ubuntu 24.04 it may run without Chromium's process sandbox, which Ubuntu allows only to apps it has a security profile for.
 
 The first run sets up the rest: Pi, pi-optchat and your model login. It needs Node.js 22.19 or newer. After that OptChat keeps itself up to date: a new version downloads in the background, and it asks before it restarts.
 

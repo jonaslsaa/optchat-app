@@ -169,16 +169,16 @@ try {
 
 /** The desktop app's window on Linux, as far as Chrome can stand in for it: a Linux machine (Ctrl, "the computer"), the shell's
  * marks (its buttons at the right), the room Electron's window controls overlay leaves them (`env(titlebar-area-*)`, which
- * Chrome has not: 138px), and the buttons drawn where GNOME draws them, which the page never sees. */
+ * Chrome has not: 113px, as Electron leaves on Ubuntu), and the buttons drawn where GNOME draws them, which the page never sees. */
 function linuxWindow() {
   Object.defineProperty(navigator, 'platform', { get: () => 'Linux x86_64' });
   addEventListener('DOMContentLoaded', () => {
     const root = document.documentElement;
     Object.assign(root.dataset, { shell: 'windowed', buttons: 'end' });
-    root.style.setProperty('--window-controls', '138px');
+    root.style.setProperty('--window-overlay', '113px');
     const buttons = document.createElement('div');
     buttons.setAttribute('aria-hidden', 'true');
-    buttons.style.cssText = 'position:fixed;top:0;right:0;z-index:2147483647;display:flex;gap:10px;align-items:center;justify-content:center;width:138px;height:52px;pointer-events:none;color:light-dark(#1f2937,#f8fafc);font:600 13px system-ui';
+    buttons.style.cssText = 'position:fixed;top:0;right:0;z-index:2147483647;display:flex;gap:8px;align-items:center;justify-content:center;width:113px;height:52px;pointer-events:none;color:light-dark(#1f2937,#f8fafc);font:600 13px system-ui';
     for (const glyph of ['–', '□', '✕']) { const button = document.createElement('span'); button.textContent = glyph; button.style.cssText = 'display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:light-dark(rgb(0 0 0/8%),rgb(255 255 255/12%))'; buttons.append(button); }
     document.body.append(buttons);
   });
@@ -505,7 +505,7 @@ async function pictures(browser: Browser, control: Client) {
   await shot(desks, '40-desktop-window-tabs-narrow');
   // The desktop app's settings have what only it can do: keeping the Mac awake. A browser's do not show it (15-settings).
   await desk.getByRole('button', { name: 'Settings' }).click();
-  await desk.getByRole('switch', { name: 'Keep the Mac awake while agents work', checked: true }).waitFor();
+  await desk.getByRole('switch', { name: /^Keep the (Mac|computer) awake while agents work$/, checked: true }).waitFor();
   await shot(desk, '40b-desktop-settings');
   // On Linux the window's buttons are over the top row's right end, and the row that is at the top there leaves them their
   // room: the chat's, the panel's beside it, the profile tabs, the settings'. Its left end has none to leave.
@@ -1274,7 +1274,7 @@ async function pictures(browser: Browser, control: Client) {
       const welcome = await open([], { at: nothing.page, ready: 'Profile name' });
       await welcome.getByRole('textbox', { name: 'Profile name' }).fill('work');
       await welcome.keyboard.press('Enter');
-      await welcome.getByRole('dialog', { name: 'Bring your history' }).getByText(/was found on this Mac/).waitFor();
+      await welcome.getByRole('dialog', { name: 'Bring your history' }).getByText(/No history from Claude Code, Codex or Pi was found on this /).waitFor();
       await shot(welcome, '193-first-profile-nothing-found');
       await welcome.context().close();
     } finally { await nothing.close(); }

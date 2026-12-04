@@ -47,8 +47,8 @@ linux:
   icon: build/icon.png
   category: Development
   synopsis: One chat per profile for pi-optchat, with its memory, windows and agents visible.
-  # The launcher a dock matches the window to: the app names itself `optchat.desktop` (main.ts), which is its window class
-  # on X11 and its app id on Wayland.
+  # The launcher a dock matches the window to: the app names itself `optchat.desktop` (`desktopName` in package.json), which
+  # is its window class on X11 and its app id on Wayland.
   desktop:
     entry:
       StartupWMClass: optchat

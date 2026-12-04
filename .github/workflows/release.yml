@@ -85,7 +85,7 @@ jobs:
       # its window's buttons are looked for over the page (scripts/launch-check.ts), with a picture of each kept.
       - name: It opens
         run: |
-          sudo apt-get install -y xvfb
+          sudo apt-get install -y xvfb imagemagick
           xvfb-run -a -s '-screen 0 1280x800x24' node scripts/launch-check.ts release/squashfs-root/optchat launch-check
       - uses: actions/upload-artifact@v7
         if: always()

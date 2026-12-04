@@ -29,6 +29,8 @@ try {
   const page = await app.firstWindow({ timeout });
   step = 'waiting for the first run\'s page';
   await page.getByRole('textbox', { name: 'Profile name' }).waitFor({ timeout });
+  // Once what comes onto the page has come in (`enter`, 150 ms) and the setup has been looked at.
+  await page.waitForTimeout(2000);
   await page.screenshot({ path: join(out, 'page.png') });
   if (process.platform === 'linux') {
     step = 'looking at the window\'s buttons';

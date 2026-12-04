@@ -85,10 +85,12 @@ jobs:
       # own runtime and AppRun (unpacked by the runtime, so FUSE is not needed), and its window's buttons are looked for
       # over the page (scripts/launch-check.ts), with a picture of each kept.
       - name: It opens
+        # An apt mirror that hangs fails the step in minutes, not in the job's six hours.
+        timeout-minutes: 10
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick
+          sudo apt-get -o Acquire::Retries=3 update && sudo apt-get install -y --no-install-recommends xvfb imagemagick
           version="$(node -p "require('./package.json').version")"
           xvfb-run -a -s '-screen 0 1280x800x24' node scripts/launch-check.ts "release/OptChat-$version-linux-x86_64.AppImage" launch-check
       - uses: actions/upload-artifact@v7

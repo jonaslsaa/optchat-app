@@ -131,6 +131,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     resumeAgents: async ({ profile }) => { await windows.owned(profile); await current(profile); await agents.resume(profile); return {}; },
     restart: async ({ profile }) => { await windows.restart(profile); return {}; },
     profiles: () => profiles.list(), createProfile: params => profiles.create(params), history: params => profiles.history(params), view: params => profiles.view(params), zoom: params => profiles.zoom(params), original: params => profiles.original(params), search: params => profiles.search(params),
+    refs: async params => ({ lines: params.lines.length ? await profiles.spans(params) : [], runs: params.runs.length ? agents.titles(params) : [] }),
     windows: () => windows.list(), open: params => windows.open(params), prompt: params => windows.prompt(params), dequeue: params => windows.dequeue(params), abort: params => windows.abort(params),
     complete: params => windows.complete(params), close: params => windows.close(params), rename: params => windows.rename(params), records: params => windows.records(params),
     command: params => windows.command(params), answer: params => windows.answer(params), commands: params => windows.commands(params), models: params => windows.models(params), setModel: params => windows.setModel(params),

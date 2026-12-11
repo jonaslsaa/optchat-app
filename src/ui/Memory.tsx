@@ -4,11 +4,11 @@ import type { Hit, Line, Message, WindowState } from '../protocol.ts';
 import { CiteButton, CiteSelection, type CiteAnchor } from './Cite.tsx';
 import { whole, type Cite, type Place } from './cite.ts';
 import { escapes, label } from './keys.ts';
-import { called, isOpen, key, leaf, listed, polled, printed, reports, since, size, tagged, WHO, type Kind, type Search, type Tree } from './memory.ts';
+import { asks, called, isOpen, key, leaf, listed, polled, printed, reports, since, size, spawned, started, tagged, WHO, type Kind, type Search, type Tree } from './memory.ts';
 import { ReportRow } from './Reports.tsx';
-import { NoteRow, ReplyRow, StepRow, toolIcon, UserRow } from './Rows.tsx';
+import { InLog, NoteRow, ReplyRow, StepRow, toolIcon, useNames, UserRow } from './Rows.tsx';
 import { app } from './store.ts';
-import { logged, parts } from './transcript.ts';
+import { logged, parts, type Names } from './transcript.ts';
 import { Button, cn, Spinner } from './ui.tsx';
 
 /** The memory view: the lines the agent reads its memory as, each opening into the two it was made from, down to the message
@@ -33,7 +33,7 @@ const kilobytes = (bytes: number) => Math.round(bytes / 1000).toLocaleString();
 const Original = memo(function Original({ messages, profile }: { messages: Message[]; profile: string }) {
   const drawn = useMemo(() => parts(logged(messages)), [messages]), show = useCallback((at: Place) => void app.find(profile, at.id, at.n), [profile]);
   return drawn.map(part => part.type === 'user' ? <UserRow key={part.key} part={part} profile={profile} onPlace={show} />
-    : part.type === 'work' ? <ReportRow key={part.key} part={part} />
+    : part.type === 'work' ? <ReportRow key={part.key} part={part} profile={profile} />
     : part.type === 'note' ? <NoteRow key={part.key} part={part} />
     : part.type !== 'reply' ? null
     : part.answer ? <ReplyRow key={part.key} part={part} latest profile={profile} />
@@ -58,32 +58,38 @@ const Tag = ({ kind }: { kind: Kind }) => {
   const Icon = ICON[kind];
   return <span role="img" aria-label={WHO[kind]} title={WHO[kind]} className={cn('me-[3px] inline-flex select-none align-[-2px]', kind === 'user' ? 'text-primary' : 'text-muted-foreground/70')}><Icon className="size-[13px]" /></span>;
 };
-/** A message as its line says it: the icon and the name of who said it, and its words, cut at two lines but for yours. */
-function message(kind: Kind | undefined, text: string): { Icon: LucideIcon; label?: string; className: string; words: ReactNode } {
+/** A message as its line says it: the icon and the name of who said it, and its words, cut at two lines but for yours. What a
+ * call or a report names by number is said in words (`names`), and the number is in the tooltip. */
+function message(kind: Kind | undefined, text: string, names: Names, line: Line): { Icon: LucideIcon; label?: string; className: string; words: ReactNode } {
   if (kind === 'tool') {
-    const { name, verb, folder, subject } = called(text);
+    const { name, verb, folder, subject, hint } = called(text, names, { id: line.id, date: line.from });
     return { Icon: toolIcon(name), label: WHO.tool, className: 'line-clamp-2 text-muted-foreground', words: verb === undefined ? <Coded text={text} />
-      : <><span className="text-foreground/85">{verb}</span> {folder && <span className="select-none">{folder} › </span>}<span className={cn(name === 'bash' && 'font-mono text-[0.9em]')}>{subject}</span></> };
+      : <><span className="text-foreground/85">{verb}</span> {folder && <span className="select-none">{folder} › </span>}<span title={hint} className={cn(name === 'bash' && 'font-mono text-[0.9em]')}>{subject}</span></> };
   }
   if (kind === 'echo') {
-    const { name, text: output } = printed(text);
-    return { Icon: ICON.echo, label: name ? `Result of ${name}` : WHO.echo, className: 'line-clamp-2 text-[13px] text-muted-foreground', words: <Coded text={output} /> };
+    const result = printed(text), { name, text: output } = result, agents = started(result);
+    return { Icon: ICON.echo, label: name ? `Result of ${name}` : WHO.echo, className: 'line-clamp-2 text-[13px] text-muted-foreground',
+      words: agents ? <span title={agents.runs.join(', ')}>{spawned(agents, names)}</span> : <Coded text={output} /> };
   }
-  // Each report by its title and agent, and the words between them not selected with the agent.
-  if (kind === 'work') return { Icon: ICON.work, label: WHO.work, className: 'line-clamp-2', words: reports(text).map(({ agent, title, running, text: body }, at) => <Fragment key={at}>
-    {at > 0 && ' '}{title && <span className="font-medium">{title}</span>}{agent && <span className="select-none text-muted-foreground">{title && ' · '}{agent}{running && ' · still running'}</span>}{agent && ' '}<Coded text={body} /></Fragment>) };
+  // Each report by its agent's name (its number in the tooltip), and whether it still ran, not selected with its words.
+  if (kind === 'work') return { Icon: ICON.work, label: WHO.work, className: 'line-clamp-2', words: reports(text).map(({ agent, title, running, text: body }, at) => {
+    const name = title ?? (agent && names.run?.(agent));
+    return <Fragment key={at}>
+      {at > 0 && ' '}{agent && <span title={agent} className={cn(name ? 'font-medium' : 'select-none text-muted-foreground')}>{name ?? 'An agent'}</span>}<span className="select-none text-muted-foreground">{running && ' · still running'}{agent && ' · '}</span><Coded text={body} />
+    </Fragment>;
+  }) };
   return { Icon: kind ? ICON[kind] : MessageSquareIcon, label: kind && WHO[kind], className: kind === 'user' ? 'whitespace-pre-wrap font-medium' : 'line-clamp-2', words: <Coded text={text} /> };
 }
 /** What a line says, and in front of it who said it, or how many messages it holds. What a summary or a message says is shown
  * without pi-optchat's tags (`user:`), which are its icons: the words left can be selected and cited as they are. */
-function said(line: Line): { kind?: Kind; label?: string; gutter: ReactNode; text: ReactNode } {
+function said(line: Line, names: Names): { kind?: Kind; label?: string; gutter: ReactNode; text: ReactNode } {
   const words = 'block text-sm leading-relaxed [overflow-wrap:anywhere]';
   if (line.text === undefined) return { gutter: <ClockIcon className="size-3.5" />, text: <span className="block select-none text-muted-foreground text-sm italic">Not summarized yet.</span> };
   if (line.n > 1) return {
     gutter: <span title={`${line.n.toLocaleString()} messages`} className="mt-0.5 h-4.5 min-w-6.5 rounded-[5px] border border-border bg-accent px-1 text-center font-semibold text-[10.5px] text-muted-foreground tabular-nums leading-4 dark:bg-white/5">{size(line.n)}</span>,
     text: <span data-cite={key(line)} className={cn(words, 'whitespace-pre-wrap')}>{tagged(line.text).map((piece, at) => 'kind' in piece ? <Tag key={at} kind={piece.kind} /> : <Coded key={at} text={piece.text} />)}</span>,
   };
-  const { kind, text } = leaf(line), { Icon, label, className, words: shown } = message(kind, text);
+  const { kind, text } = leaf(line), { Icon, label, className, words: shown } = message(kind, text, names, line);
   return { kind, label, gutter: <Icon className="size-3.5" />, text: <span data-cite={key(line)} className={cn(words, className)}>{shown}</span> };
 }
 /** One line, and under it what it opens into. Its words can be selected, so it is no `button`, and is one to the keys. Who
@@ -98,7 +104,7 @@ function TreeLine({ tree, line, profile, heading, onCite }: { tree: Tree; line: 
     if (there && asked.current) for (const shown of [under.current, under.current?.previousElementSibling]) shown?.scrollIntoView({ block: 'nearest' });
     if (there || !open) asked.current = false;
   }, [there, open]);
-  const { kind, label, gutter, text } = said(line), imported = line.n === 1 ? leaf(line).imported : undefined;
+  const { kind, label, gutter, text } = said(line, useNames(profile, asks(line))), imported = line.n === 1 ? leaf(line).imported : undefined;
   return (
     // A result right after a call is tucked under it.
     <div data-kind={kind} className={cn(kind === 'echo' && '[[data-kind=tool]+&]:-mt-[3px]')}>
@@ -242,12 +248,13 @@ export const MemoryView = memo(function MemoryView({ tree, profile, window, puls
       {results && answer && <Results answer={answer} profile={profile} onCite={onCite} />}
       <div ref={scroller} hidden={results} onKeyDown={keys} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain px-3 sm:px-5">
         <div ref={content} className="relative mx-auto w-full min-w-0 max-w-(--chat-content-max-width) pt-2 pb-6">
-          {view?.lines.map((line, at) => (
+          {/* Its messages are the log's, by their numbers. */}
+          <InLog value>{view?.lines.map((line, at) => (
             <div key={line.id}>
               {days[at] !== days[at - 1] && <h3 className="px-1.5 pt-5 pb-1.5 font-medium text-2xs text-muted-foreground uppercase tracking-wider">{days[at]}</h3>}
               <TreeLine tree={tree} line={line} profile={profile} heading={days[at]} onCite={onCite} />
             </div>
-          ))}
+          ))}</InLog>
           {/* Every message here is in the log, so what is selected in one is cited with its place. */}
           {onCite && <CiteSelection content={content} logged={Infinity} onCite={onCite} />}
         </div>

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { cite, citing, whole } from '../src/ui/cite.ts';
 import type { Message, PiRecord } from '../src/protocol.ts';
-import { act, apply, chat, closed, failure, idle, logged, merged, news, paced, parts, plainly, quiet, quoting, recalled, reported, replay, spoken, stopped, thinking, thoughtLine, took, without, worked, LAG, type Item, type PiMessage, type Tool } from '../src/ui/transcript.ts';
+import { act, apply, chat, closed, failure, idle, logged, lookedBack, merged, news, paced, parts, plainly, quiet, quoting, recalled, reported, replay, spoken, stopped, thinking, thoughtLine, took, wanted, without, worked, LAG, type Item, type Names, type PiMessage, type Tool } from '../src/ui/transcript.ts';
 
 const T = Date.UTC(2026, 0, 1), at = (seconds: number) => new Date(T + seconds * 1000).toISOString();
 const user = (seconds: number, text: string): PiMessage => ({ role: 'user', timestamp: T + seconds * 1000, content: [{ type: 'text', text }] });
@@ -107,14 +107,14 @@ test('the chat is drawn in parts: your message with its images, a report by its 
       key: 5, type: 'reply', from: at(2), to: at(5), stopped: false, answer: { text: 'One failed.', said: [items[10]] },
       steps: [
         { key: 5, type: 'talk', text: 'On it.' },
-        { key: 6, type: 'tool', name: 'bash', args: { command: 'one' }, call: 'c1', output: 'first', failed: false },
-        { key: 7, type: 'tool', name: 'bash', args: { command: 'two' }, call: 'c2', output: 'Error: no such file', failed: true },
+        { key: 6, type: 'tool', name: 'bash', args: { command: 'one' }, call: 'c1', output: 'first', failed: false, date: at(2) },
+        { key: 7, type: 'tool', name: 'bash', args: { command: 'two' }, call: 'c2', output: 'Error: no such file', failed: true, date: at(2) },
       ],
     },
     { key: 11, type: 'user', date: at(6), text: 'and again', skills: [], cites: [], images: [] },
     {
       key: 12, type: 'reply', from: at(7), to: at(7), stopped: true,
-      steps: [{ key: 12, type: 'tool', name: 'bash', args: { command: 'three' }, call: 'c3', failed: false }, { key: 13, type: 'fault', text: 'Agent aborted: No further details' }],
+      steps: [{ key: 12, type: 'tool', name: 'bash', args: { command: 'three' }, call: 'c3', failed: false, date: at(7) }, { key: 13, type: 'fault', text: 'Agent aborted: No further details' }],
     },
   ]);
 });
@@ -129,7 +129,7 @@ test('a tool call shows the pictures its result has, live or from the log, witho
   assert.partialDeepStrictEqual(tool(kept), { output: 'Read image file [image/png]', images: ['0123456789abcdef'] });
   // An agent's chat leaves its images out (agents.ts): there is nothing to draw.
   const named = spoken([reply(1, read), { role: 'toolResult', timestamp: T + 2000, toolName: 'read', content: [text('Read image file [image/png]'), { type: 'image' }] }]);
-  assert.deepEqual(tool(named), { key: 0, type: 'tool', name: 'read', args: { path: 'shot.png' }, call: 'c1', output: 'Read image file [image/png]', failed: false });
+  assert.deepEqual(tool(named), { key: 0, type: 'tool', name: 'read', args: { path: 'shot.png' }, call: 'c1', output: 'Read image file [image/png]', failed: false, date: at(1) });
 });
 
 test('while a reply streams only its own part is made again, so the chat above it is not drawn again', () => {
@@ -248,9 +248,51 @@ test('a tool call is said in words: what it did or is doing, and to what', () =>
   assert.deepEqual(act(call('spawn', { tasks: [{ title: 'Why it flakes', task: 'Look.' }] }, 'Started: 1a2b3c4d.'), false), { verb: 'Started an agent:', subject: 'Why it flakes', detail: [{ text: 'Why it flakes\nLook.' }] });
   assert.partialDeepStrictEqual(act(call('spawn', { tasks: [{ title: 'One', task: '…' }, { title: 'Two', task: '…' }] }), true), { verb: 'Starting 2 agents:', subject: 'One, Two' });
   // OptChat's own tools are said in words too. A tool the app does not know goes by its name.
-  assert.deepEqual(act(call('zoom', { n: 4, id: 128 }, '…'), false), { verb: 'Looked back at', subject: '128+4', detail: [] });
-  assert.deepEqual(act(call('tell', { message: 'Stop there.', id: '1a2b3c4d' }, 'Sent.'), false), { verb: 'Told', subject: '1a2b3c4d', detail: [{ text: 'Stop there.' }] });
+  assert.deepEqual(act(call('zoom', { n: 4, id: 128 }, '…'), false), { verb: 'Looked back', subject: 'in memory', detail: [], hint: '128+4' });
+  assert.deepEqual(act(call('tell', { message: 'Stop there.', id: '1a2b3c4d' }, 'Sent.'), false), { verb: 'Told', subject: 'an agent', detail: [{ text: 'Stop there.' }], hint: '1a2b3c4d' });
   assert.deepEqual(act(call('fetch', { url: 'https://pi.dev' }, '…'), false), { verb: 'fetch', subject: 'https://pi.dev', detail: [] });
+});
+
+test('a look back is said by how far it went, and an agent by its name, with what the call named by number as the hint', () => {
+  // Dates in the local time zone, as the page counts days.
+  const local = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).toISOString(), now = Date.parse(local(9, 15));
+  const zoom = (key: number, args: Record<string, unknown>, running = false): Tool => ({ key, type: 'tool', name: 'zoom', args, failed: false, date: local(9, 14), ...!running && { output: '…' } });
+  const names = (spans: Record<string, [from: string, to: string]>, logged = true): Names => ({ logged, now, run: id => ({ ce3d516d: 'How T3 Code reconnects', 12345678: 'Numbered' })[id], span: ({ id, n }) => { const [from, to] = spans[`${id}+${n}`] ?? []; return from ? { from, to } : undefined; } });
+  // A few messages back in the main chat, counted from the call; further back, or where the chat is not the log, by the time.
+  const near = names({ '100+1': [local(9, 13, 58), local(9, 13, 58)], '90+2': [local(9, 13, 40), local(9, 13, 41)] });
+  assert.deepEqual(act(zoom(108, { id: 100 }), false, near), { verb: 'Looked back', subject: '8 messages', detail: [], hint: '100+1' });
+  assert.equal(act(zoom(101, { id: '100' }), true, near).subject, '1 message');
+  assert.equal(act(zoom(120, { id: 90, n: 2 }), false, near).subject, '19 minutes');
+  assert.equal(act(zoom(108, { id: 100 }), false, { ...near, logged: false }).subject, '2 minutes');
+  // The day, as you would say it now, and the date past two weeks.
+  const days = names({ '1+1': [local(9, 8), local(9, 8)], '2+1': [local(8, 22), local(8, 22)], '3+1': [local(6, 9), local(6, 9)], '4+1': [local(1, 9), local(1, 9)], '5+4': [local(2, 9), local(4, 18)] });
+  assert.deepEqual([1, 2, 3, 4].map(id => act(zoom(500, { id }), false, days).subject), ['to earlier today', 'to yesterday', 'to 3 days ago', 'to last week']);
+  assert.equal(lookedBack({ from: local(9, 8), to: local(9, 8) }, Date.parse(local(9, 8, 20)), now), '20 minutes');
+  assert.equal(lookedBack({ from: new Date(2026, 9, 23, 9).toISOString(), to: new Date(2026, 9, 23, 9).toISOString() }, undefined, now, 'en-US'), 'to Oct 23');
+  assert.equal(lookedBack({ from: new Date(2025, 9, 23, 9).toISOString(), to: new Date(2025, 9, 23, 9).toISOString() }, undefined, now, 'en-US'), 'to Oct 23, 2025');
+  // A stretch over days is the days, whenever the call was.
+  assert.equal(lookedBack({ from: local(2, 9), to: local(4, 18) }, Date.parse(local(4, 18, 5)), now, 'en-US'), 'to Dec 2\u2009–\u20094');
+  // Not looked up yet, or not in the memory: said without it, the number in the hint.
+  assert.deepEqual(act(zoom(500, { id: 7, n: 8 }, true), true, days), { verb: 'Looking back', subject: 'in memory', detail: [], hint: '7+8' });
+  // A subagent's chat by the agent's name: eight digits are a run's id, as pi-optchat reads them.
+  assert.deepEqual(act(zoom(500, { id: 'ce3d516d' }), false, days), { verb: 'Looked at agent', subject: '“How T3 Code reconnects”', detail: [], hint: 'ce3d516d' });
+  assert.deepEqual(act(zoom(500, { id: '12345678' }, true), true, days), { verb: 'Looking at agent', subject: '“Numbered”', detail: [], hint: '12345678' });
+  assert.deepEqual(act(zoom(500, { id: '0badf00d' }), false, days), { verb: 'Looked at', subject: 'an agent\'s chat', detail: [], hint: '0badf00d' });
+  // An agent told by its id alone, wherever the id is among the arguments, and none while the call streams in without it.
+  const tell = (args: Record<string, unknown>) => act({ ...zoom(500, args, true), name: 'tell' }, true, days);
+  assert.deepEqual(tell({ message: 'Go on.', id: 'ce3d516d' }), { verb: 'Telling', subject: '“How T3 Code reconnects”', detail: [{ text: 'Go on.' }], hint: 'ce3d516d' });
+  assert.deepEqual(tell({ message: 'Go o' }), { verb: 'Telling', subject: 'an agent', detail: [{ text: 'Go o' }] });
+  // A line that holds more than a day is said by its days, though its last message is close.
+  const year = names({ '0+1024': [new Date(2026, 0, 2, 9).toISOString(), local(9, 13, 50)] });
+  assert.equal(act(zoom(1024, { id: 0, n: 1024 }), false, year).subject, `to ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).formatRange(new Date(2026, 0, 2, 9), new Date(2026, 11, 9))}`);
+  // What is no line of a log is none, and asks nothing; a date that is none says nothing.
+  for (const args of [{ id: -1 }, { id: 1.5 }, { id: 3, n: 0 }, { id: '9007199254740993' }, { id: 3, n: 'x' }]) assert.deepEqual(wanted(zoom(0, args)), { lines: [], runs: [] });
+  assert.equal(lookedBack({ from: 'never', to: 'never' }, undefined, now), 'in memory');
+  // What is looked up for it.
+  assert.deepEqual(wanted(zoom(0, { id: '42', n: 2 })), { lines: [{ id: 42, n: 2 }], runs: [] });
+  assert.deepEqual(wanted(zoom(0, { id: 'ce3d516d' })), { lines: [], runs: ['ce3d516d'] });
+  assert.deepEqual(wanted({ name: 'tell', args: { id: 'a41f09c2', message: 'Hi.' } }), { lines: [], runs: ['a41f09c2'] });
+  assert.deepEqual(wanted({ name: 'bash', args: { command: 'ls' } }), { lines: [], runs: [] });
 });
 
 test('an opened tool call shows what its line does not say, and no JSON for a call the app knows', () => {

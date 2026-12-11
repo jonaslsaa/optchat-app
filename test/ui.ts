@@ -34,10 +34,12 @@ for (const name of ['bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory'
 }
 seed(createProfile(home, 'diffs'), CHANGES.length, Date.now(), CHANGES);
 // A chat with agents of its own, and the agents a connected window of it starts when asked to "delegate".
-const delegating = createProfile(home, 'window-agents');
-seed(delegating, TEAM.length, Date.now(), TEAM);
-agents(delegating, Date.now());
-windowAgents(delegating, Date.now());
+for (const name of ['window-agents', 'window-conversations']) {
+  const delegating = createProfile(home, name);
+  seed(delegating, TEAM.length, Date.now(), TEAM);
+  agents(delegating, Date.now());
+  windowAgents(delegating, Date.now());
+}
 writeFileSync(join(home, 'fake-pi.json'), JSON.stringify({ replies: { delegate: DELEGATED } }));
 process.env.FAKE_PI_SCRIPT = join(home, 'fake-pi.json');
 // A connected window whose handoff the main chat's Pi writes in the background, as after a restart.
@@ -1038,6 +1040,33 @@ test('a connected window has its own agents: the line over the composer, the lin
   await windows.getByText('Find out why the alert fires; delegate it').click();
   await mine.getByRole('button', { name: 'Read the alert rule' }).waitFor();
   assert.equal(await mine.getByText('Draft the release notes').count(), 0);
+});
+
+test('a connected window\'s next conversation has a panel of its own: an agent left open in the one before it is not there', async () => {
+  const page = await open('window-conversations'), mine = page.getByLabel('Agents', { exact: true }).last(), main = page.getByRole('main');
+  const windows = page.getByRole('navigation', { name: 'Windows' }), button = main.getByRole('button', { name: 'Agents', exact: true });
+  await page.getByRole('button', { name: 'New window' }).click();
+  await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+  await page.getByRole('textbox', { name: 'Message' }).fill('Find out why the alert fires; delegate it');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Report: Read the alert rule' }).click();
+  await mine.getByRole('heading', { name: 'Read the alert rule' }).waitFor();
+  // Completed, the main chat is shown; the window, on its shelf, still has that conversation, and its panel as it was left.
+  await main.getByRole('button', { name: 'Complete', exact: true }).click();
+  const shelf = windows.getByRole('button', { name: /^Completed \d+$/ });
+  await shelf.click();
+  await windows.getByText('Find out why the alert fires; delegate it').click();
+  await main.getByText('Completed', { exact: true }).waitFor();
+  await mine.getByRole('heading', { name: 'Read the alert rule' }).waitFor();
+  // The next message begins another conversation, a run of its own with no agents yet: its panel is closed, and opened it has none.
+  await page.getByRole('textbox', { name: 'Message' }).fill('Something else now');
+  await page.keyboard.press('Enter');
+  await main.getByText('Connected window', { exact: true }).waitFor();
+  await button.and(page.locator('[aria-pressed=false]')).waitFor();
+  assert.equal(await page.locator('aside[aria-label="Agents"]').count(), 0);
+  await button.click();
+  await mine.getByText('Nothing yet. The agents this window starts are listed here.').waitFor();
+  assert.deepEqual([await mine.getByRole('heading', { name: 'Read the alert rule' }).count(), await mine.getByRole('button', { name: /Read the alert rule/ }).count()], [0, 0]);
 });
 
 test('a handoff the main chat\'s Pi writes in the background is on the window\'s line and the sidebar\'s Handing off shelf, mid-turn too, until it is done', async () => {

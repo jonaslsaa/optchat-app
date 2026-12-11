@@ -101,8 +101,10 @@ const profile = process.argv[process.argv.indexOf('--optchat-profile') + 1], joi
 const write = (record: object) => process.stdout.write(`${JSON.stringify(record)}\n`);
 let noticed = 0;
 const status = (statusKey: string, statusText: string) => write({ type: 'extension_ui_request', id: statusKey, method: 'setStatus', statusKey, statusText });
-/** pi-optchat's role. `after`: when the conversation before this one was handed off, which it says from the next message on. */
-const role = (completed = false, after?: number) => status('optchat.role', JSON.stringify(joins ? { role: 'window', profile, id: 'w1', connected: true, completed, ...after !== undefined && { after } } : { role: 'owner', profile }));
+/** pi-optchat's role. `after`: when the conversation before this one was handed off, which it says from the next message on.
+ * A window's `id` is its conversation's run: `w1`, and a new one for each conversation after a handoff. */
+let conversation = 1;
+const role = (completed = false, after?: number) => status('optchat.role', JSON.stringify(joins ? { role: 'window', profile, id: `w${conversation}`, connected: true, completed, ...after !== undefined && { after } } : { role: 'owner', profile }));
 
 type Image = { type: 'image'; data: string; mimeType: string };
 export type Content = { type: 'text'; text: string } | Image | { type: 'thinking'; thinking: string } | { type: 'toolCall'; id: string; name: string; arguments: Record<string, unknown> };
@@ -291,7 +293,7 @@ const commands: Record<string, (command: Record<string, unknown>) => unknown> = 
       if (!text.startsWith('/')) write({ type: 'extension_ui_request', id: `notice-${++noticed}`, method: 'notify', message: 'This profile has an import in progress. Use /optchat import to resume or discard it, or switch profiles.', notifyType: 'info' });
       return { disposition: 'handled' };
     }
-    if (completed) role(completed = false, after = marked); // The next message begins a new conversation, and pi-optchat says so, and from when, before the run.
+    if (completed) { conversation++; role(completed = false, after = marked); } // The next message begins a new conversation, a run of its own, and pi-optchat says so, and from when, before the run.
     if (text.includes('hold Complete')) holds = true;
     if (text.includes('crash')) { process.stderr.write('out of memory\n'); process.exit(3); }
     if (running) { (streamingBehavior === 'followUp' ? followUp : steering).push(expanded(text)); write({ type: 'queue_update', steering, followUp }); return { disposition: 'queued' }; }

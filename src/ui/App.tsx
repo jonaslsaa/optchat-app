@@ -59,11 +59,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   // The main chat as the agent reads its memory, in the chat's place. A message sent from there is answered in the chat.
   const [remembering, setMemory] = useState(false), toChat = useCallback(() => setMemory(false), []);
   const windows = state.windows.filter(window => window.profile === profile);
-  const window = windows.find(w => w.id === state.selected[profile]) ?? windows.find(w => w.id === mainOf(profile)), shownId = window?.id ?? '';
-  // What the panel beside each window shows, while it is open there: `agent` is the agent whose chat is open in it.
-  const [panels, setPanels] = useState<Record<string, Shown | undefined>>({}), panel = panels[shownId];
-  const setPanel = useCallback((shown?: Shown) => setPanels(panels => ({ ...panels, [shownId]: shown })), [shownId]);
-  const openAgent = useCallback((agent?: string) => setPanel({ agent }), [setPanel]);
+  const window = windows.find(w => w.id === state.selected[profile]) ?? windows.find(w => w.id === mainOf(profile));
   // What the sidebar shows, and in its order what ⌥ and a digit pick.
   const list = shelved(windows, state.shelves, window?.id ?? '', state.agents[profile]?.handing), ids = list.rows.map(window => window.id).join(' ');
   const live = (window && state.live[window.id]) ?? NOTHING, log = state.logs[profile], session = window && state.sessions[window.id];
@@ -72,6 +68,12 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   // Whose agents this chat has: the profile's, beside the main chat; a connected window's own, by its conversation (its
   // subagents run in the main chat's Pi with it as their parent), once it has one. A window with none yet has no panel.
   const parent = own ? window.agent : undefined, delegates = !own || parent !== undefined;
+  // What the panel beside each window shows, while it is open there: `agent` is the agent whose chat is open in it. A connected
+  // window's next conversation (after Complete, or a new Pi) has agents of its own, so it is kept by conversation too.
+  const shown = listOf(window?.id ?? '', parent);
+  const [panels, setPanels] = useState<Record<string, Shown | undefined>>({}), panel = panels[shown];
+  const setPanel = useCallback((open?: Shown) => setPanels(panels => ({ ...panels, [shown]: open })), [shown]);
+  const openAgent = useCallback((agent?: string) => setPanel({ agent }), [setPanel]);
   // What the update button has to say, which keeps it in the top row while the sidebar is closed.
   const heard = updates(state);
   const since = window?.since, run = useMemo(() => current({ since }, live.messages), [since, live.messages]);
@@ -126,7 +128,8 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const handing = own ? undefined : state.agents[profile]?.handing, owner = windows.find(({ id }) => id === mainOf(profile));
   const owns = owner?.status === 'stopped' ? undefined : owner && state.live[owner.id]?.status.optchat, outside = owner?.outside !== undefined;
   useAgents(profile, { closed: own || !panel, pulse: `${pulse} ${owns}`, busy: handingOff(owns, state.agents[profile]) || polled(own ? [] : agents ?? [], outside) || !own && agentsWork, connected: state.connection === 'open' });
-  useAgents(profile, { under: parent, closed: own && parent !== undefined && !panel, pulse, busy: polled(agents ?? [], outside), connected: state.connection === 'open' });
+  // A connected window's own chat says when its agents start and report, so only one of them at work has it read again and again.
+  useAgents(profile, { under: parent, closed: own && parent !== undefined && !panel, pulse, busy: polled(agents ?? [], window?.outside !== undefined), connected: state.connection === 'open' });
   if (!window) return <p className="m-auto text-muted-foreground text-sm">Opening {profileName(state, profile)}…</p>;
   const more = !own && log && log.entries.length > 0 && log.entries[0].i > 0;
   // Nothing has been said here, as far as is known: a window that may have a conversation waits for it rather than say so.
@@ -183,7 +186,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
           {fresh && !memory && <div className="flex-[1.6]" />}
         </KnownSkills>
       </main>
-      {panel && delegates && <Panel key={window.id} state={state} profile={profile} under={parent} shown={panel} pulse={pulse} turn={turn} outside={window.outside !== undefined} chat={agentChat} onShow={setPanel} />}
+      {panel && delegates && <Panel key={shown} state={state} profile={profile} under={parent} shown={panel} pulse={pulse} turn={turn} outside={window.outside !== undefined} chat={agentChat} onShow={setPanel} />}
     </div></InWindow>
   );
 }

@@ -271,7 +271,7 @@ test('a connected window starts the profile\'s owner first, joins it, and Comple
   await assert.rejects(request('prompt', { window: window.id, text: 'crash' }));
   let gone = (await request('windows', {})).windows[0];
   while (gone.status !== 'stopped') { await sleep(10); gone = (await request('windows', {})).windows[0]; }
-  assert.deepEqual([gone.since, gone.agent], [after.since, 'w1']);
+  assert.deepEqual([gone.since, gone.agent], [after.since, 'w2']); // The new conversation is a run of its own.
   await request('close', { window: window.id });
   assert.equal((await status('closed')).window.id, window.id);
   assert.deepEqual((await windows()).map(w => w.id), ['work/main']);

@@ -20,12 +20,15 @@
     "test:live": "node --test test/live.ts",
     "test:ui": "node --test --test-timeout=120000 test/ui.ts",
     "screenshots": "node scripts/screenshots.ts",
-    "build:desktop": "vite build && vite build -c vite.desktop.config.ts",
+    "build:desktop": "vite build && vite build -c vite.desktop.config.ts && vite build -c vite.preload.config.ts",
     "desktop": "npm run build:desktop && electron .",
     "dist": "npm run build:desktop && electron-builder --publish never",
     "dmg:art": "sips -s format png -z 432 640 build/background.svg --out build/background.png && sips -s format png -z 864 1280 build/background.svg --out build/background@2x.png"
   },
   "dependencies": {
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/react": "^3.35.2",
     "katex": "^0.19.1",
     "lucide-react": "^1.72.0",
     "pi-optchat": "^0.12.11",

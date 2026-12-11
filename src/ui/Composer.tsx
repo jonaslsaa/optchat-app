@@ -1,17 +1,20 @@
 import { CircleAlertIcon, CornerUpRightIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, QuoteIcon, XIcon } from 'lucide-react';
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import type { PiRecord, WindowState } from '../protocol.ts';
 import { anchorOf, CiteCommentPopover, CiteGroup, useMarks, type CiteAnchor } from './Cite.tsx';
 import { called, cited, citing, commented, inlined, joined, paired, yours, type Cite } from './cite.ts';
 import { useCommands, useMentions, useSkills } from './Commands.tsx';
-import { address, image, KINDS, sorted } from './images.ts';
+import { skillsOf } from './commands.ts';
+import { dropped } from './drop.ts';
+import { address, image, KINDS } from './images.ts';
 import { escapes, label, matches, useHeld, useShortcuts } from './keys.ts';
 import { Model } from './Model.tsx';
 import { app, type State } from './store.ts';
 import { failure, news, recalled, type Item, type Live, type Notice } from './transcript.ts';
 import { Button, cn, Kbd, Spinner } from './ui.tsx';
 import { Picture } from './Picture.tsx';
+import { Prompt, type PromptBox } from './Prompt.tsx';
 import { Skills, Typed } from './Skill.tsx';
 
 /** A question from Pi or one of its extensions (`extension_ui_request`): a choice, a yes or no, or a line of text. Esc in it
@@ -112,8 +115,9 @@ export function SendButton({ steer, queue = false, ...props }: { steer: boolean;
  * work. ↑ in an empty box brings back what you said last in the `chat`, and ↑ and ↓ go on through it (`recalled`), from the
  * first and the last line of what is in the box. Beside the button that
  * sends is the model the agent runs on, which is picked there. The look is T3 Code's composer
- * (MIT, see THIRD_PARTY_NOTICES.md), over a plain textarea. What the message cites (`ref.cite` adds to it) stands over the
- * box as chips, as its images do, and is sent in front of what is typed (`citing`). */
+ * (MIT, see THIRD_PARTY_NOTICES.md), over a box of plain text where the skills and files a message names are chips (`Prompt`).
+ * What the message cites (`ref.cite` adds to it) stands over the box as chips, as its images do, and is sent in front of what
+ * is typed (`citing`). */
 export function Composer({ state, window, live, chat, onSend, ref }: { state: State; window: WindowState; live: Live; chat: readonly Item[]; onSend?: () => void; ref?: Ref<{ cite: (cite: Cite, anchor?: CiteAnchor) => void; closeComment: () => void }> }) {
   // The message as it would be sent: what is typed, under what it cites. The box holds the one, and the chips are the other.
   const [draft, setDraft] = useState(() => app.draft(window.id)), [sending, setSending] = useState(false), { cites, text } = useMemo(() => cited(draft), [draft]);
@@ -138,31 +142,32 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     setEditing({ index, anchor, fresh: false, above: false });
   });
   const images = state.attached[window.id] ?? [], [refused, setRefused] = useState<string>(), [reading, setReading] = useState(0);
-  const area = useRef<HTMLTextAreaElement>(null), chips = useRef<HTMLUListElement>(null), picker = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null), [caret, setCaret] = useState(0);
+  const area = useRef<PromptBox>(null), chips = useRef<HTMLUListElement>(null), picker = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null), [caret, setCaret] = useState(0);
   const running = window.status === 'running', queued = [...live.queued.steering, ...live.queued.followUp];
   // ⌘ or Ctrl down while it runs: the button, as ⌘↵, queues the message for after the run.
   const queueing = useHeld(event => event.metaKey || event.ctrlKey) && running;
   // It is kept as it is typed (`app.draft`): while you look at another window, and when the page is opened again.
   const keep = (message: string) => { setDraft(message); app.keep(window.id, message); }, change = (typed: string) => keep(citing(cites, typed));
   const attached = () => app.state.attached[window.id] ?? [];
-  /** Files that were pasted, dropped or chosen go with the message as images; one that cannot says why, and the rest still do.
-   * Nothing is sent while one is being read, so a message never leaves without the image that was given first. */
+  /** Files that were pasted, dropped or chosen go with the message as images, and others are named in it where the caret is,
+   * as `@path` (in the desktop app, which knows their paths); one that can be neither says why, and the rest still go. Nothing
+   * is sent while an image is being read, so a message never leaves without the image that was given first. */
   const add = async (files: Iterable<File>) => {
-    const { taken, refused } = sorted(files, attached());
+    const { taken, refused, paths } = dropped(files, attached(), window.cwd, globalThis.optchat?.pathOf);
+    if (paths.length) area.current?.insert(paths.map(path => ({ kind: 'file', path })));
     setRefused(refused.join(' ') || undefined); setReading(count => count + 1);
     const added = await Promise.all(taken.map(image)).finally(() => setReading(count => count - 1));
     app.attach(window.id, [...attached(), ...added]);
   };
   useEffect(() => area.current?.focus(), [window.id]);
   // An `@` where the caret is lists files, and the list of commands is then shut.
-  const mentions = useMentions(window, text, caret, (typed, at) => { change(typed); setCaret(at); }, area, root);
+  const mentions = useMentions(window, text, caret, area, root);
   // A message that cites begins with what it cites, which is no command to Pi: a `/` is then a letter, and lists nothing.
   const commands = useCommands(state, window, cites.length || mentions.active ? '' : text, change, area, root);
   // A `/` further on, or in a message that cites, lists the skills, which can be named anywhere in it.
-  const skills = useSkills(state, window, text, caret, commands, mentions.active, (typed, at) => { change(typed); setCaret(at); }, area, root);
-  // A text the box is given (↑, a message sent back) has the caret where the box puts it, at its end: an `@` or a `/` is read
-  // there, and not where the caret was in the text before. After the lists above have put it where a pick leaves it.
-  useLayoutEffect(() => { if (area.current) setCaret(area.current.selectionStart); }, [text]);
+  const skills = useSkills(state, window, text, caret, commands, mentions.active, area, root);
+  // The skills the window's Pi lists, which are chips where the message names them.
+  const known = state.commands[window.id], named = useMemo(() => skillsOf(known ?? []).map(skill => skill.name), [known]);
   // What was cited in the chat or in the memory view is one more chip, and opens its comment popover. Words selected are right
   // where the Cite button was, marked, so the popover opens there, under them. A thing cited whole by its button (a message, a
   // line of the memory) has nothing marked to point at, and that button is small and far from the box: its popover opens over
@@ -183,6 +188,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     },
   }));
   const empty = !text.trim() && !images.length && !cites.length;
+  const placeholder = running ? 'Steer the agent, or queue a message for later' : window.role === 'main' ? 'Message the main chat' : window.completed ? 'A message starts a new connected window' : 'Message this window';
 
   const send = async (later: boolean, override?: string) => {
     const message = override ?? citing(cites, text.trim()).trim();
@@ -221,7 +227,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     if (!waiting.length) return;
     keep(joined([...waiting, app.draft(window.id)]));
     // The caret is at the end, once the box holds it: also where only its citations changed, which leave the text as it was.
-    requestAnimationFrame(() => area.current?.setSelectionRange(area.current.value.length, area.current.value.length));
+    requestAnimationFrame(() => area.current?.place(Infinity));
   };
   // One Esc only arms the stop, and says so under the box: a stray press must not end a run, and a few did. A second Esc while
   // it is armed stops the run; on its own it lets go after a few seconds, when the run ends or another window is shown. The
@@ -298,29 +304,28 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
           {refused && <p role="alert" className="px-4 pt-3 text-error-foreground text-xs">{refused}</p>}
           <div ref={root} className="relative px-4 pt-3.5 pb-2">
             {commands.menu}{mentions.menu}{skills.menu}
-            <textarea
-              ref={area} value={text} rows={1} aria-label="Message" {...mentions.active ? mentions.field : skills.open ? skills.field : commands.field}
-              placeholder={running ? 'Steer the agent, or queue a message for later' : window.role === 'main' ? 'Message the main chat' : window.completed ? 'A message starts a new connected window' : 'Message this window'}
-              onChange={event => { change(event.target.value); setCaret(event.target.selectionStart); }}
-              onSelect={event => setCaret(event.currentTarget.selectionStart)}
-              // A file that was copied is attached, and its name, which Finder copies with it, is not typed. Copied cells are
-              // text, a table and a picture of them: there the text is what is pasted.
-              onPaste={event => { const { files, types } = event.clipboardData; if (files.length && !(types.includes('text/plain') && types.includes('text/html'))) { event.preventDefault(); void add(files); } }}
-              onKeyDown={event => {
+            {!text && <p aria-hidden className="pointer-events-none absolute inset-x-4 top-3.5 truncate text-placeholder text-sm leading-relaxed">{placeholder}</p>}
+            <Prompt
+              ref={area} value={text} skills={named}
+              attributes={{ 'aria-label': 'Message', 'aria-placeholder': placeholder, ...mentions.active ? mentions.field : skills.open ? skills.field : commands.field }}
+              className="block max-h-52 min-h-[2lh] w-full overflow-y-auto bg-transparent text-foreground text-sm leading-relaxed focus:outline-none"
+              onChange={(typed, at) => { change(typed); setCaret(at); }}
+              onCaret={setCaret}
+              onFiles={files => void add(files)}
+              onKey={event => {
                 // The list a `/` or an `@` opens gets its keys first: the arrows, Tab and Enter.
                 if (mentions.keyed(event) || commands.keyed(event) || skills.keyed(event)) return;
                 // Backspace in an empty box takes the last citation off, as it would the letter before the caret.
                 if (event.key === 'Backspace' && !text && cites.length) { event.preventDefault(); unmark(cites.length - 1); keep(citing(cites.slice(0, -1), '')); return; }
                 // ⌥↑ takes the messages still waiting back into the box, to be edited and sent again; the run goes on.
-                if (queued.length && matches(event, 'alt+arrowup') && !event.nativeEvent.isComposing) { event.preventDefault(); void takeBack('dequeue'); return; }
-                if (event.shiftKey || event.altKey || event.nativeEvent.isComposing) return;
-                if (event.key === 'Enter') { event.preventDefault(); void send(event.metaKey || event.ctrlKey); }
+                if (queued.length && matches(event, 'alt+arrowup') && !event.isComposing) { event.preventDefault(); void takeBack('dequeue'); return; }
+                if (event.shiftKey || event.altKey || event.isComposing) return;
+                if (event.key === 'Enter') { event.preventDefault(); void send(event.metaKey || event.ctrlKey); return; }
                 // ↑ on the first line and ↓ on the last go through what you said; on a line between, they move in the text.
-                const up = event.key === 'ArrowUp', { selectionStart, selectionEnd } = event.currentTarget, edge = !(up ? text.slice(0, selectionStart) : text.slice(selectionEnd)).includes('\n');
+                const up = event.key === 'ArrowUp', { start, end } = area.current?.selection() ?? { start: 0, end: 0 }, edge = !(up ? text.slice(0, start) : text.slice(end)).includes('\n');
                 const past = (up || event.key === 'ArrowDown') && edge && !event.metaKey && !event.ctrlKey ? recalled(chat, draft, up) : undefined;
                 if (past !== undefined) { event.preventDefault(); keep(past); }
               }}
-              className="field-sizing-content block max-h-52 min-h-[2lh] w-full resize-none overflow-y-auto bg-transparent text-foreground text-sm leading-relaxed placeholder:text-placeholder focus:outline-none"
             />
           </div>
           <div className="flex min-w-0 items-center gap-2 px-2 pb-2">

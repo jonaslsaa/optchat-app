@@ -1,10 +1,11 @@
 import { BoxIcon, FileIcon, FolderIcon } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Command, Mention, WindowState } from '../protocol.ts';
 import { asked, matching, named, naming, offered, skilling, skillsOf, SOURCES } from './commands.ts';
 import { mention, mentioned } from './mentions.ts';
 import { useOverlay } from './keys.ts';
 import { app, type State } from './store.ts';
+import type { PromptBox } from './Prompt.tsx';
 import { Options, stepped } from './ui.tsx';
 
 /** The list a `/` at the start of a message opens over the composer: the prompt templates, skills and commands the window's
@@ -12,9 +13,9 @@ import { Options, stepped } from './ui.tsx';
  * the list, Tab or Enter puts the command in the message for what follows it, and Enter sends a command typed out in full; while Pi
  * is still asked for the list, Enter waits.
  * Esc closes the list and nothing else (`useOverlay`), until the message is no command any more. It is the model picker's
- * list and keys (`Options`). `root` goes round the textarea, which the list lies over (a click on anything else closes it: the model beside it, say), `field` on the textarea, and `keyed` gets its keys
+ * list and keys (`Options`). `root` goes round the box, which the list lies over (a click on anything else closes it: the model beside it, say), `field` on the box, and `keyed` gets its keys
  * first and says whether the list took one. */
-export function useCommands(state: State, window: WindowState, text: string, change: (text: string) => void, area: RefObject<HTMLTextAreaElement | null>, root: RefObject<HTMLDivElement | null>) {
+export function useCommands(state: State, window: WindowState, text: string, change: (text: string) => void, area: RefObject<PromptBox | null>, root: RefObject<HTMLDivElement | null>) {
   const typed = asked(text), known = state.commands[window.id], id = useId();
   const [shut, setShut] = useState(false), [moved, setMoved] = useState<{ typed: string; at: number }>();
   const rows = useMemo(() => typed === undefined ? [] : matching(offered(known ?? [], window.role), typed), [known, typed, window.role]);
@@ -27,7 +28,7 @@ export function useCommands(state: State, window: WindowState, text: string, cha
   const keyed = (event: KeyboardEvent) => {
     const { key } = event, row = rows[at], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     // With Shift, ⌘ or the like a key is the text's own: it selects, or moves the caret.
-    if (!open || typed === undefined || !plain || event.nativeEvent.isComposing) return false;
+    if (!open || typed === undefined || !plain || event.isComposing) return false;
     if (key === 'ArrowDown' || key === 'ArrowUp') setMoved({ typed, at: stepped(key, at, rows.length) });
     // Enter sends a command that is typed out as Pi names it, and takes the row otherwise, which also puts its letters right.
     else if (row && (key === 'Tab' || key === 'Enter' && text !== `/${row.name}`)) pick(row);
@@ -55,9 +56,9 @@ const Popup = ({ children }: { children: ReactNode }) => (
 /** The list an `@` opens, as Pi's terminal has it: the files and folders of the folder the window runs in that match the path
  * typed after it (`mentions`), at the start of the message or anywhere after a space. Its keys are those of the list of
  * commands. A file taken is put in the message as Pi reads one, `@path` and a space; a folder is `@folder/`, and the list
- * goes on with what is in it. `caret` is where the caret is, and `change` is given the message and where it goes then. */
-export function useMentions(window: WindowState, text: string, caret: number, change: (text: string, caret: number) => void, area: RefObject<HTMLTextAreaElement | null>, root: RefObject<HTMLDivElement | null>) {
-  const at = mentioned(text, caret), query = at?.query, id = useId(), latest = useRef(at), placed = useRef<number>(undefined);
+ * goes on with what is in it. `caret` is where the caret is; a pick puts the message, and the caret, in the box (`area`). */
+export function useMentions(window: WindowState, text: string, caret: number, area: RefObject<PromptBox | null>, root: RefObject<HTMLDivElement | null>) {
+  const at = mentioned(text, caret), query = at?.query, id = useId(), latest = useRef(at);
   latest.current = at;
   const [found, setFound] = useState<{ query: string; mentions: Mention[] }>(), [shut, setShut] = useState<number>(), [moved, setMoved] = useState<{ query: string; at: number }>();
   useEffect(() => {
@@ -73,20 +74,12 @@ export function useMentions(window: WindowState, text: string, caret: number, ch
     // A row of the last letter's list is not taken, by a click or a key: the next list is on its way.
     if (!at || found?.query !== query) return;
     const next = mention(text, caret, at, row);
-    area.current?.focus();
-    if (next.text === text) { area.current?.setSelectionRange(next.caret, next.caret); return; }
-    placed.current = next.caret;
-    change(next.text, next.caret);
+    if (next.text === text) area.current?.place(next.caret);
+    else area.current?.replace(next.text, next.caret);
   };
-  // The caret goes after what was taken once the box has it, before the next key: not a frame later, when more may be typed.
-  useLayoutEffect(() => {
-    if (placed.current === undefined) return;
-    area.current?.setSelectionRange(placed.current, placed.current);
-    placed.current = undefined;
-  }, [text]);
   const keyed = (event: KeyboardEvent) => {
     const { key } = event, row = rows[index], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
-    if (!open || query === undefined || !plain || event.nativeEvent.isComposing) return false;
+    if (!open || query === undefined || !plain || event.isComposing) return false;
     if (key === 'ArrowDown' || key === 'ArrowUp') setMoved({ query, at: stepped(key, index, rows.length) });
     // Until the list is that of what is typed now, Tab and Enter wait: a row of the last letter's is not taken, nor the message sent.
     else if (key === 'Tab' || key === 'Enter') { if (row) pick(row); }
@@ -110,13 +103,13 @@ export function useMentions(window: WindowState, text: string, caret: number, ch
 /** The list a `/` opens further on in a message, or in one that cites: only the skills the window's Pi knows, by their names,
  * fewer as one is typed, and only while one has what was typed (a `/` in a path or a fraction opens nothing). A skill taken
  * is put in the message as `/skill:name` and a space, which pi-optchat sends wherever it is named, and the message shows as
- * the skill's chip. Its keys are those of the `@` list, and so is its caret (`caret`, and `change` is given where it goes). A
+ * the skill's chip. Its keys are those of the `@` list, and so is its caret (`caret`, and a pick puts it in the box). A
  * `/` at the start of a message that cites nothing is the list of commands' (`commands`), which has the skills too, and so is
  * any `/` while that list is open; `off` while the `@` list is. Until Pi has said which skills it has, the list says it asks,
  * and Enter waits; a skill's name typed out in full is sent with Enter, as a command is. */
-export function useSkills(state: State, window: WindowState, text: string, caret: number, commands: { open: boolean; asked: boolean }, off: boolean, change: (text: string, caret: number) => void, area: RefObject<HTMLTextAreaElement | null>, root: RefObject<HTMLDivElement | null>) {
+export function useSkills(state: State, window: WindowState, text: string, caret: number, commands: { open: boolean; asked: boolean }, off: boolean, area: RefObject<PromptBox | null>, root: RefObject<HTMLDivElement | null>) {
   const found = naming(text, caret), at = off || commands.open || found?.start === 0 && commands.asked ? undefined : found, known = state.commands[window.id], id = useId();
-  const [shut, setShut] = useState<number>(), [moved, setMoved] = useState<{ query: string; at: number }>(), placed = useRef<number>(undefined), latest = useRef(at);
+  const [shut, setShut] = useState<number>(), [moved, setMoved] = useState<{ query: string; at: number }>(), latest = useRef(at);
   latest.current = at;
   const rows = useMemo(() => at ? skilling(skillsOf(known ?? []), at.query) : [], [known, at?.query]);
   const open = !!at && shut !== at.start && (!known || rows.length > 0), index = moved && moved.query === at?.query ? Math.min(moved.at, rows.length - 1) : 0;
@@ -127,22 +120,15 @@ export function useSkills(state: State, window: WindowState, text: string, caret
   const pick = (row: { name: string }) => {
     if (!at) return;
     const next = named(text, caret, at, row.name);
-    area.current?.focus();
     // The name taken stays shut, where a comma right after it leaves the caret in it.
     setShut(at.start);
     // Only the caret moves when the name was there in full already: past it, which closes the list.
-    if (next.text === text) { area.current?.setSelectionRange(next.caret, next.caret); change(text, next.caret); return; }
-    placed.current = next.caret;
-    change(next.text, next.caret);
+    if (next.text === text) area.current?.place(next.caret);
+    else area.current?.replace(next.text, next.caret);
   };
-  useLayoutEffect(() => {
-    if (placed.current === undefined) return;
-    area.current?.setSelectionRange(placed.current, placed.current);
-    placed.current = undefined;
-  }, [text]);
   const keyed = (event: KeyboardEvent) => {
     const { key } = event, row = rows[index], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
-    if (!open || !at || !plain || event.nativeEvent.isComposing) return false;
+    if (!open || !at || !plain || event.isComposing) return false;
     // A name typed out in full, with nothing after it but a space, is the message's to send.
     // As typed, and not as searched for: `/skill:SOL-LOOP` is no skill of Pi's, and Enter makes it the one it lists.
     const whole = row && text.slice(at.start, caret) === `/skill:${row.name}` && /^(?:\s|$)/.test(text.slice(caret));

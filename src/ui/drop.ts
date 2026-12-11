@@ -1,0 +1,22 @@
+import type { Desktop } from '../protocol.ts';
+import { KINDS, sorted, type Image } from './images.ts';
+
+// Set by the desktop app's preload, and by nothing in a browser.
+declare global { var optchat: Desktop | undefined }
+
+/** A file's path as an `@` names it: from the folder the window runs in when it is in it, as the `@` list has it, and else whole. */
+export function relative(path: string, cwd: string) {
+  const root = cwd.replace(/\/+$/, '');
+  return root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+}
+/** What becomes of files dropped on the composer: images go with the message (`taken`, beside the ones it has), and another
+ * file is named in it by its path (`paths`), when the page can know it: in the desktop app, through its preload (`pathOf`),
+ * and never in a browser. One that can be neither says why (`refused`). */
+export function dropped(files: Iterable<File>, has: readonly Image[], cwd: string, pathOf?: (file: File) => string) {
+  const images: File[] = [], paths: string[] = [];
+  for (const file of files) {
+    const path = KINDS.includes(file.type) ? '' : pathOf?.(file) ?? '';
+    if (path) paths.push(relative(path, cwd)); else images.push(file);
+  }
+  return { ...sorted(images, has), paths };
+}

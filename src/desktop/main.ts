@@ -82,7 +82,8 @@ else {
       width: 1280, height: 860, ...placed(saved, screen.getAllDisplays().map(display => display.bounds), wayland), minWidth: 380, minHeight: 480, show: false,
       // No title bar: the page's top row is the window's, with the window's buttons in it, level with its middle (52px high).
       ...frame(process.platform, dark(), join(import.meta.dirname, '../../build/icon.png')),
-      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+      // The preload gives the page one thing: the path of a file dropped on it (`preload.ts`).
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(import.meta.dirname, 'preload.cjs') },
     }), { webContents } = window;
     window.on('close', event => {
       // Off macOS the app is its window, and closing it quits: asked first while agents work, with the window still there, so

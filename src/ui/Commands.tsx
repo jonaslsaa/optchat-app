@@ -73,9 +73,9 @@ export function useMentions(window: WindowState, text: string, caret: number, ar
   const pick = (row: Mention) => {
     // A row of the last letter's list is not taken, by a click or a key: the next list is on its way.
     if (!at || found?.query !== query) return;
+    // A file taken is its chip at once; a folder stays words, for its files to be listed.
     const next = mention(text, caret, at, row);
-    if (next.text === text) area.current?.place(next.caret);
-    else area.current?.replace(next.text, next.caret);
+    area.current?.replace(next.text, next.caret, row.dir ? undefined : row.path);
   };
   const keyed = (event: KeyboardEvent) => {
     const { key } = event, row = rows[index], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
@@ -122,9 +122,8 @@ export function useSkills(state: State, window: WindowState, text: string, caret
     const next = named(text, caret, at, row.name);
     // The name taken stays shut, where a comma right after it leaves the caret in it.
     setShut(at.start);
-    // Only the caret moves when the name was there in full already: past it, which closes the list.
-    if (next.text === text) area.current?.place(next.caret);
-    else area.current?.replace(next.text, next.caret);
+    // It is the skill's chip at once, also when the name was there in full already and only the caret moves past it.
+    area.current?.replace(next.text, next.caret);
   };
   const keyed = (event: KeyboardEvent) => {
     const { key } = event, row = rows[index], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;

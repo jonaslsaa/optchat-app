@@ -85,7 +85,7 @@ createProfile(home, 'skills-picking');
 // Messages Pi logged as typed: names of skills it did not send, which are words.
 seed(createProfile(home, 'skills-settled'), 1, Date.now(), [[['user', 'ask /skill:sol-loop, then check'], ['talk', 'Done.'], ['user', '/skill:typo hello'], ['talk', 'Done.'], ['user', 'then /skill:use-codex'], ['talk', 'Done.']]]);
 // Two things you said, the older with an `@` part of the way in, for ↑ to bring back.
-for (const name of ['chips', 'dropping']) createProfile(home, name);
+for (const name of ['chips', 'dropping', 'restoring']) createProfile(home, name);
 writeMemory(createProfile(home, 'picking'), 4, i => ['please open @src/ser now', 'Done.', 'ok and what is next?', 'Done.'][i]);
 // A chat to find in: a word in two cases, a line of code longer than the page is wide, and a long message of yours, which is
 // shown cut short, with a word at its end. And one with more messages than the chat reads at first.
@@ -170,6 +170,14 @@ const value = async (box: Locator) => (await typed(box)).text;
 /** Waits till `done` says so, or fails after `ms`. */
 async function settles(done: () => Promise<boolean>, ms: number) {
   for (const end = Date.now() + ms; !await done();) { if (Date.now() > end) throw new Error('Timed out.'); await new Promise(resolve => setTimeout(resolve, 50)); }
+}
+/** Empties the message box, with its keys as you would, and waits till it is empty. */
+async function clear(box: Locator) {
+  await box.focus();
+  await settles(() => box.evaluate(root => root.contains(document.activeElement)), 2000);
+  await box.press('ControlOrMeta+a');
+  await box.press('Delete');
+  await settles(async () => await value(box) === '', 2000);
 }
 const focused = (page: Page) => page.evaluate(() => {
   const at = document.activeElement;
@@ -538,7 +546,7 @@ test('a / at the start of a message lists Pi\'s commands: typing finds one, the 
   await list.waitFor({ state: 'detached' });
   await box.pressSequentially('-');
   assert.equal(await list.count(), 0);
-  await box.fill('');
+  await clear(box);
   await page.waitForTimeout(400);
   assert.ok(await stop(page).isVisible(), 'Esc in the list of commands stopped the run.');
   // A click on the model beside it closes the list of commands: only one list is open.
@@ -548,7 +556,7 @@ test('a / at the start of a message lists Pi\'s commands: typing finds one, the 
   await list.waitFor({ state: 'detached', timeout: 5000 }).catch(() => assert.fail('The list of commands stayed open under the model list.'));
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Model' }).waitFor({ state: 'detached' });
-  await box.fill('');
+  await clear(box);
   // A new command opens it again. Tab takes the row, with a space for what follows, and the list is gone.
   await box.pressSequentially('/sol');
   await page.keyboard.press('Tab');
@@ -556,11 +564,11 @@ test('a / at the start of a message lists Pi\'s commands: typing finds one, the 
   assert.equal(await list.count(), 0);
   assert.equal(await focused(page), 'Message');
   // Enter takes it too, and does not send the half-typed name; Enter on a name typed in full sends it.
-  await box.fill('');
+  await clear(box);
   await box.pressSequentially('/fix');
   await page.keyboard.press('Enter');
   assert.equal(await value(box), '/fix-tests ');
-  await box.fill('');
+  await clear(box);
   await box.pressSequentially('/fix-tests');
   await list.waitFor();
   await page.keyboard.press('Enter');
@@ -592,7 +600,7 @@ test('an @ lists the files of the window\'s folder: a folder taken lists what is
   await list.waitFor({ state: 'detached' });
   assert.equal(await value(box), 'look at @src/server/pi.ts @');
   // What ↑ brings back has the caret at its end, which is where an `@` is read: not at the end of the message before it.
-  await box.fill('');
+  await clear(box);
   for (const key of ['ArrowUp', 'ArrowUp']) await page.keyboard.press(key);
   assert.equal(await value(box), 'please open @src/ser now');
   await page.waitForTimeout(400);
@@ -618,7 +626,7 @@ test('the skills and files a message names are chips in the box: picked or typed
   assert.equal(await chip('@src/').count(), 0);
   await box.pressSequentially('server/p');
   // The list of what is typed now, and not the folder's still: a row of that is not taken.
-  await settles(async () => (await files.getByRole('option').allInnerTexts()).every(row => row.startsWith('p')), 5000);
+  await settles(async () => { const rows = await files.getByRole('option').allInnerTexts(); return rows.length > 0 && rows.every(row => row.startsWith('p')); }, 5000);
   await page.keyboard.press('Tab');
   await chip('@src/server/pi.ts').waitFor();
   assert.deepEqual(await typed(box), { text: 'review /skill:sol-loop then @src/server/pi.ts ', caret: 46 });
@@ -635,21 +643,74 @@ test('the skills and files a message names are chips in the box: picked or typed
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('ControlOrMeta+c');
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'review /skill:sol-loop then /skill:use-codex now');
-  // What is pasted names chips at once, and one undo takes it out again.
+  // What is pasted names chips at once (a file once the server says it is one), and one undo takes it out again.
   await page.keyboard.press('Backspace');
-  await give(page, 'paste', [], { 'text/plain': 'see @README.md\nand /skill:sol-loop' });
-  await chip('@README.md').waitFor();
-  assert.deepEqual([await value(box), await chip('/skill:sol-loop').count()], ['see @README.md\nand /skill:sol-loop', 1]);
+  await give(page, 'paste', [], { 'text/plain': 'see @test/pi.test.ts\nand /skill:sol-loop' });
+  await chip('@test/pi.test.ts').waitFor();
+  assert.deepEqual([await value(box), await chip('/skill:sol-loop').count()], ['see @test/pi.test.ts\nand /skill:sol-loop', 1]);
   await page.keyboard.press('ControlOrMeta+z');
   assert.equal(await value(box), '');
-  // Sent, it is as typed; ↑ brings it back with its chips.
+  // An `@` that names no file is words: a person, a package.
+  await box.pressSequentially('thanks @jonas, npm install @tiptap/core @src/server/pi.ts and ');
+  await chip('@src/server/pi.ts').waitFor();
+  assert.equal(await box.locator('[data-text]').count(), 1);
+  await clear(box);
+  // Nor is anything a chip in code: pasted into a fence, or typed in backticks.
+  await box.pressSequentially('```');
+  await page.keyboard.press('Shift+Enter');
+  await give(page, 'paste', [], { 'text/plain': '@test/pi.test.ts /skill:sol-loop ' });
+  await box.pressSequentially('and `x /skill:use-codex x` too ');
+  await page.waitForTimeout(500);
+  assert.deepEqual([await value(box), await box.locator('[data-text]').count()], ['```\n@test/pi.test.ts /skill:sol-loop and `x /skill:use-codex x` too ', 0]);
+  // And a chip put in backticks is words again.
+  await clear(box);
+  await box.pressSequentially('a /skill:use-codex b');
+  await chip('/skill:use-codex').waitFor();
+  for (const key of ['Home', '`', 'End', '`']) await page.keyboard.press(key);
+  await settles(async () => await box.locator('[data-text]').count() === 0, 2000);
+  assert.equal(await value(box), '`a /skill:use-codex b`');
+  await clear(box);
+  // Sent, it is as typed; ↑ brings it back with its chips. Undo does not bring back what was sent.
   await page.keyboard.press('ControlOrMeta+v');
   await page.keyboard.press('Enter');
   await page.locator('.bg-message', { hasText: 'review' }).waitFor();
   assert.equal(await value(box), '');
+  await page.keyboard.press('ControlOrMeta+z');
+  assert.equal(await value(box), '');
   await page.keyboard.press('ArrowUp');
   await chip('@src/server/pi.ts').or(chip('/skill:use-codex')).first().waitFor({ timeout: 5000 });
   assert.deepEqual([await value(box), await chip('/skill:sol-loop').count(), await chip('/skill:use-codex').count()], ['review /skill:sol-loop then /skill:use-codex now', 1, 1]);
+  await page.context().close();
+});
+
+test('a message given to the box gets its chips once Pi says what skills it has, also after a reload, and undo is not broken by them', async () => {
+  const control = await connect(server.url);
+  await control.request('open', { profile: 'restoring', cwd: home });
+  control.close();
+  const page = await open('restoring'), box = page.getByRole('textbox', { name: 'Message' }), chip = (text: string) => box.locator(`[data-text="${text}"]`), errors: Error[] = [];
+  page.on('pageerror', error => errors.push(error));
+  // Pi is not asked for its skills till one is named: a paste names one, the skills come after it, and undo goes back past them.
+  await box.pressSequentially('one ');
+  await give(page, 'paste', [], { 'text/plain': 'with /skill:sol-loop and @src/server/pi.ts two' });
+  await chip('/skill:sol-loop').waitFor({ timeout: 5000 });
+  await chip('@src/server/pi.ts').waitFor();
+  await box.pressSequentially(' three');
+  for (let k = 0; k < 4; k++) await page.keyboard.press('ControlOrMeta+z');
+  assert.equal(await value(box), '');
+  for (let k = 0; k < 4; k++) await page.keyboard.press('ControlOrMeta+Shift+z');
+  assert.equal(await value(box), 'one with /skill:sol-loop and @src/server/pi.ts two three');
+  // A skill picked before a comma is its chip at once; the page opened again shows it, before Pi has said what skills it has.
+  await clear(box);
+  await box.pressSequentially('test ,');
+  await page.keyboard.press('ArrowLeft');
+  await box.pressSequentially('/sol');
+  await page.getByRole('listbox', { name: 'Skills' }).locator('[data-at]', { hasText: 'sol-loop' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Tab');
+  await chip('/skill:sol-loop').waitFor({ timeout: 1000 });
+  await page.reload();
+  await chip('/skill:sol-loop').waitFor({ timeout: 5000 });
+  assert.equal(await value(box), 'test /skill:sol-loop,');
+  assert.deepEqual(errors, []);
   await page.context().close();
 });
 
@@ -664,6 +725,11 @@ test('a file that is no image, dropped on the composer, is named in it as its ch
   await box.locator('[data-text="@docs/notes.md"]').waitFor();
   await box.locator('[data-text=\'@"/elsewhere/old plan.pdf"\']').waitFor();
   assert.deepEqual([await value(box), await waiting.count(), await page.getByRole('alert').count()], ['compare @docs/notes.md @"/elsewhere/old plan.pdf" ', 1, 0]);
+  // Dropped over what is selected, it takes its place, and what is typed next goes after it.
+  await page.keyboard.press('ControlOrMeta+a');
+  await give(page, 'drop', [{ name: 'notes.md', type: 'text/markdown', data: Buffer.from('# Notes') }]);
+  await box.pressSequentially('x');
+  assert.equal(await value(box), '@docs/notes.md x');
   await page.context().close();
 });
 
@@ -679,7 +745,7 @@ test('while Pi is still asked for its commands, Enter sends nothing: half a name
   await page.keyboard.press('Escape');
   await page.getByText('Asking Pi for its commands…').waitFor({ state: 'detached' });
   // So for a skill further on: the list says Pi is asked, Enter waits, and Esc closes it.
-  await box.fill('');
+  await clear(box);
   await box.pressSequentially('please review /so');
   await page.getByText('Asking Pi for its skills…').waitFor();
   await page.keyboard.press('Enter');
@@ -844,13 +910,13 @@ test('a skill picked further on takes only the letters of its name, and a / in c
   await box.pressSequentially('x');
   assert.equal(await value(box), 'see /skill:sol-loop xnow');
   // A name typed in other letters is no skill of Pi's: Enter makes it the one the list has.
-  await box.fill('');
+  await clear(box);
   await box.pressSequentially('choose /skill:SOL-LOOP');
   await list.getByRole('option').first().waitFor();
   await page.keyboard.press('Enter');
   assert.equal(await value(box), 'choose /skill:sol-loop ');
   // Enter sends a name typed out in full, as it does a command.
-  await box.fill('');
+  await clear(box);
   await box.pressSequentially('check /skill:sol-loop');
   await list.waitFor();
   await page.keyboard.press('Enter');
@@ -870,7 +936,7 @@ test('a message Pi logged as it was typed shows the names of skills in it as wor
   // The window's Pi has said which skills it has.
   await box.pressSequentially('/');
   await page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: '/skill:sol-loop' }).waitFor();
-  await box.fill('');
+  await clear(box);
   const bubbles = page.locator('.bg-message');
   assert.deepEqual(await bubbles.evaluateAll(rows => rows.map(row => (row as HTMLElement).innerText)), ['ask /skill:sol-loop, then check', '/skill:typo hello', 'then /skill:use-codex']);
   assert.equal(await bubbles.locator('[data-skill-name], button').count(), 0);
@@ -1353,7 +1419,7 @@ test('a connected window is renamed in place from its row or its title: Enter ke
   // From the keyboard, F2 on the row.
   await row.getByRole('button', { name: 'Release notes' }).focus();
   await page.keyboard.press('F2');
-  await box.fill('');
+  await clear(box);
   await page.keyboard.press('Enter');
   await row.getByText('hello there').waitFor();
   assert.deepEqual(await called(), ['hello there', 'hello there']);
@@ -1718,7 +1784,7 @@ test('what is selected in a reply, a report or a message is cited in the message
   await box.fill('/');
   assert.equal(await page.getByRole('listbox', { name: 'Commands' }).count(), 0, 'commands are listed for a message that cites');
   // Backspace takes the last chip off once the box is empty, and a chip's own button takes that one.
-  await box.fill('');
+  await clear(box);
   await page.keyboard.press('Backspace');
   assert.deepEqual(await chips(), ['Nothing is replayed twice']);
   await reply.click({ clickCount: 3 });
@@ -1981,7 +2047,7 @@ test('citations open a comment popover right at the trigger: Enter saves, Esc ca
   await cite.click();
   await commentBox.waitFor();
   await page.keyboard.type('Committed on blur');
-  await box.click();
+  await page.keyboard.press('Shift+Tab');
   await commentBox.waitFor({ state: 'detached' });
   assert.deepEqual(await chips(), ['Committed on blur']);
   await page.getByRole('button', { name: 'Edit citation comment' }).click();
@@ -2677,7 +2743,7 @@ test('a profile\'s tab is renamed from the desktop app\'s right-click Rename: En
   await stops(page, 'once the box is gone');
   // Emptied, it is the id again, and the tabs still click and close.
   await rename('Side Desk');
-  await box.fill('');
+  await clear(box);
   await page.keyboard.press('Enter');
   await page.getByRole('tab', { name: 'tabbed' }).waitFor();
   assert.equal(kept(), undefined);

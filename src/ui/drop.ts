@@ -6,8 +6,8 @@ declare global { var optchat: Desktop | undefined }
 
 /** A file's path as an `@` names it: from the folder the window runs in when it is in it, as the `@` list has it, and else whole. */
 export function relative(path: string, cwd: string) {
-  const root = cwd.replace(/\/+$/, '');
-  return root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+  const root = cwd.replace(/\/*$/, '/');
+  return path.startsWith(root) && path.length > root.length ? path.slice(root.length) : path;
 }
 /** What becomes of files dropped on the composer: images go with the message (`taken`, beside the ones it has), and another
  * file is named in it by its path (`paths`), when the page can know it: in the desktop app, through its preload (`pathOf`),

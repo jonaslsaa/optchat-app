@@ -1,31 +1,41 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { dropped, relative } from '../src/ui/drop.ts';
-import { fresh, offsetAt, parsed, posAt, serialized, tag } from '../src/ui/prompt.ts';
+import { offsetAt, parsed, pathsIn, posAt, serialized, settled, tag } from '../src/ui/prompt.ts';
 
-const skills = ['sol-loop', 'use-codex'];
-const skill = (name: string) => ({ kind: 'skill', name }) as const, file = (path: string) => ({ kind: 'file', path }) as const;
+const known = { skills: ['sol-loop', 'use-codex'], files: ['src/ui/Composer.tsx', 'my notes.md', 'README.md', 'a.ts', 'b.ts', 'my /skill:sol-loop notes.txt'] };
+const skill = (name: string) => ({ kind: 'skill', name }) as const, file = (path: string, quoted?: true) => ({ kind: 'file', path, ...quoted && { quoted } }) as const;
 
-test('a message is the composer\'s lines with what it names as chips, and they are the same message again', () => {
+test('a message is the composer\'s lines with what it names as chips, and they are the same message again, letter for letter', () => {
   const text = '/skill:sol-loop look at @src/ui/Composer.tsx\nthen @"my notes.md" with /skill:use-codex, not /skill:typo';
-  const lines = parsed(text, skills);
+  const lines = parsed(text, known);
   assert.deepEqual(lines, [
     [skill('sol-loop'), ' look at ', file('src/ui/Composer.tsx')],
     ['then ', file('my notes.md'), ' with ', skill('use-codex'), ', not /skill:typo'],
   ]);
-  assert.equal(serialized(lines), text);
-  // Not in code, not an e-mail address, and not a skill the window's Pi does not list.
-  assert.deepEqual(parsed('see `@a.ts` and me@b.com and /skill:sol-loop', []), [['see `@a.ts` and me@b.com and /skill:sol-loop']]);
-  assert.deepEqual(parsed('', skills), [[]]);
+  // A path quoted that needs no quotes stays quoted, and a skill in a quoted path is the path's: chips never overlap.
+  for (const one of [text, 'compare @"README.md" to HEAD', 'check @"my /skill:sol-loop notes.txt" please', 'x @"a.ts" @a.ts\r\n\n `@b.ts` @b.ts']) assert.equal(serialized(parsed(one, known)), one);
+  assert.deepEqual(parsed('compare @"README.md" to HEAD', known), [['compare ', file('README.md', true), ' to HEAD']]);
+  assert.deepEqual(parsed('check @"my /skill:sol-loop notes.txt" please', known), [['check ', file('my /skill:sol-loop notes.txt'), ' please']]);
+  // Not in code, not an e-mail address, not a skill the window's Pi does not list, and no `@word` not known to be a file.
+  assert.deepEqual(parsed('see `@a.ts` and me@b.com and /skill:sol-loop @tiptap/core @jonas', { skills: [], files: ['a.ts'] }), [['see `@a.ts` and me@b.com and /skill:sol-loop @tiptap/core @jonas']]);
+  assert.deepEqual(pathsIn('@a.ts and `@b.ts` and @"c d" @a.ts'), ['a.ts', 'c d']);
+  assert.deepEqual(parsed('', known), [[]]);
 });
 
-test('what the caret is in or right after is still being typed, and only words become chips: a chip never goes back to words', () => {
-  assert.deepEqual(parsed('look at @src/', skills, 13), [['look at @src/']]);
-  assert.deepEqual(parsed('@"my dir/" x', skills, 9), [['@"my dir/" x']]);
-  assert.deepEqual(parsed('/skill:sol-loop ', skills, 16), [[skill('sol-loop'), ' ']]);
+test('what is typed settles: the name the caret is in or after, or after an open backtick, is no chip yet, and a chip in code is words', () => {
+  assert.deepEqual(parsed('/skill:sol-loop ', known, { caret: 16 }), [[skill('sol-loop'), ' ']]);
+  assert.deepEqual(parsed('look at @a.ts', known, { caret: 13 }), [['look at @a.ts']]);
+  assert.deepEqual(parsed('see `x /skill:sol-loop ', known, { caret: 23 }), [['see `x /skill:sol-loop ']]);
+  // Given whole, the open backtick is a letter, as Markdown reads it.
+  assert.deepEqual(parsed('see `x /skill:sol-loop ', known), [['see `x ', skill('sol-loop'), ' ']]);
   const lines = [[file('a.ts'), ' and @b.ts ', skill('sol-loop')]];
-  assert.deepEqual(fresh(lines, skills), [{ from: 10, to: 15, chip: file('b.ts') }]);
-  assert.deepEqual(fresh(lines, skills, 15), []);
+  assert.deepEqual(settled(lines, known), { words: [], chips: [{ from: 10, to: 15, chip: file('b.ts') }] });
+  assert.deepEqual(settled(lines, known, { caret: 15 }), { words: [], chips: [] });
+  // A chip is not taken back into words by what is typed by it, but by code around it.
+  assert.deepEqual(settled([[file('a.ts'), 'x']], { skills: [], files: [] }), { words: [], chips: [] });
+  assert.deepEqual(settled([['hello `x ', file('a.ts'), ' x` and ', skill('sol-loop')]], known, { caret: 30 }), { words: [{ from: 9, to: 14, chip: file('a.ts') }], chips: [] });
+  assert.deepEqual(settled([['```'], [file('a.ts')]], known).words, [{ from: 4, to: 9, chip: file('a.ts') }]);
 });
 
 test('a place in the message is one in the editor\'s document, where a chip is one place and each line opens and closes one', () => {
@@ -38,8 +48,8 @@ test('a place in the message is one in the editor\'s document, where a chip is o
 });
 
 test('a dropped file that is no image is named by its path, from the window\'s folder when it is in it; one the page has no path for is refused', () => {
-  assert.deepEqual([relative('/work/app/src/a.ts', '/work/app'), relative('/work/app/src/a.ts', '/work/app/'), relative('/work/apple/a.ts', '/work/app'), relative('/elsewhere/b c.md', '/work/app')],
-    ['src/a.ts', 'src/a.ts', '/work/apple/a.ts', '/elsewhere/b c.md']);
+  assert.deepEqual([relative('/work/app/src/a.ts', '/work/app'), relative('/work/app/src/a.ts', '/work/app/'), relative('/work/apple/a.ts', '/work/app'), relative('/elsewhere/b c.md', '/work/app'), relative('/tmp/a', '/')],
+    ['src/a.ts', 'src/a.ts', '/work/apple/a.ts', '/elsewhere/b c.md', 'tmp/a']);
   assert.equal(tag('/elsewhere/b c.md'), '@"/elsewhere/b c.md"');
   const png = new File([new Uint8Array(8)], 'shot.png', { type: 'image/png' }), notes = new File(['x'], 'notes.md', { type: 'text/markdown' }), data = new File(['x'], 'data.bin');
   const paths: Record<string, string> = { 'notes.md': '/work/app/docs/notes.md', 'data.bin': '/tmp/data.bin', 'shot.png': '/work/app/shot.png' };

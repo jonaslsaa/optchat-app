@@ -3,7 +3,7 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Compone
 import { flushSync } from 'react-dom';
 import type { PiRecord, WindowState } from '../protocol.ts';
 import { anchorOf, CiteCommentPopover, CiteGroup, useMarks, type CiteAnchor } from './Cite.tsx';
-import { called, cited, citing, commented, inlined, joined, paired, yours, type Cite } from './cite.ts';
+import { called, cited, citing, commented, inlined, joined, paired, skillNames, yours, type Cite } from './cite.ts';
 import { useCommands, useMentions, useSkills } from './Commands.tsx';
 import { skillsOf } from './commands.ts';
 import { dropped } from './drop.ts';
@@ -15,6 +15,7 @@ import { failure, news, recalled, type Item, type Live, type Notice } from './tr
 import { Button, cn, Kbd, Spinner } from './ui.tsx';
 import { Picture } from './Picture.tsx';
 import { Prompt, type PromptBox } from './Prompt.tsx';
+import { pathsIn } from './prompt.ts';
 import { Skills, Typed } from './Skill.tsx';
 
 /** A question from Pi or one of its extensions (`extension_ui_request`): a choice, a yes or no, or a line of text. Esc in it
@@ -155,7 +156,9 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   const add = async (files: Iterable<File>) => {
     const { taken, refused, paths } = dropped(files, attached(), window.cwd, globalThis.optchat?.pathOf);
     if (paths.length) area.current?.insert(paths.map(path => ({ kind: 'file', path })));
-    setRefused(refused.join(' ') || undefined); setReading(count => count + 1);
+    setRefused(refused.join(' ') || undefined);
+    if (!taken.length) return;
+    setReading(count => count + 1);
     const added = await Promise.all(taken.map(image)).finally(() => setReading(count => count - 1));
     app.attach(window.id, [...attached(), ...added]);
   };
@@ -167,7 +170,18 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   // A `/` further on, or in a message that cites, lists the skills, which can be named anywhere in it.
   const skills = useSkills(state, window, text, caret, commands, mentions.active, area, root);
   // The skills the window's Pi lists, which are chips where the message names them.
-  const known = state.commands[window.id], named = useMemo(() => skillsOf(known ?? []).map(skill => skill.name), [known]);
+  // A message that names a skill (a draft after a reload, one brought back) asks for them, for its chips.
+  const known = state.commands[window.id], named = useMemo(() => skillsOf(known ?? []).map(skill => skill.name), [known]), naming = skillNames(text).length > 0;
+  useEffect(() => { if (naming && !known) void app.readCommands(window.id); }, [naming, !!known, window.id]);
+  // The `@path`s the message names that the server says are files in the window's folder, which are chips too: asked once
+  // the typing stops, so not for each letter of one.
+  const [files, setFiles] = useState<readonly string[]>([]), paths = pathsIn(text).filter(path => !files.includes(path));
+  useEffect(() => {
+    if (!paths.length) return;
+    const timer = setTimeout(() => paths.forEach(path => void app.isFile(window.id, path).then(file => { if (file) setFiles(now => now.includes(path) ? now : [...now, path]); })), 250);
+    return () => clearTimeout(timer);
+  }, [paths.join('\n'), window.id]);
+  const chipping = useMemo(() => ({ skills: named, files }), [named, files]);
   // What was cited in the chat or in the memory view is one more chip, and opens its comment popover. Words selected are right
   // where the Cite button was, marked, so the popover opens there, under them. A thing cited whole by its button (a message, a
   // line of the memory) has nothing marked to point at, and that button is small and far from the box: its popover opens over
@@ -306,7 +320,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
             {commands.menu}{mentions.menu}{skills.menu}
             {!text && <p aria-hidden className="pointer-events-none absolute inset-x-4 top-3.5 truncate text-placeholder text-sm leading-relaxed">{placeholder}</p>}
             <Prompt
-              ref={area} value={text} skills={named}
+              ref={area} value={text} known={chipping}
               attributes={{ 'aria-label': 'Message', 'aria-placeholder': placeholder, ...mentions.active ? mentions.field : skills.open ? skills.field : commands.field }}
               className="block max-h-52 min-h-[2lh] w-full overflow-y-auto bg-transparent text-foreground text-sm leading-relaxed focus:outline-none"
               onChange={(typed, at) => { change(typed); setCaret(at); }}

@@ -276,9 +276,10 @@ export const methods = {
   search: method(Type.Object({ profile: Type.String(), text: Type.String({ minLength: 1 }), before: Type.Optional(id) }), Type.Object({ hits: Type.Array(Hit), more: id })),
 
   /** A profile's subagents, read from disk: those at work, and the newest `limit` of those that have ended (30 unless said);
-   * `more` is how many ended ones that leaves out. No Pi is asked, so the list is there whether or not one runs. `handing`: the
-   * connected windows whose handoff is being written, when there are any. */
-  agents: method(Type.Object({ profile: Type.String(), limit: Type.Optional(Type.Integer({ minimum: 0 })) }), Type.Object({ agents: Type.Array(Agent), more: id, handing: Type.Optional(Type.Array(Handing)) })),
+   * `more` is how many ended ones that leaves out. No Pi is asked, so the list is there whether or not one runs. `under`: only
+   * the agents that run started and theirs, all the way down: a connected window's, by its conversation (its `agent`). `handing`:
+   * the connected windows whose handoff is being written, when there are any, in the profile's list alone. */
+  agents: method(Type.Object({ profile: Type.String(), limit: Type.Optional(Type.Integer({ minimum: 0 })), under: Type.Optional(Type.String()) }), Type.Object({ agents: Type.Array(Agent), more: id, handing: Type.Optional(Type.Array(Handing)) })),
   /** One agent's chat, from its Pi session file: its messages as Pi wrote them (Pi's docs: session.md), from number `after` on,
    * of `total`. The first is its task, without the view of the profile's memory it was sent with, and images are left out.
    * `report` is what it reported, whole, and `ended` when it ended. `queued`: your messages to it that it has not read yet

@@ -68,4 +68,6 @@ test('the chat shows the agents a call started as the list has them, and over th
   assert.deepEqual(among(['gone'], agents), []);
   // An agent's own agents are the panel's, and pi-optchat's count leaves them out too.
   assert.deepEqual(ownAtWork(agents).map(agent => agent.id), ['a', 'b']);
+  // A connected window's own are those its conversation started, by its run.
+  assert.deepEqual(ownAtWork(agents, 'a').map(agent => agent.id), ['child']);
 });

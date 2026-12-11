@@ -109,10 +109,10 @@ export type Content = { type: 'text'; text: string } | Image | { type: 'thinking
 interface Said { role: string; content: Content[]; timestamp: number; stopReason?: string; errorMessage?: string; toolCallId?: string; toolName?: string; customType?: string; display?: boolean }
 const messages: Said[] = [];
 let completed = false, marked: number | undefined, after: number | undefined, holds = false;
-/** Replies by a word of the prompt: turns of the agent's work, each a reply with tool calls and what those print, and then its
- * answer. With `clock` the messages' times start there and go up a second a message, where they are otherwise the time it is.
+/** Replies by a word of the prompt: turns of the agent's work, each a reply with tool calls and what those print (and the
+ * `reports` of subagents that arrive after it, as pi-optchat steers one in), and then its answer. With `clock` the messages' times start there and go up a second a message, where they are otherwise the time it is.
  * `handoff` is what a window writes for the main chat when it is completed. */
-export interface Script { clock?: number; handoff?: string; replies: Record<string, { turns: { content: Content[]; results: string[] }[]; answer: string }> }
+export interface Script { clock?: number; handoff?: string; replies: Record<string, { turns: { content: Content[]; results: string[]; reports?: string[] }[]; answer: string }> }
 const script: Script = process.env.FAKE_PI_SCRIPT ? JSON.parse(readFileSync(process.env.FAKE_PI_SCRIPT, 'utf8')) : { replies: {} };
 /** Each message gets a later time than the one before, and by the real clock none that has not come yet: the server tells a
  * window's conversations apart by when they were said. */
@@ -147,6 +147,7 @@ function log(message: Said) {
     return `[image ${name}]`;
   };
   if (message.role === 'user') entries.push(['user', message.content.map(c => c.type === 'text' ? c.text : c.type === 'image' ? kept(c) : '').filter(Boolean).join('\n')]);
+  if (message.role === 'custom' && message.display !== false) entries.push(['work', message.content.map(c => c.type === 'text' ? c.text : '').join('\n')]);
   if (message.role === 'toolResult') entries.push(['echo', `${message.toolName}: ${message.content.map(c => c.type === 'text' ? c.text : '').join('\n')}`]);
   if (message.role === 'assistant') {
     for (const c of message.content) if (c.type === 'text') entries.push(['talk', c.text]); else if (c.type === 'toolCall') entries.push(['tool', `${c.name} ${JSON.stringify(c.arguments)}`]);
@@ -229,9 +230,13 @@ async function run(text: string, images?: Image[]) {
   }
   const scripted = Object.entries(script.replies).find(([word]) => text.includes(word))?.[1];
   // A run stopped at its dialog says nothing more.
-  for (const { content, results } of aborted ? [] : scripted?.turns ?? []) {
+  for (const { content, results, reports = [] } of aborted ? [] : scripted?.turns ?? []) {
     await reply(content, 'toolUse');
     content.filter(block => block.type === 'toolCall').forEach((call, at) => tool(call, results[at]));
+    for (const text of reports) {
+      const report: Said = { role: 'custom', customType: 'optchat-report', display: true, content: [{ type: 'text', text }], timestamp: now() };
+      write({ type: 'message_start', message: report }); ended(report);
+    }
   }
   // Asked to think, it thinks first, as a model does that Pi lets think, and a "wait" then holds it in the middle of its thought, and once it is released, in the middle of its answer ("slowly": and again with all of it out).
   const longThought = Array.from({ length: 30 }, (_, n) => `Paragraph ${n + 1} checking \`step_${n + 1}\` in the shutdown path.`).join('\n\n');

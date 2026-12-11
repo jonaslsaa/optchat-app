@@ -74,6 +74,29 @@ test('a connected window whose handoff the main chat\'s Pi is writing is said to
   assert.deepEqual(await client.request('agents', { profile: 'handing' }), { agents: [], more: 0, handing: [{ id: 'aaaaaaaa', task: 'Fix the badge' }] });
 });
 
+test('a connected window\'s agents are those its conversation started, and theirs, counted apart from the main chat\'s', { timeout: 30_000 }, async t => {
+  const directory = createProfile(home, 'windowed');
+  const server = await startServer({ home, cwd: home, pi }), client = await connect(server.url);
+  t.after(async () => { client.close(); await server.close(); });
+  // The window's conversation, its agent, that one's own agent, an agent of the main chat, and another window's handoff.
+  writeRun(directory, { id: 'wwwwwwww', state: 'running', started: 1000, connected: true, window: { pid: process.pid } });
+  writeRun(directory, { id: 'aaaaaaaa', state: 'completed', started: 2000, ended: 2500, parentId: 'wwwwwwww' });
+  writeRun(directory, { id: 'bbbbbbbb', state: 'completed', started: 2100, ended: 2400, parentId: 'aaaaaaaa' });
+  writeRun(directory, { id: 'cccccccc', state: 'completed', started: 3000, ended: 3500 });
+  writeRun(directory, { id: 'dddddddd', state: 'interrupted', started: 1000, ended: 2000, connected: true, handoff: { reason: 'owner-stopped' } });
+  const unlock = await lockProfile(directory, describeOwner({ profile: 'windowed', pid: 4242, host: 'a-terminal', cwd: '/somewhere' }));
+  t.after(() => unlock().catch(() => {}));
+  const ids = (list: { agents: { id: string }[] }) => list.agents.map(agent => agent.id);
+  const window = await client.request('agents', { profile: 'windowed', under: 'wwwwwwww', limit: 1 });
+  // What a window's list leaves out is its own: the main chat's agents are not among them, and the handoffs are the profile's list's.
+  assert.deepEqual([ids(window), window.more, window.handing], [['bbbbbbbb'], 1, undefined]);
+  assert.deepEqual(ids(await client.request('agents', { profile: 'windowed', under: 'wwwwwwww' })), ['bbbbbbbb', 'aaaaaaaa']);
+  assert.deepEqual(ids(await client.request('agents', { profile: 'windowed', under: 'nobody' })), []);
+  // The profile's list has them all.
+  const all = await client.request('agents', { profile: 'windowed' });
+  assert.deepEqual([ids(all), all.handing], [['cccccccc', 'bbbbbbbb', 'aaaaaaaa'], [{ id: 'dddddddd', task: 'Look into it.' }]]);
+});
+
 test('an agent is told, interrupted, stopped and resumed through the Pi that has its profile open', { timeout: 30_000 }, async t => {
   const directory = createProfile(home, 'crew');
   const server = await startServer({ home, cwd: home, pi }), client = await connect(server.url);

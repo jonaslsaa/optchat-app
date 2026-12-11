@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
 import { build } from 'vite';
-import { agents, CHANGES, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, remember, seed, SEEN, SEEN_IMAGE, TEAM } from '../scripts/seed.ts';
+import { agents, CHANGES, DELEGATED, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, remember, seed, SEEN, SEEN_IMAGE, TEAM, windowAgents } from '../scripts/seed.ts';
 import type { Launch } from '../src/server/files.ts';
 import { connect } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
@@ -33,6 +33,13 @@ for (const name of ['bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory'
   for (let i = 0; i < 6; i++) writeRun(profile, { id: `e000000${i}`, title: `An older agent ${i}`, state: 'completed', started: Date.now() - 9_000_000 - i * 1000, ended: Date.now() - 8_000_000, report: 'Done.' });
 }
 seed(createProfile(home, 'diffs'), CHANGES.length, Date.now(), CHANGES);
+// A chat with agents of its own, and the agents a connected window of it starts when asked to "delegate".
+const delegating = createProfile(home, 'window-agents');
+seed(delegating, TEAM.length, Date.now(), TEAM);
+agents(delegating, Date.now());
+windowAgents(delegating, Date.now());
+writeFileSync(join(home, 'fake-pi.json'), JSON.stringify({ replies: { delegate: DELEGATED } }));
+process.env.FAKE_PI_SCRIPT = join(home, 'fake-pi.json');
 // A connected window whose handoff the main chat's Pi writes in the background, as after a restart.
 const handoff = createProfile(home, 'handoff');
 seed(handoff, 1, Date.now(), HANDING);
@@ -993,6 +1000,44 @@ test('with the panel closed the agents a call started are under it, and over the
   await narrow.keyboard.press('Escape');
   assert.equal(await narrow.locator('dialog[open]').count(), 0, 'the sheet has closed');
   assert.equal(await focused(narrow), 'Agents and GitHub');
+});
+
+test('a connected window has its own agents: the line over the composer, the lines under its call and its reports open them in its panel, which lists them alone and no GitHub; the main chat keeps its own', async () => {
+  const page = await open('window-agents'), mine = page.getByLabel('Agents', { exact: true }).last();
+  await page.getByRole('button', { name: 'New window' }).click();
+  await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+  await page.getByRole('textbox', { name: 'Message' }).fill('Find out why the alert fires; delegate it');
+  await page.keyboard.press('Enter');
+  // Its agents run in the main chat's Pi, whose status line counts none of them: the window's own list says one is at work.
+  const working = page.getByRole('button', { name: /agents? working/ }), started = page.getByRole('list', { name: 'The agents it started' });
+  await working.filter({ hasText: '1 agent working' }).filter({ hasText: 'Find what runs at 02:00' }).waitFor({ timeout: 10_000 });
+  await started.getByRole('button', { name: /Find what runs at 02:00/ }).waitFor();
+  assert.equal(await started.getByRole('button', { name: /Read the alert rule/ }).count(), 1);
+  // A report names the agent it is from, which opens in the window's panel; only the window's agent resumes it.
+  await page.getByRole('button', { name: 'Report: Read the alert rule' }).click();
+  await mine.getByRole('heading', { name: 'Read the alert rule' }).waitFor();
+  await mine.getByText('This window\'s agent started this agent, so only it can resume it.').waitFor();
+  assert.equal(await working.count(), 0, 'the panel says it: no line over the composer while it is open');
+  // ⌘F finds in its chat, and Esc closes the bar, then goes back to the list.
+  await mine.getByRole('button', { name: /Worked for/ }).waitFor();
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('5xx');
+  await mine.getByRole('search', { name: 'Find in chat' }).locator('[aria-live]').getByText(/^1\/\d+$/).waitFor({ timeout: 3000 });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await back(page).waitFor({ state: 'detached' });
+  // The list is the window's agents and theirs alone: none of the main chat's, and nothing it named on GitHub.
+  for (const title of ['Find what runs at 02:00', 'Pull last night\'s 02:00 logs', 'Read the alert rule']) await mine.getByRole('button', { name: title }).waitFor();
+  assert.deepEqual([await mine.getByText('Draft the release notes').count(), await mine.getByText(/GitHub/).count()], [0, 0]);
+  // The main chat has its own panel, closed as it was, with its own agents; the window's is open again when it is shown again.
+  const windows = page.getByRole('navigation', { name: 'Windows' });
+  await windows.getByText('Main chat', { exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Agents and GitHub' }).getAttribute('aria-pressed'), 'false');
+  await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+  await agent(page, 'Draft the release notes').waitFor();
+  await windows.getByText('Find out why the alert fires; delegate it').click();
+  await mine.getByRole('button', { name: 'Read the alert rule' }).waitFor();
+  assert.equal(await mine.getByText('Draft the release notes').count(), 0);
 });
 
 test('a handoff the main chat\'s Pi writes in the background is on the window\'s line and the sidebar\'s Handing off shelf, mid-turn too, until it is done', async () => {

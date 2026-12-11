@@ -1,5 +1,5 @@
 import type { Hit, Line, Message, Result, WindowState } from '../protocol.ts';
-import { act, reported } from './transcript.ts';
+import { act, NOTHING_WANTED, reported, wanted, type Names, type Tool, type Wanted } from './transcript.ts';
 
 /** A search of the memory: the `text` in its box, and the last answer: the text it was asked for (`of`), the messages found
  * so far, newest first, and how many older ones there are to ask for (`more`). While the answer for what was just typed is
@@ -65,16 +65,30 @@ export function leaf({ kind, text = '' }: Pick<Line, 'kind' | 'text'>): { kind?:
   const [head = '', imported, said] = HEAD.exec(text) ?? [];
   return { kind: kind ?? (said as Kind | undefined), ...imported !== undefined && { imported }, text: text.slice(head.length) };
 }
-/** A tool call as its row says it: the call itself (`name {json}`, as a short one is kept) in the chat's words, with the folder
- * a command first goes to (`cd <folder> && …`) set apart; a summary the compactor wrote, as its words, named by the first. */
-export function called(text: string): { name: string; verb?: string; folder?: string; subject: string } {
+/** A tool call as the log keeps it, `name {json}` (a short one), where the text is one. */
+function parsed(text: string): Pick<Tool, 'name' | 'args'> | undefined {
   const space = text.indexOf(' '), name = space < 0 ? text : text.slice(0, space);
   let args: unknown;
   try { args = JSON.parse(text.slice(space + 1)); } catch {}
-  if (!/^[\w-]+$/.test(name) || typeof args !== 'object' || args === null || Array.isArray(args)) return { name: name.toLowerCase().replace(/\W+$/, ''), subject: text };
-  const { verb, subject } = act({ key: 0, type: 'tool', name, args: args as Record<string, unknown>, output: '', failed: false }, false);
+  return /^[\w-]+$/.test(name) && typeof args === 'object' && args !== null && !Array.isArray(args) ? { name, args: args as Record<string, unknown> } : undefined;
+}
+/** A tool call as its row says it: the call itself in the chat's words (with `names`, as message `id` of the log said on `date`),
+ * with the folder a command first goes to (`cd <folder> && …`) set apart; a summary the compactor wrote, as its words, named
+ * by the first. */
+export function called(text: string, names: Names = {}, { id = 0, date }: { id?: number; date?: string } = {}): { name: string; verb?: string; folder?: string; subject: string; hint?: string } {
+  const call = parsed(text);
+  if (!call) { const space = text.indexOf(' '); return { name: (space < 0 ? text : text.slice(0, space)).toLowerCase().replace(/\W+$/, ''), subject: text }; }
+  const { name } = call, { verb, subject, hint } = act({ key: id, type: 'tool', ...call, output: '', failed: false, ...date !== undefined && { date } }, false, names);
   const [, path, rest] = (name === 'bash' && /^cd (\S+) && ([\s\S]+)$/.exec(subject)) || [];
-  return path === undefined ? { name, verb, subject } : { name, verb, folder: path.split('/').filter(Boolean).at(-1) ?? path, subject: rest };
+  return { name, verb, ...path === undefined ? { subject } : { folder: path.split('/').filter(Boolean).at(-1) ?? path, subject: rest }, ...hint && { hint } };
+}
+/** What a line of one message names by number, which the page looks up to say it in words: what a call it is opened, or told,
+ * and the agents of its reports that have no title. */
+export function asks(line: Pick<Line, 'n' | 'kind' | 'text'>): Wanted {
+  if (line.n !== 1) return NOTHING_WANTED;
+  const { kind, text } = leaf(line), call = kind === 'tool' ? parsed(text) : undefined;
+  if (call) return wanted(call);
+  return kind === 'work' ? { lines: [], runs: reported(text).flatMap(({ agent, title }) => agent && title === undefined ? [agent] : []) } : NOTHING_WANTED;
 }
 /** A tool's result without the tool's name in front, which the call above it says. */
 export function printed(text: string): { name?: string; text: string } {

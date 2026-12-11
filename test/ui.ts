@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
 import { build } from 'vite';
-import { agents, CHANGES, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, remember, seed, SEEN, SEEN_IMAGE, TEAM } from '../scripts/seed.ts';
+import { agents, CHANGES, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, recalled, remember, seed, SEEN, SEEN_IMAGE, TEAM } from '../scripts/seed.ts';
 import type { Launch } from '../src/server/files.ts';
 import { connect } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
@@ -33,6 +33,10 @@ for (const name of ['bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory'
   for (let i = 0; i < 6; i++) writeRun(profile, { id: `e000000${i}`, title: `An older agent ${i}`, state: 'completed', started: Date.now() - 9_000_000 - i * 1000, ended: Date.now() - 8_000_000, report: 'Done.' });
 }
 seed(createProfile(home, 'diffs'), CHANGES.length, Date.now(), CHANGES);
+// A chat that looked back over nine days, read an agent's chat and told an agent something, with its summaries.
+const recall = createProfile(home, 'recalled');
+recalled(recall, Date.now());
+remember(recall, 18);
 // A connected window whose handoff the main chat's Pi writes in the background, as after a restart.
 const handoff = createProfile(home, 'handoff');
 seed(handoff, 1, Date.now(), HANDING);
@@ -1778,6 +1782,29 @@ test('a reply, a report or a message of yours is cited whole by the button besid
   await run(page);
   assert.equal(await page.getByRole('button', { name: 'Cite reply' }).count(), replies);
   await stops(page, 'after citing');
+});
+
+test('what a chat names by number is said in words, the number only in its tooltip and opened: a look back, an agent\'s chat, an agent told, a report', async () => {
+  const page = await open('recalled'), hex = /\b(ce3d516d|a41f09c2)\b/;
+  await page.getByRole('button', { name: /Worked for/ }).last().click();
+  const rows = page.locator('[role=button][aria-expanded]').filter({ hasText: /^(Looked|Told)/ });
+  await rows.filter({ hasText: 'Looked back 3 messages' }).waitFor();
+  await rows.filter({ hasText: 'Looked back to last week' }).waitFor();
+  await rows.filter({ hasText: 'Looked at agent “How T3 Code reconnects”' }).waitFor();
+  const told = rows.filter({ hasText: 'Told “Run the shutdown test on Windows”' });
+  // The report of an agent started further back than the chat goes by its title.
+  await page.getByText('Run the shutdown test on Windows', { exact: true }).waitFor();
+  assert.doesNotMatch(await page.locator('main, body').first().innerText(), hex);
+  assert.equal(await told.getByText('“Run the shutdown test on Windows”').getAttribute('title'), 'a41f09c2');
+  await told.click();
+  await told.getByText('a41f09c2', { exact: true }).waitFor();
+  // The memory view says its lines alike.
+  await page.keyboard.press('Alt+m');
+  const lines = page.locator('[data-line]');
+  await lines.filter({ hasText: 'Told “Run the shutdown test on Windows”' }).waitFor();
+  await lines.filter({ hasText: /^Run the shutdown test on Windows · Green on Windows/ }).waitFor();
+  assert.doesNotMatch(await page.getByRole('region', { name: 'Memory view' }).or(page.getByLabel('Memory view')).first().innerText(), hex);
+  await page.context().close();
 });
 
 test('a report of several is cited one report at a time, from its tab or its section', async () => {

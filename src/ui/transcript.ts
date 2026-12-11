@@ -1,6 +1,6 @@
 import { said as recorded } from 'pi-optchat/core';
 import type { Message, PiRecord } from '../protocol.ts';
-import { asTyped, yours, type Cite, type Skill } from './cite.ts';
+import { asTyped, yours, type Cite, type Place, type Skill } from './cite.ts';
 
 /** What the chat shows, and how it gets there. The chat is the profile's log: every item is a log entry, or what a message Pi
  * has not logged yet will be logged as, so a reply looks the same while it streams, after it is logged, and a year later.
@@ -268,7 +268,7 @@ export function merged(entries: readonly Message[], page: readonly Message[]): M
  * read off the output, since the log does not say. */
 export type Step = { key: number } & (
   | { type: 'talk'; text: string; streaming?: boolean }
-  | { type: 'tool'; name: string; args: Record<string, unknown>; output?: string; images?: string[]; failed: boolean; call?: string }
+  | { type: 'tool'; name: string; args: Record<string, unknown>; output?: string; images?: string[]; failed: boolean; call?: string; /** When it was made. */ date?: string }
   | { type: 'fault'; text: string });
 export type Tool = Extract<Step, { type: 'tool' }>;
 /** The chat in the blocks it is drawn as: your message with its images, a note, a report from an agent (with the `title` it was
@@ -423,10 +423,10 @@ const COMMAND_FAILED = /(^|\n)Command (exited with code [1-9]\d*|aborted|timed o
  * printed. */
 function steps(items: readonly Item[]): Step[] {
   const result: Step[] = [], waiting: Tool[] = [];
-  for (const { key, kind, text, streaming, call, images } of items) {
+  for (const { key, kind, text, date, streaming, call, images } of items) {
     if (kind === 'talk') result.push({ key, type: 'talk', text, ...streaming && { streaming } });
     else if (kind === 'tool') {
-      const space = text.indexOf(' '), step: Tool = { key, type: 'tool', name: space < 0 ? text : text.slice(0, space), args: {}, failed: false, ...call && { call } };
+      const space = text.indexOf(' '), step: Tool = { key, type: 'tool', name: space < 0 ? text : text.slice(0, space), args: {}, failed: false, date, ...call && { call } };
       try { const args: unknown = JSON.parse(text.slice(space + 1)); if (isObject(args)) step.args = args; } catch {}
       result.push(step); waiting.push(step);
     } else if (/^Agent (error|aborted): /.test(text) || !waiting.length) result.push({ key, type: 'fault', text });
@@ -474,8 +474,51 @@ export function took(from: string, to: string) {
 const VERBS: Record<string, [doing: string, done: string]> = {
   bash: ['Running', 'Ran'], read: ['Reading', 'Read'], edit: ['Editing', 'Edited'], write: ['Writing', 'Wrote'],
   grep: ['Searching for', 'Searched for'], find: ['Finding', 'Found'], ls: ['Listing', 'Listed'],
-  zoom: ['Looking back at', 'Looked back at'], search: ['Searching memory for', 'Searched memory for'], date: ['Checking the date of', 'Checked the date of'], tell: ['Telling', 'Told'],
+  zoom: ['Looking back', 'Looked back'], search: ['Searching memory for', 'Searched memory for'], date: ['Checking the date of', 'Checked the date of'], tell: ['Telling', 'Told'],
 };
+/** When the messages of a stretch of the log were said: its earliest and its latest. */
+export interface Span { from: string; to: string }
+/** What the app knows of what calls name by number (`act`): what a run is called (an agent, or a connected window), by its id,
+ * when the messages of a line of the log were said, and the time it is. `logged`: a call's key is its place in the profile's
+ * log (the main chat, the memory view), so how far back it looked can be counted in messages. What is not known yet is said
+ * without it. */
+export interface Names { run?: (id: string) => string | undefined; span?: (line: Place) => Span | undefined; logged?: boolean; now?: number }
+/** What a zoom opened: a line of the memory (`id`+`n`), or a subagent's chat by its run id. pi-optchat tells them apart so: a
+ * number, or digits that are not eight long, is a line; Pi's run ids are eight hex digits. */
+export function zoomed({ id, n }: Record<string, unknown>): { line: Place } | { run: string } | undefined {
+  const count = typeof n === 'number' ? n : 1;
+  if (typeof id === 'number') return { line: { id, n: count } };
+  if (typeof id !== 'string' || !id) return;
+  return /^\d+$/.test(id) && id.length !== 8 ? { line: { id: Number(id), n: count } } : { run: id };
+}
+/** What the app looks up to say rows in words (`Names`): lines of the log, and runs. */
+export interface Wanted { lines: readonly Place[]; runs: readonly string[] }
+export const NOTHING_WANTED: Wanted = { lines: [], runs: [] };
+/** What the app looks up for a call to say it in words: the line a zoom opened, the run it opened or that was told something. */
+export function wanted({ name, args }: Pick<Tool, 'name' | 'args'>): Wanted {
+  const opened = name === 'zoom' ? zoomed(args) : undefined, told = name === 'tell' && typeof args.id === 'string' ? args.id : undefined;
+  return { lines: opened && 'line' in opened ? [opened.line] : [], runs: opened && 'run' in opened ? [opened.run] : told ? [told] : [] };
+}
+/** An agent's title in a line that says what was done to it, set apart from the words around it. */
+const quoted = (title: string) => `“${title}”`;
+/** Fewer messages back than this are counted; further back, the time says it. */
+const MESSAGES = 15;
+const DAY = 86_400_000;
+const midnight = (time: number) => { const date = new Date(time); return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); };
+/** How far back a look at the memory went, in words. Close to the call (`made`), by how long before it, which stays true however
+ * long ago that was: `20 minutes`. Further, by the day, as you would say it now: `to earlier today`, `to yesterday`, `to 3 days
+ * ago`, `to last week`, and past two weeks the date (`to 23 Oct`, as the page's language writes a date). A stretch of more than
+ * one day is the days it covers: `to 2–4 Dec`. */
+export function lookedBack({ from, to }: Span, made: number | undefined, now: number, locale?: string): string {
+  const start = Date.parse(from), end = Date.parse(to), dated = (time: number) => new Date(time).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' } as const;
+  const format = (time: number) => new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', ...dated(time) });
+  if (midnight(start) !== midnight(end)) return `to ${format(start).formatRange(new Date(start), new Date(end))}`;
+  const minutes = made === undefined ? -1 : Math.round((made - end) / 60_000);
+  if (minutes >= 0 && minutes < 60) return minutes <= 1 ? 'a minute' : `${minutes} minutes`;
+  // Days by the calendar, where you are: rounded, as a day with a change of clock is not 24 hours long.
+  const ago = Math.round((midnight(now) - midnight(end)) / DAY);
+  return ago <= 0 ? 'to earlier today' : ago === 1 ? 'to yesterday' : ago < 7 ? `to ${ago} days ago` : ago <= 14 ? 'to last week' : `to ${format(end).format(new Date(end))}`;
+}
 /** The argument a call is named by, the first of these it has, or else its first. */
 const NAMED = ['command', 'pattern', 'query', 'path', 'file_path', 'url', 'title', 'id'];
 /** A piece of what an opened call shows of itself. `change`: text an edit took out of the file, or put in. */
@@ -511,7 +554,7 @@ export function diff(before: string, after: string): Shown[] {
  * shows of itself when it is opened, which is only what the line (whole, once opened) does not say: an edit as the diff it
  * made, a file written as the lines it put in (`stat` counts them, once the call is done), the text told to an agent, a command
  * of several lines (the line has its first), and for anything else the arguments as given. */
-export function act({ name, args, output, failed }: Tool, live: boolean): { verb: string; subject: string; detail: Shown[]; stat?: Stat } {
+export function act({ key: place, name, args, output, failed, date }: Tool, live: boolean, names: Names = {}): { verb: string; subject: string; detail: Shown[]; stat?: Stat; hint?: string } {
   const pending = live && output === undefined, done = output !== undefined && !failed;
   if (name === 'spawn' && Array.isArray(args.tasks)) {
     const tasks = args.tasks.filter(isObject), titles = tasks.flatMap(task => typeof task.title === 'string' ? [task.title] : []), many = args.tasks.length !== 1;
@@ -523,7 +566,8 @@ export function act({ name, args, output, failed }: Tool, live: boolean): { verb
   // Pi gives null for an argument the agent left out.
   const given = Object.fromEntries(Object.entries(args).filter(([, value]) => value != null));
   const key = NAMED.find(key => key in given) ?? Object.keys(given)[0] ?? '', first = given[key], { path, offset, limit, n, edits, content, message } = given;
-  let subject = typeof first === 'string' ? first : first === undefined ? '' : JSON.stringify(first), detail: Shown[] | undefined, stat: Stat | false = false;
+  let subject = typeof first === 'string' ? first : first === undefined ? '' : JSON.stringify(first), detail: Shown[] | undefined, stat: Stat | false = false, hint: string | undefined, verbs = VERBS[name];
+  const opened = name === 'zoom' ? zoomed(given) : undefined;
   // How long a command may take is nobody's news.
   const said = [key, ...name === 'bash' ? ['timeout'] : []];
   if (name === 'read' && (typeof offset === 'number' || typeof limit === 'number')) {
@@ -531,7 +575,16 @@ export function act({ name, args, output, failed }: Tool, live: boolean): { verb
     subject += typeof limit === 'number' ? `, lines ${from}–${from + limit - 1}` : `, from line ${from}`;
     said.push('offset', 'limit');
   } else if ((name === 'grep' || name === 'find') && typeof path === 'string') { subject += ` in ${path}`; said.push('path'); }
-  else if (name === 'zoom' && typeof n === 'number') { subject += `+${n}`; said.push('n'); }
+  // A look back is said by how far back it went, and a subagent's chat by the agent's name; what it named by number is the hint.
+  else if (opened && 'run' in opened) {
+    const title = names.run?.(opened.run);
+    [verbs, subject, hint] = [title ? ['Looking at agent', 'Looked at agent'] : ['Looking at an agent\'s chat', 'Looked at an agent\'s chat'], title ? quoted(title) : '', opened.run];
+  } else if (opened) {
+    const { line } = opened, back = names.logged ? place - (line.id + line.n - 1) : 0, span = names.span?.(line);
+    said.push('n');
+    hint = `${line.id}+${line.n}`;
+    subject = back > 0 && back < MESSAGES ? `${back} ${back === 1 ? 'message' : 'messages'}` : span ? lookedBack(span, date === undefined ? undefined : Date.parse(date), names.now ?? Date.now()) : 'in memory';
+  }
   // An edit or a write that was done is the diff it made, with how many lines it put in and took out; one that is still on its
   // way or failed, the text it was given.
   else if (name === 'edit' && Array.isArray(edits)) {
@@ -543,10 +596,15 @@ export function act({ name, args, output, failed }: Tool, live: boolean): { verb
     detail = done ? (content ? content.replace(/\n$/, '').split('\n') : []).map(line => marked(line, 'added')) : [{ text: content }];
     if (done) stat = counted(detail);
   }
-  else if (name === 'tell' && typeof message === 'string') detail = [{ text: message }];
+  else if (name === 'tell' && typeof first === 'string') {
+    hint = first;
+    const title = names.run?.(first);
+    subject = title ? quoted(title) : 'an agent';
+    if (typeof message === 'string') detail = [{ text: message }];
+  }
   const [line, ...more] = subject.split('\n');
   detail ??= Object.keys(given).some(key => !said.includes(key)) ? [{ text: JSON.stringify(given, null, 2) }] : more.length ? [{ text: subject }] : [];
-  return { verb: VERBS[name]?.[pending ? 0 : 1] ?? name, subject: more.length ? `${line} …` : subject, detail, ...stat && { stat } };
+  return { verb: verbs?.[pending ? 0 : 1] ?? name, subject: more.length ? `${line} …` : subject, detail, ...stat && { stat }, ...hint && { hint } };
 }
 /** What pi-optchat's status line says that is news. It is written for a terminal (`OptChat: work · 350 messages · 2 pending ·
  * 1 agents · 1 handing off`, a window's `OptChat: work · connected window · main window not reachable`): the profile, the size

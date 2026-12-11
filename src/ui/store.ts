@@ -1,14 +1,15 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
-import { PIECE, type Command, type Config, type ImportPreview, type ImportStatus, type Line, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
+import { PIECE, type Agent, type Command, type Config, type ImportPreview, type ImportStatus, type Line, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
 import { current } from '../window.ts';
 import type { Image } from './images.ts';
-import { asTyped, yours } from './cite.ts';
+import { asTyped, yours, type Place } from './cite.ts';
 import type { Scans, Source } from './imports.ts';
 import { parseTheme, type Theme, type Unread } from './themes.ts';
 import { updates } from './updates.ts';
 import { calling, key, NO_TREE, path, read, toggled, type Tree } from './memory.ts';
-import { apply, idle, isMessage, isObject, merged, quiet, replay, stopped, without, words, type Live, type PiMessage } from './transcript.ts';
+import { apply, idle, isMessage, isObject, merged, quiet, replay, stopped, without, words, type Live, type Names, type PiMessage, type Span, type Wanted } from './transcript.ts';
+import { named } from './agents.ts';
 
 /** Everything the page knows, kept outside React: the connection to the server, and what it said. Components read it with
  * `useApp` and change it through `app`'s methods. */
@@ -38,6 +39,9 @@ export interface State {
   /** The commands each window's Pi knows, once the list a `/` opens has asked for them. */
   commands: Record<string, Command[]>;
   chats: Record<string, { total: number; messages: PiMessage[]; report?: string; ended?: number; queued?: string[] }>;
+  /** What the chat's tool calls and reports name by number, as the server read it out (`refs`), by profile: when the messages of a
+   * line (`id+n`) were said, and what a run is called. `null`: the profile has none such. Neither changes, so each is asked once. */
+  refs: Record<string, Refs>;
   /** Each profile's memory view, once it was looked at, with the lines that were opened in it. */
   memory: Record<string, Tree>;
   /** Each profile's settings and instructions as pi-optchat keeps them, once the settings page has shown them. */
@@ -74,6 +78,16 @@ export interface State {
   sidebar: boolean;
 }
 type Provider = Params<'signIn'>['provider'];
+export interface Refs { lines: Record<string, Span | null>; runs: Record<string, string | null> }
+/** What the page knows of what a profile's rows name by number (`Names`): a run is called by the name you gave its connected
+ * window, its title in the agents' list, or else what the server read out of its record; a line's dates are the server's. */
+export function naming({ windows, agents, refs }: { windows: readonly WindowState[]; agents?: readonly Agent[]; refs?: Refs }, profile: string): Pick<Names, 'run' | 'span'> {
+  return {
+    run: id => windows.find(window => window.profile === profile && window.agent === id)?.name ?? agentName(agents, id) ?? refs?.runs[id] ?? undefined,
+    span: ({ id, n }) => refs?.lines[`${id}+${n}`] ?? undefined,
+  };
+}
+const agentName = (agents: readonly Agent[] | undefined, id: string) => { const agent = agents?.find(agent => agent.id === id); return agent && named(agent); };
 const PAGE = 200, SAVED = 'optchat-app', DRAFTS = 'optchat-app-drafts', DISMISSED = 'optchat-app-cut-off', SIGN_IN_ASKS = 100;
 export const mainOf = (profile: string) => `${profile}/main`;
 const ordered = (windows: WindowState[]) => windows.toSorted((a, b) => a.profile.localeCompare(b.profile) || Number(b.role === 'main') - Number(a.role === 'main') || a.id.localeCompare(b.id, undefined, { numeric: true }));
@@ -138,7 +152,7 @@ export function called(text: string) {
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class App {
-  state: State = { connection: 'connecting', profiles: [], tabs: [], windows: [], selected: {}, logs: {}, live: {}, sessions: {}, agents: {}, github: {}, models: {}, commands: {}, chats: {}, memory: {}, config: {}, usage: {}, attached: {}, cutOff: [], dismissed: {}, scans: {}, imports: {}, imported: {}, shelves: { completing: true, completed: false }, sidebar: true };
+  state: State = { connection: 'connecting', profiles: [], tabs: [], windows: [], selected: {}, logs: {}, live: {}, sessions: {}, agents: {}, github: {}, models: {}, commands: {}, chats: {}, refs: {}, memory: {}, config: {}, usage: {}, attached: {}, cutOff: [], dismissed: {}, scans: {}, imports: {}, imported: {}, shelves: { completing: true, completed: false }, sidebar: true };
   private client?: Client;
   private retrying?: ReturnType<typeof setTimeout>;
   private closed = false;
@@ -461,6 +475,33 @@ export class App {
     const agents = await this.ask('agents', { profile, limit });
     // It is asked for every two seconds while an agent works: the page is drawn again only when something changed.
     if (agents && JSON.stringify(agents) !== JSON.stringify(this.state.agents[profile])) this.set({ agents: { ...this.state.agents, [profile]: agents } });
+  }
+  /** What is still to be asked of each profile's refs, and what was asked or is being asked (`line:` and `run:` keys). */
+  private readonly referring = new Map<string, { asked: Set<string>; lines: Place[]; runs: string[] }>();
+  /** Looks up what the chat names by number (`Refs`): what every row drawn at once wants is asked together, once. One that fails
+   * is asked again by the next row that wants it. */
+  refer(profile: string, { lines, runs }: Wanted) {
+    const at = this.referring.get(profile) ?? { asked: new Set<string>(), lines: [], runs: [] }, waiting = at.lines.length + at.runs.length;
+    this.referring.set(profile, at);
+    for (const line of lines) if (!at.asked.has(`line:${line.id}+${line.n}`)) { at.asked.add(`line:${line.id}+${line.n}`); at.lines.push(line); }
+    for (const run of runs) if (!at.asked.has(`run:${run}`)) { at.asked.add(`run:${run}`); at.runs.push(run); }
+    if (!waiting && at.lines.length + at.runs.length) setTimeout(() => void this.looked(profile));
+  }
+  private async looked(profile: string) {
+    const at = this.referring.get(profile)!, { lines, runs } = at;
+    at.lines = []; at.runs = [];
+    try {
+      const found = await this.request('refs', { profile, lines, runs }), known = this.state.refs[profile] ?? { lines: {}, runs: {} };
+      const spans = new Map(found.lines.map(({ id, n, from, to }) => [`${id}+${n}`, { from, to }])), titles = new Map(found.runs.map(({ id, title }) => [id, title]));
+      this.set({ refs: { ...this.state.refs, [profile]: {
+        lines: { ...known.lines, ...Object.fromEntries(lines.map(({ id, n }) => [`${id}+${n}`, spans.get(`${id}+${n}`) ?? null])) },
+        runs: { ...known.runs, ...Object.fromEntries(runs.map(id => [id, titles.get(id) ?? null])) },
+      } } });
+    } catch {
+      // Nothing to say of it: the rows say what they did without it, and the next that wants it asks again.
+      for (const { id, n } of lines) at.asked.delete(`line:${id}+${n}`);
+      for (const run of runs) at.asked.delete(`run:${run}`);
+    }
   }
   /** The issues and pull requests a profile's main chat named, and what GitHub says of them by now. */
   async readGitHub(profile: string, limit?: number, fresh?: boolean) {

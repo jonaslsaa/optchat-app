@@ -10,7 +10,7 @@ import { startServer } from '../src/server/server.ts';
 import { defaults, describeOwner, lockProfile } from 'pi-optchat/files';
 import { createProfile, give, png, writeRun } from '../test/support.ts';
 import { chatgptExport, writeHistories } from '../test/histories.ts';
-import { agents, ALERT, CHANGES, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, WINDOWED } from './seed.ts';
+import { agents, ALERT, CHANGES, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, recalled, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, WINDOWED } from './seed.ts';
 
 /** `npm run screenshots [directory] [--dark]`: a PNG of every main state of the UI, in /tmp/optchat-app-shots unless a directory
  * is named, and all of them in dark mode with `--dark`. It builds the UI, serves it against throwaway profiles under /tmp with
@@ -69,6 +69,10 @@ seed(createProfile(home, 'slow'), 2, NOW); // Its Pi does not start in these pic
 const long = createProfile(home, 'long');
 seed(long, 95, NOW, undefined, 40 * 60_000);
 remember(long);
+// A chat whose agent looked back over nine days, read an agent's chat and told an agent something, with its summaries.
+const recall = createProfile(home, 'recalled');
+recalled(recall, NOW);
+remember(recall, 18);
 // A chat with its summaries where a message cites what was said: the last four messages a line each, the rest folded.
 const cites = createProfile(home, 'cites');
 seed(cites, TEAM.length, NOW, TEAM);
@@ -431,6 +435,22 @@ async function pictures(browser: Browser, control: Client) {
   await slim.keyboard.press('Alt+m');
   await slim.locator('[data-line]').first().waitFor();
   await shot(slim, '32-memory-narrow');
+  // What the chat names by number, in words: how far back the agent looked, the agent whose chat it read and the one it told
+  // something (opened, with its number), and a report from an agent started further back than the chat; then the same lines in
+  // the memory view.
+  for (const dark of [false, true]) {
+    const page = await open(['recalled'], { height: 1200, dark: dark || allDark }), suffix = dark ? '-dark' : '';
+    await page.getByText('Green on Windows').waitFor();
+    await page.getByRole('button', { name: /Worked for/ }).last().click();
+    await page.getByText('Told', { exact: true }).click();
+    await page.getByText('Use the ten-second grace on Windows').waitFor();
+    await page.getByText('Green on Windows').scrollIntoViewIfNeeded();
+    await shot(page, `320-recalled${suffix}`);
+    await page.keyboard.press('Alt+m');
+    await page.locator('[data-line]').last().waitFor();
+    await shot(page, `321-recalled-memory${suffix}`);
+    await page.context().close();
+  }
   // Lines opened down to single messages: the 16 from 320 on, down to 332+2 and 334+2, with the pointer on one of them.
   for (const dark of [false, true]) {
     const page = await open(['long'], { height: 1300, dark: dark || allDark }), all = page.locator('[data-line]');

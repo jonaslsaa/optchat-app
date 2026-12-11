@@ -79,6 +79,12 @@ export class Agents {
     const handoffs = owned ? handing.map(({ id, task }) => ({ id, task })) : [];
     return { agents: [...agents.filter(working), ...ended.slice(0, limit)], more: Math.max(0, ended.length - limit), ...handoffs.length && { handing: handoffs } };
   }
+  /** What each of `ids` is called, of the profile's runs, agents and connected windows alike: the title it was started under, or
+   * else the first line of its task. Every run is read, not only the newest the list has. */
+  titles({ profile, runs: ids }: Pick<Params<'refs'>, 'profile' | 'runs'>): Result<'refs'>['runs'] {
+    const wanted = new Set(ids);
+    return readRuns(profileDirectory(this.home, profile)).flatMap(({ id, title, task }) => wanted.has(id) ? [{ id, title: title ?? task.trim().split('\n')[0] }] : []);
+  }
   one({ profile, id, after = 0 }: Params<'agent'>): Result<'agent'> {
     // A report in the chat outlives its agent's record, and a click on it asks for that agent: it has no chat, which is no error.
     const run = this.runs(profile).find(run => run.id === id), messages = run ? this.chat(run) : [];

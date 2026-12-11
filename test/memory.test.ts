@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { called, leaf, printed, reports, size, tagged } from '../src/ui/memory.ts';
+import { asks, called, leaf, printed, reports, size, tagged } from '../src/ui/memory.ts';
 
 test('a line of one message is who said it and what it says: by its own kind, else by how its summary begins', () => {
   assert.deepEqual(leaf({ kind: 'user', text: 'user: merge #95' }), { kind: 'user', text: 'merge #95' });
@@ -19,6 +19,18 @@ test('a tool call is said in the chat\'s words, with the folder a command goes t
   assert.deepEqual(called('bash {"command":"npm test"}'), { name: 'bash', verb: 'Ran', subject: 'npm test' });
   assert.deepEqual(called('spawned Opus 5.5 on the gutter'), { name: 'spawned', subject: 'spawned Opus 5.5 on the gutter' });
   assert.deepEqual(called('bash: ran the tests {not json}'), { name: 'bash', subject: 'bash: ran the tests {not json}' });
+  // What a call names by number is said in words where the page knows them, counted from the call's own place in the log.
+  const names = { logged: true, run: (id: string) => id === 'ce3d516d' ? 'Reconnects' : undefined };
+  assert.deepEqual(called('zoom {"id":340,"n":2}', names, { id: 349 }), { name: 'zoom', verb: 'Looked back', subject: '8 messages', hint: '340+2' });
+  assert.deepEqual(called('tell {"id":"ce3d516d","message":"Go on."}', names), { name: 'tell', verb: 'Told', subject: '“Reconnects”', hint: 'ce3d516d' });
+});
+
+test('a line of one message asks for what it names by number: what a call opened or told, and agents of reports without a title', () => {
+  assert.deepEqual(asks({ n: 1, kind: 'tool', text: 'tool: zoom {"id":340,"n":2}' }), { lines: [{ id: 340, n: 2 }], runs: [] });
+  assert.deepEqual(asks({ n: 1, kind: 'tool', text: 'tool: tell {"id":"ce3d516d","message":"Go on."}' }), { lines: [], runs: ['ce3d516d'] });
+  assert.deepEqual(asks({ n: 1, kind: 'work', text: 'work: [ce3d516d · Reconnects] Done.\n\nFull chat: zoom("ce3d516d")\n\n[a41f09c2] Offline.\n\nFull chat: zoom("a41f09c2")' }), { lines: [], runs: ['a41f09c2'] });
+  // A summary names nothing to look up.
+  assert.deepEqual(asks({ n: 2, text: 'tool: zoom {"id":340}' }), { lines: [], runs: [] });
 });
 
 test('a result goes without its tool\'s name, and a report by its agent and title', () => {

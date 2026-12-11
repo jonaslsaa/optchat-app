@@ -310,6 +310,38 @@ export function agents(directory: string, end: number) {
   run('b2c4e6f8', undefined, 'Count the lines of TypeScript in src/ and say which file is the longest.\nReport one line.', 'completed', 7200, { ended: ago(7188), report: '4,812 lines; `src/ui/transcript.ts` is the longest at 361.' });
 }
 
+/** A chat whose agent looked back in its memory, at an agent's chat, and told an agent something: the rows that name a message
+ * or an agent by its number, and a report whose agent was started further back than the chat. Its earlier turns are spread
+ * over the nine days before `end`, the last of them a few messages before the call that looks back at it; its agents are
+ * `agents`'. */
+export function recalled(directory: string, end: number) {
+  const said: { kind: Said[0]; text: string; date: number }[] = [], minute = 60_000, day = 24 * 60 * minute;
+  /** Says a turn from `start` on, a message a minute, and gives the number of its first message. */
+  const turn = (lines: Said[], start: number) => { const first = said.length; lines.forEach(([kind, text], at) => said.push({ kind, text, date: start + at * minute })); return first; };
+  const lastWeek = turn(TURNS[0], end - 9 * day), sixDays = turn(TURNS[1], end - 6 * day);
+  turn(TURNS[3], end - 5 * day);
+  const threeDays = turn(TURNS[4], end - 3 * day), yesterday = turn(TURNS[2], end - day), today = turn(TEAM[0], end - 5 * 60 * minute);
+  turn(TURNS[4], end - 3 * 60 * minute);
+  turn(TURNS[1], end - 40 * minute);
+  const near = said.length - 1, zoom = (id: number | string, n?: number): Said => ['tool', `zoom ${JSON.stringify({ id, ...n && { n } })}`];
+  turn([
+    ['user', 'Where did we leave the Windows shutdown fix? And did the reconnect agent find anything we missed?'],
+    ['talk', 'I\'ll look back at what we said, then check on the agents.'],
+    zoom(near), ['echo', 'zoom: talk: One WebSocket carrying JSON…'],
+    zoom(today), ['echo', 'zoom: user: The shutdown test fails on Windows…'],
+    zoom(yesterday), ['echo', 'zoom: user: Spawn someone to check how T3 Code handles reconnects…'],
+    zoom(threeDays), ['echo', 'zoom: user: run the whole test suite…'],
+    zoom(sixDays, 4), ['echo', 'zoom: summary of the protocol and the reconnect report…'],
+    zoom(lastWeek), ['echo', 'zoom: user: Can you look at why the server takes so long to stop…'],
+    zoom('ce3d516d'), ['echo', 'zoom: [user] Read-only investigation of the reconnect path…'],
+    ['tool', `tell ${JSON.stringify({ id: 'a41f09c2', message: 'Use the ten-second grace on Windows, and report when the run is green.' })}`], ['echo', 'tell: Sent.'],
+    ['talk', 'The fix raised the grace to ten seconds on Windows (`test/pi.test.ts`), and `docs/windows.md` says why. The reconnect agent found nothing we missed: T3 Code replays by sequence number, as we do. I told the Windows agent to report once its run is green.'],
+    ['work', '[a41f09c2] **Green on Windows.** The shutdown test passes with the ten-second grace: run 8852, 4.1 s.\n\nFull chat: zoom("a41f09c2")'],
+  ], end - 18 * minute);
+  mkdirSync(join(directory, 'main'), { recursive: true });
+  writeFileSync(join(directory, 'main', '2026-11-12.jsonl'), said.map(({ kind, text, date }, i) => `${JSON.stringify({ i, kind, date: new Date(date).toISOString(), text })}\n`).join(''));
+  agents(directory, end);
+}
 /** Writes `turns` turns of the chat (`from`, over again) to the profile in `directory`, a message a minute (or every `apart`
  * ms), the newest that long before `end`. */
 export function seed(directory: string, turns: number, end = Date.UTC(2026, 10, 12, 9, 0, 0), from = TURNS, apart = 60_000) {

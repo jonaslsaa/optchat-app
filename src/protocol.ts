@@ -274,6 +274,11 @@ export const methods = {
    * as they were said, never their summaries nor a logged zoom or search, in any case, newest first. `hits` are the newest 20
    * of those before message `before` (of all, without it), and `more` is how many older ones that leaves. */
   search: method(Type.Object({ profile: Type.String(), text: Type.String({ minLength: 1 }), before: Type.Optional(id) }), Type.Object({ hits: Type.Array(Hit), more: id })),
+  /** What the chat's tool calls and reports name by number, so the page can say it in words: when the messages `id`+`n` of
+   * `lines` were said (`from` and `to`, as a `Line` has them), and what each run of `runs` (an agent, or a connected window) is
+   * called: the title it was started under, or else the first line of its task. What the profile does not have is left out. */
+  refs: method(Type.Object({ profile: Type.String(), lines: Type.Array(Type.Object({ id, n: Type.Integer({ minimum: 1 }) }), { maxItems: 500 }), runs: Type.Array(Type.String(), { maxItems: 500 }) }),
+    Type.Object({ lines: Type.Array(Type.Object({ id, n: Type.Integer({ minimum: 1 }), from: Type.String(), to: Type.String() })), runs: Type.Array(Type.Object({ id: Type.String(), title: Type.String() })) })),
 
   /** A profile's subagents, read from disk: those at work, and the newest `limit` of those that have ended (30 unless said);
    * `more` is how many ended ones that leaves out. No Pi is asked, so the list is there whether or not one runs. `handing`: the

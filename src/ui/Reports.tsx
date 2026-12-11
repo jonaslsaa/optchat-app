@@ -6,14 +6,15 @@ import type { Agent } from '../protocol.ts';
 import { stood } from './agents.ts';
 import { CiteButton, type CiteMessage } from './Cite.tsx';
 import { Markdown } from './Markdown.tsx';
-import { AgentsInChat, Clamp, Mark, Time, Took, TONES } from './Rows.tsx';
+import { AgentsInChat, Clamp, Mark, Time, Took, TONES, useNames } from './Rows.tsx';
 import { app } from './store.ts';
-import { copied, plainly, type Part, type Report } from './transcript.ts';
+import { copied, plainly, type Names, type Part, type Report } from './transcript.ts';
 import { cn, CopyButton } from './ui.tsx';
 
 /** What OptChat itself puts in the chat: the reports of subagents. One report is a card named by the title its agent was started
- * under, or else by the agent's number. The reports of one spawn that arrive together (pi-optchat's `groupReports`) are one card,
- * drawn as the settings say (`reports`): a tab for each, one shown at a time, or a section for each, one under the other. Where
+ * under, or else what the page knows it by (`useNames`: the name of a connected window that handed off, the title in the
+ * agents' list or in the agent's record), and with none just "Report": the agent's number is only in the tooltip. The reports
+ * of one spawn that arrive together (pi-optchat's `groupReports`) are one card, drawn as the settings say (`reports`): a tab for each, one shown at a time, or a section for each, one under the other. Where
  * agents can be opened (`onAgent`), a report's name opens its agent's chat. How an agent ended and how long it worked come from
  * the agents' list where the chat has it (`AgentsInChat`), and else from what its report says. */
 
@@ -24,20 +25,21 @@ type OnCite = CiteMessage | undefined;
 /** A report as it is drawn: what it says for you (`lead`, `text`), how its agent ended, the agent as the list has it, and what
  * a copy of it is. */
 type Shown = Report & ReturnType<typeof plainly> & { state?: Agent['state']; from?: Agent; name: string; copy: string };
-function shown(report: Report, agents: readonly Agent[]): Shown {
+function shown(report: Report, agents: readonly Agent[], names: Names): Shown {
   // The list has an agent as it is now: one that was started again since has a later run, which is not this report's. It is this
   // report's run while the list's first line of its report is this one's (the server's `headline`).
   const said = plainly(report.body), headline = report.body.split('\n').find(line => line.trim())?.trim().slice(0, 200);
   const from = report.agent === undefined ? undefined : agents.find(agent => agent.id === report.agent && !working(agent) && agent.headline === headline);
   return {
     ...report, ...said, from, state: from?.state ?? said.ended,
-    name: report.title ?? (report.agent ? `Report from ${report.agent}` : 'Report'), copy: copied(report.body),
+    name: report.title ?? (report.agent && names.run?.(report.agent)) ?? 'Report', copy: copied(report.body),
   };
 }
 
-export const ReportRow = memo(function ReportRow({ part, onAgent, onCite }: { part: Work; onAgent?: (agent: string) => void; onCite?: CiteMessage }) {
+export const ReportRow = memo(function ReportRow({ part, profile, onAgent, onCite }: { part: Work; profile: string; onAgent?: (agent: string) => void; onCite?: CiteMessage }) {
   const { agents } = useContext(AgentsInChat), layout = useSyncExternalStore(app.subscribe, () => app.state.settings?.reports ?? 'tabs');
-  const reports = useMemo(() => part.reports.map(report => shown(report, agents)), [part.reports, agents]);
+  const untitled = useMemo(() => ({ lines: [], runs: part.reports.flatMap(({ agent, title }) => agent && title === undefined ? [agent] : []) }), [part.reports]), names = useNames(profile, untitled);
+  const reports = useMemo(() => part.reports.map(report => shown(report, agents, names)), [part.reports, agents, names]);
   if (reports.length === 1) {
     const [report] = reports;
     return (

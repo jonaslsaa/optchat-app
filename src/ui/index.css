@@ -41,6 +41,7 @@
   --color-cite-card: var(--cite-card);
   --color-cite-ink: var(--cite-ink);
   --color-skill-ink: var(--skill-ink);
+  --color-file-ink: var(--file-ink);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-muted-foreground: var(--sidebar-muted-foreground);
@@ -177,6 +178,8 @@
   --cite-ink: var(--primary);
   /* A skill a message runs: its chip's box and name, in a magenta of their own, lighter in the dark. */
   --skill-ink: oklch(0.5 0.17 322);
+  /* A file a message names (`@path`), as its chip in the composer shows it: a teal of its own, lighter in the dark. */
+  --file-ink: oklch(0.5 0.1 205);
 
   @variant dark {
     color-scheme: dark;
@@ -211,6 +214,7 @@
     --cite-line: color-mix(in srgb, var(--foreground) 9%, transparent);
     --cite-ink: color-mix(in oklab, var(--primary) 62%, var(--color-white));
     --skill-ink: oklch(0.76 0.13 322);
+    --file-ink: oklch(0.78 0.1 205);
   }
 }
 

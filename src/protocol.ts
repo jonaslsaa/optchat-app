@@ -7,6 +7,10 @@ import { THINKING } from './models.ts';
  * each; the server also pushes what happens in windows. Every type the UI needs is inferred from the schemas in this file, which
  * imports nothing from Node. */
 
+/** What the desktop app's preload gives its page, as `window.optchat` (`src/desktop/preload.ts`): the path of a file dropped
+ * on it. A page in a browser has none. */
+export interface Desktop { pathOf: (file: File) => string }
+
 const id = Type.Integer({ minimum: 0 });
 /** The longest name a window is given, as pi-optchat cuts a run's title. */
 export const NAME = 128;

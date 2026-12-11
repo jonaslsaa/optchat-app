@@ -704,6 +704,38 @@ async function pictures(browser: Browser, control: Client) {
   await at.getByRole('textbox', { name: 'Message' }).pressSequentially('lose its list on Esc?');
   await at.getByRole('listbox', { name: 'Files' }).waitFor({ state: 'detached' });
   await shot(at, '262-mentions-picked');
+  // The skills and files a message names, as chips in the words while it is typed: picked from the lists, light and dark,
+  // the list of skills a `/` further on opens beside them, and a file dropped on the composer (the desktop app knows its
+  // path; the image dropped with it waits above).
+  for (const [suffix, options] of [['', {}], ['-dark', { dark: true }]] as const) {
+    const page = await open(['mentions'], options), box = page.getByRole('textbox', { name: 'Message' });
+    await box.pressSequentially('Run /sol');
+    await page.getByRole('listbox', { name: 'Skills' }).getByRole('option', { name: /sol-loop/ }).waitFor();
+    await page.keyboard.press('Tab');
+    await box.locator('[data-text="/skill:sol-loop"]').waitFor();
+    await box.pressSequentially('on @src/ui/co');
+    await page.getByRole('option', { name: /^Composer\.tsx/ }).waitFor();
+    for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) await page.keyboard.press(key);
+    await box.pressSequentially('and @READ');
+    await page.getByRole('option', { name: /^README\.md/ }).waitFor();
+    await page.keyboard.press('Enter');
+    await box.pressSequentially('to see why the list closes on Esc.');
+    await page.getByRole('listbox', { name: 'Files' }).waitFor({ state: 'detached' });
+    await shot(page, `264-composer-chips${suffix}`);
+    if (suffix) continue;
+    await box.pressSequentially(' Then check it with /');
+    await page.getByRole('listbox', { name: 'Skills' }).waitFor();
+    await shot(page, '265-composer-chips-skill-list');
+  }
+  {
+    const page = await open(['mentions']), box = page.getByRole('textbox', { name: 'Message' });
+    await page.evaluate(cwd => { globalThis.optchat = { pathOf: file => file.name === 'notes.md' ? `${cwd}/docs/notes.md` : `/Users/me/Downloads/${file.name}` }; }, project);
+    await box.fill('Compare these with the screenshot:');
+    await give(page, 'drop', [{ name: 'notes.md', type: 'text/markdown', data: Buffer.from('# Notes') }, { name: 'old plan.pdf', type: 'application/pdf', data: Buffer.from('%PDF') }, { name: 'shot.png', type: 'image/png', data: png(64, [60, 90, 220]) }]);
+    await box.locator('[data-text="@docs/notes.md"]').waitFor();
+    await page.getByRole('list', { name: 'Images to send' }).waitFor();
+    await shot(page, '266-composer-dropped-files');
+  }
   // A line of a report selected, and the button that cites it; then the comment popover right where the Cite button was,
   // two citations (one commented, one plain) as chips over what is typed, editing a chip's comment, as cards in the message
   // once it is sent, and the same message as the log has it, dark and narrow.
@@ -1027,12 +1059,12 @@ async function pictures(browser: Browser, control: Client) {
   await box.fill('half a thought');
   await typed.reload();
   await box.waitFor();
-  if (await box.inputValue() !== 'half a thought') throw new Error('What was typed and not sent is gone after a reload.');
+  if ((await box.innerText()).trim() !== 'half a thought') throw new Error('What was typed and not sent is gone after a reload.');
   await box.press('Enter');
   await typed.getByText('half a thought').waitFor();
   await typed.reload();
   await box.waitFor();
-  if (await box.inputValue() !== '') throw new Error('A message that was sent is in the box again after a reload.');
+  if ((await box.innerText()).trim() !== '') throw new Error('A message that was sent is in the box again after a reload.');
 
   // Another profile: the list of profiles with the way to a new one under it, the dialog that names it, a name there is
   // already, and the dialog narrow and dark. Nothing is made.

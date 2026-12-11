@@ -36,7 +36,7 @@ seed(createProfile(home, 'diffs'), CHANGES.length, Date.now(), CHANGES);
 // A chat that looked back over nine days, read an agent's chat and told an agent something, with its summaries.
 const recall = createProfile(home, 'recalled');
 recalled(recall, Date.now());
-remember(recall, 18);
+remember(recall, 20);
 // A connected window whose handoff the main chat's Pi writes in the background, as after a restart.
 const handoff = createProfile(home, 'handoff');
 seed(handoff, 1, Date.now(), HANDING);
@@ -1785,7 +1785,7 @@ test('a reply, a report or a message of yours is cited whole by the button besid
 });
 
 test('what a chat names by number is said in words, the number only in its tooltip and opened: a look back, an agent\'s chat, an agent told, a report', async () => {
-  const page = await open('recalled'), hex = /\b(ce3d516d|a41f09c2)\b/;
+  const page = await open('recalled'), hex = /\b(ce3d516d|a41f09c2|5d0e6f1b|b2c4e6f8)\b/;
   await page.getByRole('button', { name: /Worked for/ }).last().click();
   const rows = page.locator('[role=button][aria-expanded]').filter({ hasText: /^(Looked|Told)/ });
   await rows.filter({ hasText: 'Looked back 3 messages' }).waitFor();
@@ -1793,7 +1793,7 @@ test('what a chat names by number is said in words, the number only in its toolt
   await rows.filter({ hasText: 'Looked at agent “How T3 Code reconnects”' }).waitFor();
   const told = rows.filter({ hasText: 'Told “Run the shutdown test on Windows”' });
   // The report of an agent started further back than the chat goes by its title.
-  await page.getByText('Run the shutdown test on Windows', { exact: true }).waitFor();
+  await page.getByText('Report: Run the shutdown test on Windows', { exact: true }).waitFor();
   assert.doesNotMatch(await page.locator('main, body').first().innerText(), hex);
   assert.equal(await told.getByText('“Run the shutdown test on Windows”').getAttribute('title'), 'a41f09c2');
   await told.click();
@@ -1803,6 +1803,8 @@ test('what a chat names by number is said in words, the number only in its toolt
   const lines = page.locator('[data-line]');
   await lines.filter({ hasText: 'Told “Run the shutdown test on Windows”' }).waitFor();
   await lines.filter({ hasText: /^Run the shutdown test on Windows · Green on Windows/ }).waitFor();
+  // A spawn's result names the agents it started.
+  await lines.filter({ hasText: 'Started “Draft the release notes” and “Count the lines of TypeScript' }).waitFor();
   assert.doesNotMatch(await page.getByRole('region', { name: 'Memory view' }).or(page.getByLabel('Memory view')).first().innerText(), hex);
   await page.context().close();
 });

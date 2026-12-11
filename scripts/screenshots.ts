@@ -72,7 +72,7 @@ remember(long);
 // A chat whose agent looked back over nine days, read an agent's chat and told an agent something, with its summaries.
 const recall = createProfile(home, 'recalled');
 recalled(recall, NOW);
-remember(recall, 18);
+remember(recall, 20);
 // A chat with its summaries where a message cites what was said: the last four messages a line each, the rest folded.
 const cites = createProfile(home, 'cites');
 seed(cites, TEAM.length, NOW, TEAM);

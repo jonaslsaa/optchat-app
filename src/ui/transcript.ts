@@ -486,10 +486,10 @@ export interface Names { run?: (id: string) => string | undefined; span?: (line:
 /** What a zoom opened: a line of the memory (`id`+`n`), or a subagent's chat by its run id. pi-optchat tells them apart so: a
  * number, or digits that are not eight long, is a line; Pi's run ids are eight hex digits. */
 export function zoomed({ id, n }: Record<string, unknown>): { line: Place } | { run: string } | undefined {
-  const count = typeof n === 'number' ? n : 1;
-  if (typeof id === 'number') return { line: { id, n: count } };
-  if (typeof id !== 'string' || !id) return;
-  return /^\d+$/.test(id) && id.length !== 8 ? { line: { id: Number(id), n: count } } : { run: id };
+  if (typeof id === 'string' && id && !(/^\d+$/.test(id) && id.length !== 8)) return { run: id };
+  // What is no line of a log is no line: it says nothing, rather than make the server refuse what it is asked with it.
+  const line = { id: typeof id === 'string' ? Number(id) : id, n: n ?? 1 };
+  if (typeof line.id === 'number' && typeof line.n === 'number' && Number.isSafeInteger(line.id) && line.id >= 0 && Number.isSafeInteger(line.n) && line.n >= 1) return { line: { id: line.id, n: line.n } };
 }
 /** What the app looks up to say rows in words (`Names`): lines of the log, and runs. */
 export interface Wanted { lines: readonly Place[]; runs: readonly string[] }
@@ -510,7 +510,9 @@ const midnight = (time: number) => { const date = new Date(time); return new Dat
  * ago`, `to last week`, and past two weeks the date (`to 23 Oct`, as the page's language writes a date). A stretch of more than
  * one day is the days it covers: `to 2–4 Dec`. */
 export function lookedBack({ from, to }: Span, made: number | undefined, now: number, locale?: string): string {
-  const start = Date.parse(from), end = Date.parse(to), dated = (time: number) => new Date(time).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' } as const;
+  const start = Date.parse(from), end = Date.parse(to);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 'in memory';
+  const dated = (time: number) => new Date(time).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' } as const;
   const format = (time: number) => new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', ...dated(time) });
   if (midnight(start) !== midnight(end)) return `to ${format(start).formatRange(new Date(start), new Date(end))}`;
   const minutes = made === undefined ? -1 : Math.round((made - end) / 60_000);
@@ -578,12 +580,14 @@ export function act({ key: place, name, args, output, failed, date }: Tool, live
   // A look back is said by how far back it went, and a subagent's chat by the agent's name; what it named by number is the hint.
   else if (opened && 'run' in opened) {
     const title = names.run?.(opened.run);
-    [verbs, subject, hint] = [title ? ['Looking at agent', 'Looked at agent'] : ['Looking at an agent\'s chat', 'Looked at an agent\'s chat'], title ? quoted(title) : '', opened.run];
+    [verbs, subject, hint] = [title ? ['Looking at agent', 'Looked at agent'] : ['Looking at', 'Looked at'], title ? quoted(title) : 'an agent\'s chat', opened.run];
   } else if (opened) {
-    const { line } = opened, back = names.logged ? place - (line.id + line.n - 1) : 0, span = names.span?.(line);
+    // Counted in messages while the line is close, unless it holds more than one day: from its last message it is close, and
+    // it goes back much further.
+    const { line } = opened, back = names.logged ? place - (line.id + line.n - 1) : 0, span = names.span?.(line), days = span && midnight(Date.parse(span.from)) !== midnight(Date.parse(span.to));
     said.push('n');
     hint = `${line.id}+${line.n}`;
-    subject = back > 0 && back < MESSAGES ? `${back} ${back === 1 ? 'message' : 'messages'}` : span ? lookedBack(span, date === undefined ? undefined : Date.parse(date), names.now ?? Date.now()) : 'in memory';
+    subject = back > 0 && back < MESSAGES && !days ? `${back} ${back === 1 ? 'message' : 'messages'}` : span ? lookedBack(span, date === undefined ? undefined : Date.parse(date), names.now ?? Date.now()) : 'in memory';
   }
   // An edit or a write that was done is the diff it made, with how many lines it put in and took out; one that is still on its
   // way or failed, the text it was given.
@@ -596,9 +600,11 @@ export function act({ key: place, name, args, output, failed, date }: Tool, live
     detail = done ? (content ? content.replace(/\n$/, '').split('\n') : []).map(line => marked(line, 'added')) : [{ text: content }];
     if (done) stat = counted(detail);
   }
-  else if (name === 'tell' && typeof first === 'string') {
-    hint = first;
-    const title = names.run?.(first);
+  else if (name === 'tell') {
+    // Whose it is, by the id alone: while the call streams in, what it has of its arguments may not have that yet.
+    const told = typeof given.id === 'string' ? given.id : undefined, title = told && names.run?.(told);
+    hint = told;
+    said.push('id');
     subject = title ? quoted(title) : 'an agent';
     if (typeof message === 'string') detail = [{ text: message }];
   }

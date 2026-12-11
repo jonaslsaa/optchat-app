@@ -88,12 +88,25 @@ export function asks(line: Pick<Line, 'n' | 'kind' | 'text'>): Wanted {
   if (line.n !== 1) return NOTHING_WANTED;
   const { kind, text } = leaf(line), call = kind === 'tool' ? parsed(text) : undefined;
   if (call) return wanted(call);
+  if (kind === 'echo') return { lines: [], runs: started(printed(text))?.runs ?? [] };
   return kind === 'work' ? { lines: [], runs: reported(text).flatMap(({ agent, title }) => agent && title === undefined ? [agent] : []) } : NOTHING_WANTED;
 }
 /** A tool's result without the tool's name in front, which the call above it says. */
 export function printed(text: string): { name?: string; text: string } {
   const [head = '', name] = /^([\w-]+): /.exec(text) ?? [];
   return { ...name !== undefined && { name }, text: text.slice(head.length) };
+}
+/** The agents a spawn started, as its result names them (`Started: ce3d516d, a41f09c2. Reports will…`), and what it says after. */
+export function started({ name, text }: ReturnType<typeof printed>): { runs: string[]; rest: string } | undefined {
+  const [, ids, rest = ''] = name === 'spawn' ? /^Started: (\w+(?:, \w+)*)\.(?: ([^]*))?$/.exec(text) ?? [] : [];
+  return ids === undefined ? undefined : { runs: ids.split(', '), rest };
+}
+/** A spawn's result in words: the agents it started by their names (`names`), those the page has no name for counted. */
+export function spawned({ runs, rest }: NonNullable<ReturnType<typeof started>>, names: Names): string {
+  const known = runs.flatMap(run => names.run?.(run) ?? []).map(title => `“${title}”`), others = runs.length - known.length;
+  const counted = others && (known.length ? `${others} other ${others === 1 ? 'agent' : 'agents'}` : others === 1 ? 'an agent' : `${others} agents`);
+  const all = [...known, ...counted ? [counted] : []], last = all.pop();
+  return `Started ${all.length ? `${all.join(', ')} and ${last}` : last}.${rest && ` ${rest}`}`;
 }
 /** What pi-optchat puts in front of what an agent said while it still works. */
 const RUNNING = 'Message from subagent (still running): ';

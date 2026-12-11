@@ -83,7 +83,10 @@ export class Agents {
    * else the first line of its task. Every run is read, not only the newest the list has. */
   titles({ profile, runs: ids }: Pick<Params<'refs'>, 'profile' | 'runs'>): Result<'refs'>['runs'] {
     const wanted = new Set(ids);
-    return readRuns(profileDirectory(this.home, profile)).flatMap(({ id, title, task }) => wanted.has(id) ? [{ id, title: title ?? task.trim().split('\n')[0] }] : []);
+    return readRuns(profileDirectory(this.home, profile)).flatMap(({ id, title, task }) => {
+      const called = title?.trim() || task.trim().split('\n')[0]?.trim();
+      return wanted.has(id) && called ? [{ id, title: called }] : [];
+    });
   }
   one({ profile, id, after = 0 }: Params<'agent'>): Result<'agent'> {
     // A report in the chat outlives its agent's record, and a click on it asks for that agent: it has no chat, which is no error.

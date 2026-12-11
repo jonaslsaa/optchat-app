@@ -335,6 +335,16 @@ test('what the chat names by number is looked up once for every row that wants i
   app.refer('named', { lines: [{ id: 8, n: 4 }], runs: ['cccccccc'] });
   await sleep(50);
   assert.equal(app.state.refs.named, refs.named);
+  // More than one request takes is asked in turns.
+  app.refer('named', { lines: Array.from({ length: 600 }, (_, id) => ({ id: id + 100, n: 1 })), runs: [] });
+  await until(state => Object.keys(state.refs.named?.lines ?? {}).length === 602);
+  // Another memory numbers its messages anew: when they were said is asked again, and the agents' names are kept.
+  await app.readMemory('named');
+  writeMemory(profile, 20);
+  await app.readMemory('named');
+  assert.deepEqual(app.state.refs.named, { lines: {}, runs: refs.named.runs });
+  app.refer('named', { lines: [{ id: 8, n: 4 }], runs: [] });
+  await until(state => state.refs.named?.lines['8+4'] !== undefined);
 });
 
 test('the memory view opens line by line down to a message, and what is open stays open when it is read again', async t => {

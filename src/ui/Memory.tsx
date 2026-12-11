@@ -4,7 +4,7 @@ import type { Hit, Line, Message, WindowState } from '../protocol.ts';
 import { CiteButton, CiteSelection, type CiteAnchor } from './Cite.tsx';
 import { whole, type Cite, type Place } from './cite.ts';
 import { escapes, label } from './keys.ts';
-import { asks, called, isOpen, key, leaf, listed, polled, printed, reports, since, size, tagged, WHO, type Kind, type Search, type Tree } from './memory.ts';
+import { asks, called, isOpen, key, leaf, listed, polled, printed, reports, since, size, spawned, started, tagged, WHO, type Kind, type Search, type Tree } from './memory.ts';
 import { ReportRow } from './Reports.tsx';
 import { InLog, NoteRow, ReplyRow, StepRow, toolIcon, useNames, UserRow } from './Rows.tsx';
 import { app } from './store.ts';
@@ -67,8 +67,9 @@ function message(kind: Kind | undefined, text: string, names: Names, line: Line)
       : <><span className="text-foreground/85">{verb}</span> {folder && <span className="select-none">{folder} › </span>}<span title={hint} className={cn(name === 'bash' && 'font-mono text-[0.9em]')}>{subject}</span></> };
   }
   if (kind === 'echo') {
-    const { name, text: output } = printed(text);
-    return { Icon: ICON.echo, label: name ? `Result of ${name}` : WHO.echo, className: 'line-clamp-2 text-[13px] text-muted-foreground', words: <Coded text={output} /> };
+    const result = printed(text), { name, text: output } = result, agents = started(result);
+    return { Icon: ICON.echo, label: name ? `Result of ${name}` : WHO.echo, className: 'line-clamp-2 text-[13px] text-muted-foreground',
+      words: agents ? <span title={agents.runs.join(', ')}>{spawned(agents, names)}</span> : <Coded text={output} /> };
   }
   // Each report by its agent's name (its number in the tooltip), and whether it still ran, not selected with its words.
   if (kind === 'work') return { Icon: ICON.work, label: WHO.work, className: 'line-clamp-2', words: reports(text).map(({ agent, title, running, text: body }, at) => {

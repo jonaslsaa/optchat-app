@@ -12,6 +12,8 @@ const id = Type.Integer({ minimum: 0 });
 export const NAME = 128;
 /** The longest name a profile is shown by, as long as the longest profile id pi-optchat takes. */
 export const PROFILE_NAME = 64;
+/** The most lines, and the most runs, one `refs` asks of. */
+export const REFS = 500;
 
 /** A message of a profile's log, as pi-optchat keeps it (its `Entry`): `user` (your words), `talk` (the agent's replies), `tool`
  * and `echo` (tool calls and results), `note`, `work` (subagent reports). One with an `origin` is imported history. */
@@ -277,7 +279,7 @@ export const methods = {
   /** What the chat's tool calls and reports name by number, so the page can say it in words: when the messages `id`+`n` of
    * `lines` were said (`from` and `to`, as a `Line` has them), and what each run of `runs` (an agent, or a connected window) is
    * called: the title it was started under, or else the first line of its task. What the profile does not have is left out. */
-  refs: method(Type.Object({ profile: Type.String(), lines: Type.Array(Type.Object({ id, n: Type.Integer({ minimum: 1 }) }), { maxItems: 500 }), runs: Type.Array(Type.String(), { maxItems: 500 }) }),
+  refs: method(Type.Object({ profile: Type.String(), lines: Type.Array(Type.Object({ id, n: Type.Integer({ minimum: 1 }) }), { maxItems: REFS }), runs: Type.Array(Type.String(), { maxItems: REFS }) }),
     Type.Object({ lines: Type.Array(Type.Object({ id, n: Type.Integer({ minimum: 1 }), from: Type.String(), to: Type.String() })), runs: Type.Array(Type.Object({ id: Type.String(), title: Type.String() })) })),
 
   /** A profile's subagents, read from disk: those at work, and the newest `limit` of those that have ended (30 unless said);

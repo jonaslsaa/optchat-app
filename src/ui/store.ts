@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
-import { PIECE, type Agent, type Command, type Config, type ImportPreview, type ImportStatus, type Line, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
+import { PIECE, REFS, type Agent, type Command, type Config, type ImportPreview, type ImportStatus, type Line, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
 import { current } from '../window.ts';
 import type { Image } from './images.ts';
 import { asTyped, yours, type Place } from './cite.ts';
@@ -483,15 +483,22 @@ export class App {
   refer(profile: string, { lines, runs }: Wanted) {
     const at = this.referring.get(profile) ?? { asked: new Set<string>(), lines: [], runs: [] }, waiting = at.lines.length + at.runs.length;
     this.referring.set(profile, at);
-    for (const line of lines) if (!at.asked.has(`line:${line.id}+${line.n}`)) { at.asked.add(`line:${line.id}+${line.n}`); at.lines.push(line); }
-    for (const run of runs) if (!at.asked.has(`run:${run}`)) { at.asked.add(`run:${run}`); at.runs.push(run); }
+    const known = this.state.refs[profile];
+    for (const line of lines) if (!at.asked.has(`line:${line.id}+${line.n}`) && known?.lines[`${line.id}+${line.n}`] === undefined) { at.asked.add(`line:${line.id}+${line.n}`); at.lines.push(line); }
+    for (const run of runs) if (!at.asked.has(`run:${run}`) && known?.runs[run] === undefined) { at.asked.add(`run:${run}`); at.runs.push(run); }
     if (!waiting && at.lines.length + at.runs.length) setTimeout(() => void this.looked(profile));
   }
+  /** Asks for what is waiting to be, at most as much as one `refs` takes, and the rest next. An answer about a memory the
+   * profile no longer has (`renumbered`) is not kept. */
   private async looked(profile: string) {
-    const at = this.referring.get(profile)!, { lines, runs } = at;
-    at.lines = []; at.runs = [];
+    const at = this.referring.get(profile);
+    if (!at || !at.lines.length && !at.runs.length) return;
+    const lines = at.lines.splice(0, REFS), runs = at.runs.splice(0, REFS);
+    if (at.lines.length || at.runs.length) setTimeout(() => void this.looked(profile));
     try {
-      const found = await this.request('refs', { profile, lines, runs }), known = this.state.refs[profile] ?? { lines: {}, runs: {} };
+      const found = await this.request('refs', { profile, lines, runs });
+      if (this.referring.get(profile) !== at) return;
+      const known = this.state.refs[profile] ?? { lines: {}, runs: {} };
       const spans = new Map(found.lines.map(({ id, n, from, to }) => [`${id}+${n}`, { from, to }])), titles = new Map(found.runs.map(({ id, title }) => [id, title]));
       this.set({ refs: { ...this.state.refs, [profile]: {
         lines: { ...known.lines, ...Object.fromEntries(lines.map(({ id, n }) => [`${id}+${n}`, spans.get(`${id}+${n}`) ?? null])) },
@@ -499,9 +506,17 @@ export class App {
       } } });
     } catch {
       // Nothing to say of it: the rows say what they did without it, and the next that wants it asks again.
+      if (this.referring.get(profile) !== at) return;
       for (const { id, n } of lines) at.asked.delete(`line:${id}+${n}`);
       for (const run of runs) at.asked.delete(`run:${run}`);
     }
+  }
+  /** The messages of a profile are numbered again (another memory): when they were said is asked again, and what agents are
+   * called is still known. */
+  private renumbered(profile: string) {
+    const runs = this.state.refs[profile]?.runs ?? {};
+    this.referring.delete(profile);
+    if (this.state.refs[profile]) this.set({ refs: { ...this.state.refs, [profile]: { lines: {}, runs } } });
   }
   /** The issues and pull requests a profile's main chat named, and what GitHub says of them by now. */
   async readGitHub(profile: string, limit?: number, fresh?: boolean) {
@@ -557,6 +572,7 @@ export class App {
     if (renewed) {
       const { [profile]: _, ...logs } = this.state.logs;
       this.set({ logs });
+      this.renumbered(profile);
       void this.read(profile);
       if (this.state.memory[profile]) void this.readMemory(profile);
     }
@@ -622,6 +638,7 @@ export class App {
     // It is read again whenever the chat moves: the page is drawn again only when the view did.
     if (!view || JSON.stringify(view) === JSON.stringify(before)) return;
     const same = !before || view.memory === before.memory && view.total >= before.total;
+    if (!same) this.renumbered(profile);
     this.tree(profile, tree => ({ ...same ? tree : NO_TREE, view }));
     // A tool call read before it had printed may have by now.
     await Promise.all(calling(this.state.memory[profile] ?? NO_TREE).map(id => this.original(profile, id)));

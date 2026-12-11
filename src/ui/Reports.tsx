@@ -24,16 +24,14 @@ type OnAgent = ((agent: string) => void) | undefined;
 type OnCite = CiteMessage | undefined;
 /** A report as it is drawn: what it says for you (`lead`, `text`), how its agent ended, the agent as the list has it, and what
  * a copy of it is. */
-type Shown = Report & ReturnType<typeof plainly> & { state?: Agent['state']; from?: Agent; name: string; copy: string };
+type Shown = Report & ReturnType<typeof plainly> & { state?: Agent['state']; from?: Agent; name: string; titled: boolean; copy: string };
 function shown(report: Report, agents: readonly Agent[], names: Names): Shown {
   // The list has an agent as it is now: one that was started again since has a later run, which is not this report's. It is this
   // report's run while the list's first line of its report is this one's (the server's `headline`).
   const said = plainly(report.body), headline = report.body.split('\n').find(line => line.trim())?.trim().slice(0, 200);
   const from = report.agent === undefined ? undefined : agents.find(agent => agent.id === report.agent && !working(agent) && agent.headline === headline);
-  return {
-    ...report, ...said, from, state: from?.state ?? said.ended,
-    name: report.title ?? (report.agent && names.run?.(report.agent)) ?? 'Report', copy: copied(report.body),
-  };
+  const name = report.title ?? (report.agent && names.run?.(report.agent)) ?? undefined;
+  return { ...report, ...said, from, state: from?.state ?? said.ended, name: name ?? 'Report', titled: name !== undefined, copy: copied(report.body) };
 }
 
 export const ReportRow = memo(function ReportRow({ part, profile, onAgent, onCite }: { part: Work; profile: string; onAgent?: (agent: string) => void; onCite?: CiteMessage }) {
@@ -46,7 +44,7 @@ export const ReportRow = memo(function ReportRow({ part, profile, onAgent, onCit
       <Card>
         <div className="mb-1.5 flex items-center gap-1.5 text-secondary-label text-xs">
           <BotIcon className="size-3.5 shrink-0" />
-          <Name report={report} onAgent={onAgent} label={report.title ? `Report: ${report.title}` : report.name} />
+          <Name report={report} onAgent={onAgent} label={report.titled ? `Report: ${report.name}` : report.name} />
           <span className="flex-1" />
           <Hover><CopyButton text={report.copy} label="Copy report" /><Cites report={report} at={part.key} label="Cite report" onCite={onCite} /></Hover>
           <Time date={part.date} />

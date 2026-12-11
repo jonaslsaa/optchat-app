@@ -42,7 +42,7 @@ export function doing({ state, doing: [call, ...more], headline: said }: Agent):
   const headline = said?.replace(/^#+ |\*\*|`/g, '');
   if (working({ state }) && call) {
     const { verb, subject } = act({ key: 0, type: 'tool', failed: false, ...call }, true);
-    return `${verb} ${subject}${more.length ? ` and ${more.length} more` : ''}`;
+    return `${[verb, subject].filter(Boolean).join(' ')}${more.length ? ` and ${more.length} more` : ''}`;
   }
   switch (state) {
     case 'running': return 'Thinking';

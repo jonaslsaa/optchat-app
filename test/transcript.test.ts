@@ -277,8 +277,17 @@ test('a look back is said by how far it went, and an agent by its name, with wha
   // A subagent's chat by the agent's name: eight digits are a run's id, as pi-optchat reads them.
   assert.deepEqual(act(zoom(500, { id: 'ce3d516d' }), false, days), { verb: 'Looked at agent', subject: '“How T3 Code reconnects”', detail: [], hint: 'ce3d516d' });
   assert.deepEqual(act(zoom(500, { id: '12345678' }, true), true, days), { verb: 'Looking at agent', subject: '“Numbered”', detail: [], hint: '12345678' });
-  assert.deepEqual(act(zoom(500, { id: '0badf00d' }), false, days), { verb: 'Looked at an agent\'s chat', subject: '', detail: [], hint: '0badf00d' });
-  assert.equal(act({ ...zoom(500, { id: 'ce3d516d', message: 'Go on.' }), name: 'tell' }, false, days).subject, '“How T3 Code reconnects”');
+  assert.deepEqual(act(zoom(500, { id: '0badf00d' }), false, days), { verb: 'Looked at', subject: 'an agent\'s chat', detail: [], hint: '0badf00d' });
+  // An agent told by its id alone, wherever the id is among the arguments, and none while the call streams in without it.
+  const tell = (args: Record<string, unknown>) => act({ ...zoom(500, args, true), name: 'tell' }, true, days);
+  assert.deepEqual(tell({ message: 'Go on.', id: 'ce3d516d' }), { verb: 'Telling', subject: '“How T3 Code reconnects”', detail: [{ text: 'Go on.' }], hint: 'ce3d516d' });
+  assert.deepEqual(tell({ message: 'Go o' }), { verb: 'Telling', subject: 'an agent', detail: [{ text: 'Go o' }] });
+  // A line that holds more than a day is said by its days, though its last message is close.
+  const year = names({ '0+1024': [new Date(2026, 0, 2, 9).toISOString(), local(9, 13, 50)] });
+  assert.equal(act(zoom(1024, { id: 0, n: 1024 }), false, year).subject, `to ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).formatRange(new Date(2026, 0, 2, 9), new Date(2026, 11, 9))}`);
+  // What is no line of a log is none, and asks nothing; a date that is none says nothing.
+  for (const args of [{ id: -1 }, { id: 1.5 }, { id: 3, n: 0 }, { id: '9007199254740993' }, { id: 3, n: 'x' }]) assert.deepEqual(wanted(zoom(0, args)), { lines: [], runs: [] });
+  assert.equal(lookedBack({ from: 'never', to: 'never' }, undefined, now), 'in memory');
   // What is looked up for it.
   assert.deepEqual(wanted(zoom(0, { id: '42', n: 2 })), { lines: [{ id: 42, n: 2 }], runs: [] });
   assert.deepEqual(wanted(zoom(0, { id: 'ce3d516d' })), { lines: [], runs: ['ce3d516d'] });

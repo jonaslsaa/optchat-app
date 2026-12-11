@@ -94,14 +94,18 @@ function ToolImage({ src }: { src: string }) {
  * looked can be counted in messages. */
 export const InLog = createContext(false);
 /** What the page knows of what a row names by number, to say it in words (`Names`): it looks up what the row `wants` and does
- * not know yet, and the row is drawn again when that comes. */
+ * not know yet, and the row is drawn again when that comes. A row that names nothing does not follow the store; one drawn
+ * while the server is away asks once it is back. */
 export function useNames(profile: string, wants: Wanted): Names {
-  const logged = useContext(InLog), refs = useSyncExternalStore(app.subscribe, () => app.state.refs[profile]);
-  const windows = useSyncExternalStore(app.subscribe, () => app.state.windows), agents = useSyncExternalStore(app.subscribe, () => app.state.agents[profile]?.agents);
+  const logged = useContext(InLog), any = wants.lines.length > 0 || wants.runs.length > 0, subscribe = any ? app.subscribe : UNFOLLOWED;
+  const refs = useSyncExternalStore(subscribe, () => any ? app.state.refs[profile] : undefined), open = useSyncExternalStore(subscribe, () => any && app.state.connection === 'open');
+  const windows = useSyncExternalStore(subscribe, () => any ? app.state.windows : NO_WINDOWS), agents = useSyncExternalStore(subscribe, () => any ? app.state.agents[profile]?.agents : undefined);
   const asked = JSON.stringify(wants);
-  useEffect(() => { if (wants.lines.length || wants.runs.length) app.refer(profile, wants); }, [profile, asked]);
+  // Asked again when what is known changes: what a renumbered memory no longer knows is asked for anew.
+  useEffect(() => { if (open) app.refer(profile, wants); }, [profile, asked, open, refs]);
   return useMemo(() => ({ ...naming({ windows, agents, refs }, profile), logged }), [windows, agents, refs, profile, logged]);
 }
+const UNFOLLOWED = () => () => {}, NO_WINDOWS: readonly WindowState[] = [];
 /** A tool call as one line saying what it did. Opened, the line is there whole and can be selected, with under it what it does
  * not say of the call (the lines an edit changed, the text of a file), the pictures it returned and what it printed. `live`: the agent is still at work; `running` is the call's output so far, while Pi runs it. */
 function ToolRow({ step, live, running, profile }: { step: Tool; live: boolean; running?: string; profile: string }) {

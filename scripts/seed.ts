@@ -310,7 +310,7 @@ export function agents(directory: string, end: number) {
   run('b2c4e6f8', undefined, 'Count the lines of TypeScript in src/ and say which file is the longest.\nReport one line.', 'completed', 7200, { ended: ago(7188), report: '4,812 lines; `src/ui/transcript.ts` is the longest at 361.' });
 }
 
-/** A chat whose agent looked back in its memory, at an agent's chat, and told an agent something: the rows that name a message
+/** A chat whose agent looked back in its memory, at an agent's chat, told an agent something and started two: the rows that name a message
  * or an agent by its number, and a report whose agent was started further back than the chat. Its earlier turns are spread
  * over the nine days before `end`, the last of them a few messages before the call that looks back at it; its agents are
  * `agents`'. */
@@ -335,6 +335,8 @@ export function recalled(directory: string, end: number) {
     zoom(lastWeek), ['echo', 'zoom: user: Can you look at why the server takes so long to stop…'],
     zoom('ce3d516d'), ['echo', 'zoom: [user] Read-only investigation of the reconnect path…'],
     ['tool', `tell ${JSON.stringify({ id: 'a41f09c2', message: 'Use the ten-second grace on Windows, and report when the run is green.' })}`], ['echo', 'tell: Sent.'],
+    ['tool', `spawn ${JSON.stringify({ tasks: [{ title: 'Draft the release notes', task: 'Draft release notes for 0.2.0 from the merged pull requests since v0.1.0.' }, { task: 'Count the lines of TypeScript in src/ and say which file is the longest.' }] })}`],
+    ['echo', 'spawn: Started: 5d0e6f1b, b2c4e6f8. Reports will arrive automatically.'],
     ['talk', 'The fix raised the grace to ten seconds on Windows (`test/pi.test.ts`), and `docs/windows.md` says why. The reconnect agent found nothing we missed: T3 Code replays by sequence number, as we do. I told the Windows agent to report once its run is green.'],
     ['work', '[a41f09c2] **Green on Windows.** The shutdown test passes with the ten-second grace: run 8852, 4.1 s.\n\nFull chat: zoom("a41f09c2")'],
   ], end - 18 * minute);

@@ -310,6 +310,40 @@ export function agents(directory: string, end: number) {
   run('b2c4e6f8', undefined, 'Count the lines of TypeScript in src/ and say which file is the longest.\nReport one line.', 'completed', 7200, { ended: ago(7188), report: '4,812 lines; `src/ui/transcript.ts` is the longest at 361.' });
 }
 
+/** What a connected window's agent does when asked to "delegate": it starts two agents of its own, and the one that reads the
+ * rule reports while the other still works. Their records are `windowAgents`. */
+export const DELEGATED: Script['replies'][string] = {
+  turns: [{
+    content: [
+      { type: 'text', text: 'I\'ll split this in two: one reads the alert rule, the other finds what happens at 02:00.' },
+      { type: 'toolCall', id: 'call-spawn', name: 'spawn', arguments: { tasks: [
+        { title: 'Find what runs at 02:00', task: 'Find what runs against session-api every night at 02:00: cron jobs, backups, deploys. Read-only.' },
+        { title: 'Read the alert rule', task: 'Read the session-api alert rule and say what it fires on. Read-only.' },
+      ] } },
+    ],
+    results: ['Started: 4c1d7a20, 8e5b3f91. Reports will arrive automatically.'],
+    reports: ['[8e5b3f91 · Read the alert rule] **It fires on 5xx above 1% for five minutes.** Nothing in the rule knows about planned work, so a nightly job that makes the API slow for a few minutes trips it.\n\nFull chat: zoom("8e5b3f91")'],
+  }],
+  answer: 'The rule fires on 5xx above 1% for five minutes, and knows nothing of planned work. The other agent is still finding what runs at 02:00; I\'ll say once it reports.',
+};
+/** The records of the agents a connected window started (`DELEGATED`): the window is `w1` to the fake Pi, which is the id of its
+ * conversation. One works with an agent of its own, and one has reported. `end` is when the picture is taken. */
+export function windowAgents(directory: string, end: number) {
+  const ago = (seconds: number) => end - seconds * 1000;
+  writeRun(directory, { id: '4c1d7a20', title: 'Find what runs at 02:00', task: 'Find what runs against session-api every night at 02:00: cron jobs, backups, deploys. Read-only.', state: 'waiting', started: ago(38), parentId: 'w1', depth: 2, model: 'anthropic/claude-sonnet-5' },
+    session('Find what runs against session-api every night at 02:00: cron jobs, backups, deploys. Read-only.', [
+      { say: 'I\'ll look at the cron jobs first, and have the logs pulled meanwhile.', calls: [['bash', { command: 'kubectl get cronjobs -A | grep session' }, 'session-api   session-backup   0 2 * * *   False   0   21h'], ['spawn', { tasks: [{ title: 'Pull last night\'s 02:00 logs', task: 'Pull the session-api logs from 01:55 to 02:15 last night.' }] }, 'Started: 2f9a6b44. Reports will arrive automatically.']] },
+    ], ago(38)));
+  writeRun(directory, { id: '2f9a6b44', title: 'Pull last night\'s 02:00 logs', task: 'Pull the session-api logs from 01:55 to 02:15 last night.', state: 'running', started: ago(22), parentId: '4c1d7a20', depth: 3, model: 'anthropic/claude-haiku-5-5' },
+    session('Pull the session-api logs from 01:55 to 02:15 last night.', [{ calls: [['bash', { command: 'logcli query \'{app="session-api"}\' --from=01:55 --to=02:15' }]] }], ago(22)));
+  writeRun(directory, { id: '8e5b3f91', title: 'Read the alert rule', task: 'Read the session-api alert rule and say what it fires on. Read-only.', state: 'completed', started: ago(38), ended: ago(9), parentId: 'w1', depth: 2, model: 'anthropic/claude-sonnet-5',
+    report: '**It fires on 5xx above 1% for five minutes.** Nothing in the rule knows about planned work, so a nightly job that makes the API slow for a few minutes trips it.' },
+    session('Read the session-api alert rule and say what it fires on. Read-only.', [
+      { say: 'Reading the rule.', calls: [['read', { path: 'alerts/session-api.yaml' }, 'expr: sum(rate(http_requests_total{app="session-api",code=~"5.."}[5m])) / sum(rate(http_requests_total{app="session-api"}[5m])) > 0.01\nfor: 5m']] },
+      { say: '**It fires on 5xx above 1% for five minutes.** Nothing in the rule knows about planned work, so a nightly job that makes the API slow for a few minutes trips it.' },
+    ], ago(38)));
+}
+
 /** Writes `turns` turns of the chat (`from`, over again) to the profile in `directory`, a message a minute (or every `apart`
  * ms), the newest that long before `end`. */
 export function seed(directory: string, turns: number, end = Date.UTC(2026, 10, 12, 9, 0, 0), from = TURNS, apart = 60_000) {

@@ -15,7 +15,7 @@ import { MemoryView } from './Memory.tsx';
 import { NO_TREE } from './memory.ts';
 import { Outside } from './Outside.tsx';
 import { Rename } from './Rename.tsx';
-import { BESIDE, Panel, type Shown } from './Panel.tsx';
+import { BESIDE, Panel, panelLabel, type Shown } from './Panel.tsx';
 import { NewProfileDialog, ProfileName, Tabs } from './Profiles.tsx';
 import { Settings, Welcome } from './Settings.tsx';
 import { missing } from './Setup.tsx';
@@ -24,7 +24,7 @@ import { KnownSkills } from './Skill.tsx';
 import { skillsOf } from './commands.ts';
 import { UpdateButton } from './Update.tsx';
 import { updates } from './updates.ts';
-import { app, mainOf, profileName, shelved, title, UNTITLED, useApp, type State } from './store.ts';
+import { app, listOf, mainOf, profileName, shelved, title, UNTITLED, useApp, type State } from './store.ts';
 import { Timeline } from './Timeline.tsx';
 import { chat, idle, logged, spoken } from './transcript.ts';
 import { Button, Choice, cn, Spinner, useMedia } from './ui.tsx';
@@ -43,8 +43,8 @@ type InProfile = Record<Exclude<MenuAction, Page | 'newProfile'>, () => void>;
 const PAGES = ['settings', 'usage', 'import'] as const satisfies readonly MenuAction[];
 type Page = typeof PAGES[number];
 const isPage = (action: MenuAction): action is Page => PAGES.some(page => page === action);
-/** One profile: its windows on the left, the selected window's chat, and beside the main chat its agents or what it named on
- * GitHub, when they are opened. */
+/** One profile: its windows on the left, the selected window's chat, and beside it its agents (and beside the main chat what
+ * it named on GitHub), when they are opened. */
 function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, ref }: { state: State; profile: string; onSettings: () => void; onUsage: () => void; onNewProfile: () => void; onImport: () => void; ref: Ref<InProfile> }) {
   // The sidebar stands beside the chat in a wide window. In a narrow one it lies over the chat and is opened for one pick: a
   // window picked, a new one, Esc and a press beside it close it (`useOverlay`), and it is closed again whenever the window
@@ -56,8 +56,6 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const drawer = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null), panelButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (wide) setOver(false); }, [wide]);
   useOverlay(covered, () => setOver(false), drawer, opener);
-  // What the panel beside the main chat shows, while it is open: `panel.agent` is the agent whose chat is open in it.
-  const [panel, setPanel] = useState<Shown>(), openAgent = useCallback((agent?: string) => setPanel({ agent }), []);
   // The main chat as the agent reads its memory, in the chat's place. A message sent from there is answered in the chat.
   const [remembering, setMemory] = useState(false), toChat = useCallback(() => setMemory(false), []);
   const windows = state.windows.filter(window => window.profile === profile);
@@ -67,6 +65,15 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const live = (window && state.live[window.id]) ?? NOTHING, log = state.logs[profile], session = window && state.sessions[window.id];
   // The main chat is the profile's log. A connected window's conversation is only in its Pi until it is handed off.
   const own = window?.role === 'connected', memory = remembering && !own;
+  // Whose agents this chat has: the profile's, beside the main chat; a connected window's own, by its conversation (its
+  // subagents run in the main chat's Pi with it as their parent), once it has one. A window with none yet has no panel.
+  const parent = own ? window.agent : undefined, delegates = !own || parent !== undefined;
+  // What the panel beside each window shows, while it is open there: `agent` is the agent whose chat is open in it. A connected
+  // window's next conversation (after Complete, or a new Pi) has agents of its own, so it is kept by conversation too.
+  const shown = listOf(window?.id ?? '', parent);
+  const [panels, setPanels] = useState<Record<string, Shown | undefined>>({}), panel = panels[shown];
+  const setPanel = useCallback((open?: Shown) => setPanels(panels => ({ ...panels, [shown]: open })), [shown]);
+  const openAgent = useCallback((agent?: string) => setPanel({ agent }), [setPanel]);
   // What the update button has to say, which keeps it in the top row while the sidebar is closed.
   const heard = updates(state);
   const since = window?.since, run = useMemo(() => current({ since }, live.messages), [since, live.messages]);
@@ -108,7 +115,10 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   // What says a turn of it began or ended, for what reads the whole log: that is too much to do at every message.
   const turn = [window?.status, log?.total, state.connection].join(' ');
   // A Pi that has stopped counts nothing: its last status line still stands, and is about agents that went with it.
-  const agents = state.agents[profile]?.agents, agentsWork = busy(window?.status === 'stopped' ? undefined : live.status.optchat, panel && agents);
+  // A connected window's status line counts none of its agents, which run in the main chat's Pi: its own list, read every two
+  // seconds while one works, says.
+  const agents = delegates ? state.agents[listOf(profile, parent)]?.agents : undefined;
+  const agentsWork = busy(window?.status === 'stopped' || own ? undefined : live.status.optchat, panel || own ? agents : undefined);
   // An import takes the profile's chat: pi-optchat takes no message until it is over. A new session after it is a new log.
   useImport(profile, turn);
   const importing = underway(state.imports[profile]);
@@ -118,6 +128,8 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const handing = own ? undefined : state.agents[profile]?.handing, owner = windows.find(({ id }) => id === mainOf(profile));
   const owns = owner?.status === 'stopped' ? undefined : owner && state.live[owner.id]?.status.optchat, outside = owner?.outside !== undefined;
   useAgents(profile, { closed: own || !panel, pulse: `${pulse} ${owns}`, busy: handingOff(owns, state.agents[profile]) || polled(own ? [] : agents ?? [], outside) || !own && agentsWork, connected: state.connection === 'open' });
+  // A connected window's own chat says when its agents start and report, so only one of them at work has it read again and again.
+  useAgents(profile, { under: parent, closed: own && parent !== undefined && !panel, pulse, busy: polled(agents ?? [], window?.outside !== undefined), connected: state.connection === 'open' });
   if (!window) return <p className="m-auto text-muted-foreground text-sm">Opening {profileName(state, profile)}…</p>;
   const more = !own && log && log.entries.length > 0 && log.entries[0].i > 0;
   // Nothing has been said here, as far as is known: a window that may have a conversation waits for it rather than say so.
@@ -130,7 +142,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
       {/* The keys in this column are the chat's, or the memory view's while that stands in its place (keys.ts): its top row
           too, where the focus is right after the memory view is chosen. */}
       <main data-keys={memory ? 'memory' : 'chat'} className="flex min-w-0 flex-1 flex-col bg-background">
-        <header className={cn('flex h-(--topbar-height) shrink-0 items-center gap-2 px-3 sm:px-5', !covered && 'window-bar', sidebar ? 'max-md:window-start' : 'window-start', !(panel && !own && !sheet) && 'window-end')}>
+        <header className={cn('flex h-(--topbar-height) shrink-0 items-center gap-2 px-3 sm:px-5', !covered && 'window-bar', sidebar ? 'max-md:window-start' : 'window-start', !(panel && delegates && !sheet) && 'window-end')}>
           <Button ref={opener} variant="ghost-muted" size="icon-sm" aria-label="Toggle the sidebar" aria-pressed={sidebar} onClick={toggle}><PanelLeftIcon /></Button>
           {/* The update button is at the sidebar's foot. With the sidebar closed it is here, while it has something to say; on a
               narrow page, where the row is full, only while that is for you to act on, and not while something looks or installs. */}
@@ -147,8 +159,8 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
           )}
           {window.completing ? <Button variant="outline" disabled><Spinner />Handing off…</Button>
             : canComplete(window) && <Button variant="outline" title="Complete: hand this conversation to the main chat" onClick={() => void app.complete(window.id)}><CheckIcon />Complete</Button>}
-          {!own && (
-            <Button ref={panelButton} variant="ghost-muted" size="icon-sm" aria-label="Agents and GitHub" title={agentsWork ? 'Agents and GitHub: agents are working' : 'Agents and GitHub'} aria-pressed={panel !== undefined}
+          {delegates && (
+            <Button ref={panelButton} variant="ghost-muted" size="icon-sm" aria-label={panelLabel(parent)} title={agentsWork ? `${panelLabel(parent)}: agents are working` : panelLabel(parent)} aria-pressed={panel !== undefined}
               className="aria-pressed:bg-accent aria-pressed:text-foreground" onClick={() => setPanel(panel ? undefined : {})}>
               <PanelRightIcon />{agentsWork && <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-sky-500 dark:bg-sky-300/80" />}
             </Button>
@@ -165,16 +177,16 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
                 {!own ? <>One chat that remembers everything. <button type="button" onClick={onImport} className="rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Import your history</button> from Claude Code, Codex, Pi or ChatGPT.</> : window.completed ? 'The main chat has this conversation. Your next message starts a new one.' : 'Its own conversation, with this profile\'s memory. Complete hands it to the main chat.'}
               </p>
             </div>
-          ) : <Timeline ref={timeline} items={items} live={live} running={window.status === 'running'} starting={window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={own ? undefined : openAgent} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={own ? undefined : agents} windows={own ? undefined : windows} handing={handing} onWindow={openWindow} />}
-          {!own && !panel && agentsWork && agents && (
+          ) : <Timeline ref={timeline} items={items} live={live} running={window.status === 'running'} starting={window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={own ? undefined : windows} handing={handing} onWindow={openWindow} />}
+          {!panel && agentsWork && agents && (
             // The line goes when the panel opens: the focus goes first to the panel's button, where closing the panel brings it back.
-            <AtWork agents={agents} onOpen={() => { panelButton.current?.focus(); setPanel({}); }} />
+            <AtWork agents={agents} under={parent} onOpen={() => { panelButton.current?.focus(); setPanel({}); }} />
           )}
           {importing && !own ? <ImportLine status={importing} onShow={onImport} /> : window.outside ? <Outside window={window} outside={window.outside} models={state.models[window.id]} /> : <Composer ref={composer} state={state} window={window} live={live} chat={items} onSend={toChat} />}
           {fresh && !memory && <div className="flex-[1.6]" />}
         </KnownSkills>
       </main>
-      {panel && !own && <Panel state={state} profile={profile} shown={panel} pulse={pulse} turn={turn} outside={window.outside !== undefined} chat={agentChat} onShow={setPanel} />}
+      {panel && delegates && <Panel key={shown} state={state} profile={profile} under={parent} shown={panel} pulse={pulse} turn={turn} outside={window.outside !== undefined} chat={agentChat} onShow={setPanel} />}
     </div></InWindow>
   );
 }

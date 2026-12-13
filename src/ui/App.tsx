@@ -14,6 +14,7 @@ import { InWindow } from './Markdown.tsx';
 import { MemoryView } from './Memory.tsx';
 import { NO_TREE } from './memory.ts';
 import { Outside } from './Outside.tsx';
+import { Conversations } from './Reference.tsx';
 import { Rename } from './Rename.tsx';
 import { BESIDE, Panel, panelLabel, type Shown } from './Panel.tsx';
 import { NewProfileDialog, ProfileName, Tabs } from './Profiles.tsx';
@@ -136,7 +137,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const fresh = items.length === 0 && (own ? window.status === 'stopped' || session !== undefined : log !== undefined);
   // A file the chat names is looked for in the folder this window runs in (the panel and the memory view are the main chat's).
   return (
-    <InWindow value={window.id}><div className="flex min-h-0 flex-1">
+    <InWindow value={window.id}><Conversations value={{ profile, state, agents, openAgent: delegates ? openAgent : undefined }}><div className="flex min-h-0 flex-1">
       {sidebar && <div ref={drawer} className="max-md:enter max-md:enter-from-left max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-xl"><Sidebar state={state} profile={profile} list={list} selected={window.id} onPick={() => setOver(false)} /></div>}
       {sidebar && <button type="button" aria-label="Close the sidebar" onClick={() => setOver(false)} className="enter fixed inset-0 z-30 bg-black/20 md:hidden dark:bg-black/60" />}
       {/* The keys in this column are the chat's, or the memory view's while that stands in its place (keys.ts): its top row
@@ -187,7 +188,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
         </KnownSkills>
       </main>
       {panel && delegates && <Panel key={shown} state={state} profile={profile} under={parent} shown={panel} pulse={pulse} turn={turn} outside={outside} chat={agentChat} onShow={setPanel} />}
-    </div></InWindow>
+    </div></Conversations></InWindow>
   );
 }
 export function App() {

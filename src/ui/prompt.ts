@@ -2,10 +2,11 @@ import { linksIn } from './links.ts';
 import { skillNames } from './cite.ts';
 import { code, coded, inCode } from './code.ts';
 
-/** What the composer shows as a chip in the words, for what the message names: a link, skill (`/skill:name`) or path (`@path`,
+export type Conversation = { kind: 'agent' | 'window'; run: string };
+/** What the composer shows as a chip in the words, for what the message names: a conversation, link, skill (`/skill:name`) or path (`@path`,
  * `quoted` when it was written `@"path"` with no space in it). The message itself is only ever its text: a chip is how a
  * stretch of it looks while it is typed (`written`), letter for letter. */
-export type Chip = { kind: 'link'; href: string } | { kind: 'skill'; name: string } | { kind: 'file'; path: string; quoted?: boolean };
+export type Chip = Conversation | { kind: 'link'; href: string } | { kind: 'skill'; name: string } | { kind: 'file'; path: string; quoted?: boolean };
 /** A piece of a line of the composer: words, or a chip. */
 export type Token = string | Chip;
 /** The composer's lines, as the editor holds them: one paragraph each. */
@@ -19,7 +20,14 @@ export interface Typing { caret?: number }
 /** A path as Pi's `@` reads one: quoted when it has a space in it. */
 export const tag = (path: string) => /\s/.test(path) ? `@"${path}"` : `@${path}`;
 /** The text a chip stands for, as it was written, which is what is sent and copied. */
-export const written = (chip: Chip) => chip.kind === 'link' ? chip.href : chip.kind === 'skill' ? `/skill:${chip.name}` : chip.quoted ? `@"${chip.path}"` : tag(chip.path);
+export function written(chip: Chip) {
+  switch (chip.kind) {
+    case 'window': case 'agent': return `${chip.kind} zoom("${chip.run}")`;
+    case 'link': return chip.href;
+    case 'skill': return `/skill:${chip.name}`;
+    case 'file': return chip.quoted ? `@"${chip.path}"` : tag(chip.path);
+  }
+}
 const width = (token: Token) => typeof token === 'string' ? token.length : written(token).length;
 /** The lines as the message they are. */
 export const serialized = (lines: Lines) => lines.map(line => line.map(token => typeof token === 'string' ? token : written(token)).join('')).join('\n');
@@ -44,8 +52,15 @@ function filesIn(text: string, picked: readonly string[], caret?: number): Found
   }
   return found;
 }
+/** A dropped reference only carries a run id. The name can change; a connected window can even start a new run. */
+export function* conversationsIn(text: string) {
+  for (const match of text.matchAll(/\b(agent|window) zoom\("([\w-]+)"\)/g)) {
+    const chip: Conversation = { kind: match[1] === 'window' ? 'window' : 'agent', run: match[2] };
+    yield { from: match.index, to: match.index + match[0].length, chip };
+  }
+}
 export type Found = { from: number; to: number; chip: Chip };
-/** Where `text` names something `known` as a chip, not in code: a skill as pi-optchat finds one, a link or an `@` path.
+/** Where `text` names something `known` as a chip, not in code: a skill as pi-optchat finds one, a link, a run or an `@` path.
  * They never overlap: of two that do, the one that starts first (or is longer) is the chip. */
 export function chipsIn(text: string, known: Known, typing?: Typing): Found[] {
   const ranges = code(text), caret = typing?.caret;
@@ -53,6 +68,7 @@ export function chipsIn(text: string, known: Known, typing?: Typing): Found[] {
     ...skillNames(text).filter(({ name }) => known.skills.includes(name)).map(({ name, at, end }) => ({ from: at, to: end, chip: { kind: 'skill', name } as const })),
     ...filesIn(text, known.files, caret),
     ...linksIn(text, caret),
+    ...conversationsIn(text),
   ];
   let end = 0;
   return found

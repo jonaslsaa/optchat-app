@@ -1,3 +1,4 @@
+import { written, type Conversation } from './prompt.ts';
 import type { Desktop } from '../protocol.ts';
 import { KINDS, sorted, type Image } from './images.ts';
 
@@ -19,4 +20,11 @@ export function dropped(files: Iterable<File>, has: readonly Image[], cwd: strin
     if (path) paths.push(relative(path, cwd)); else images.push(file);
   }
   return { ...sorted(images, has), paths };
+}
+
+/** Only a composer in the same profile accepts this drag. No plain-text fallback: the browser must not insert it too. */
+export const runType = (profile: string) => `application/x-optchat-run-${profile}`;
+export function dragRun(data: DataTransfer, profile: string, chip: Conversation) {
+  data.effectAllowed = 'copy';
+  data.setData(runType(profile), written(chip));
 }

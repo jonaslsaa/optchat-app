@@ -60,6 +60,12 @@ seed(createProfile(home, 'references'), 1, NOW, [[
   ['user', 'Can you compare https://github.com/acme/desktop/pull/248 with https://github.com/acme/desktop/commit/62f24cb532e4 and check @src/ui/ against https://www.figma.com/design/demo/Composer?node-id=12-8?'],
   ['talk', 'The layout matches. The only difference is how long file names wrap on narrow screens.'],
 ]]);
+const discussions = createProfile(home, 'desktop');
+agents(discussions, NOW + 42_000);
+seed(discussions, 1, NOW, [[
+  ['user', 'Does the fix in window zoom("w1") cover what agent zoom("7be2d1a0") found?'],
+  ['talk', 'Yes. The Windows runner was still waiting for Pi when the test timed out at two seconds. The fix gives it ten seconds. The rerun finished in 4.1 seconds.'],
+]]);
 const project = join(home, 'optchat');
 for (const file of ['README.md', 'package.json', 'src/protocol.ts', 'src/client.ts', 'src/server/server.ts', 'src/server/windows.ts', 'src/ui/App.tsx', 'src/ui/Composer.tsx', 'src/ui/Commands.tsx', 'src/ui/commands.ts', 'src/ui/store.ts', 'test/windows.test.ts', 'docs/ui.md', 'dist/index.js']) {
   mkdirSync(join(project, file, '..'), { recursive: true });
@@ -785,6 +791,28 @@ async function pictures(browser: Browser, control: Client) {
     await give(page, 'paste', [], { 'text/plain': 'Does this fix https://github.com/acme/desktop/issues/187? Check @src/ui/Prompt.tsx and https://team.slack.com/archives/C123/p1234567890 for context. The docs are at https://tiptap.dev/docs/editor.' });
     await page.getByRole('textbox', { name: 'Message' }).getByRole('link', { name: 'Slack message' }).waitFor({ timeout: 5000 });
     await shot(page, `269-reference-badges${suffix}`);
+  }
+  // Drag a window and a subagent into a draft, beneath a sent message with both kinds of reference.
+  {
+    const page = await open(['desktop'], { width: 1440 }), box = page.getByRole('textbox', { name: 'Message' });
+    const windows = page.getByRole('navigation', { name: 'Windows' });
+    await windows.getByRole('button', { name: 'New window' }).click();
+    await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+    await say(page, 'Fix Windows shutdown');
+    const row = windows.getByRole('button', { name: /Fix Windows shutdown/ });
+    await row.waitFor();
+    await windows.getByText('Main chat', { exact: true }).click();
+    await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+    await box.fill('Can you include');
+    await row.dragTo(box);
+    await page.keyboard.type('in ');
+    await page.getByRole('complementary').getByRole('button', { name: /Draft the release notes/ }).dragTo(box);
+    await box.press('Backspace');
+    await page.keyboard.type('?');
+    await shot(page, '334-conversation-references');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await shot(page, '334-conversation-references-dark');
+    await page.close();
   }
   // A line of a report selected, and the button that cites it; then the comment popover right where the Cite button was,
   // two citations (one commented, one plain) as chips over what is typed, editing a chip's comment, as cards in the message

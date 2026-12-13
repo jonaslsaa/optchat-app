@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef, type Ref } fro
 import { working } from '../agent.ts';
 import type { Agent } from '../protocol.ts';
 import { controls, doing, handingOff, listed, named, ownAtWork, polled, stood, transcript } from './agents.ts';
+import { dragRun } from './drop.ts';
 import { Queued, SendButton } from './Composer.tsx';
 import { Mark, Took, TONES } from './Rows.tsx';
 import { escapes } from './keys.ts';
@@ -15,10 +16,12 @@ import { Button, cn, More, Section, StatusDot } from './ui.tsx';
 const NOTHING = idle(), SHOWN = 8, EVERY = 2000;
 /** An agent in the list: what it is called, how long it has worked, and under that what it is doing now or how it ended.
  * `back`: its chat was open until now, so the focus comes back to it. */
-function Row({ agent, depth, back, onOpen }: { agent: Agent; depth: number; back: boolean; onOpen: () => void }) {
+function Row({ profile, agent, depth, back, onOpen }: { profile: string; agent: Agent; depth: number; back: boolean; onOpen: () => void }) {
   return (
     <li style={{ paddingInlineStart: `${Math.min(depth, 4) * 0.875}rem` }}>
-      <button type="button" autoFocus={back} onClick={onOpen} className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/70">
+      <button type="button" autoFocus={back} onClick={onOpen} draggable title="Drag into the message to reference this agent"
+        onDragStart={event => dragRun(event.dataTransfer, profile, { kind: 'agent', run: agent.id })}
+        className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/70">
         <span className="flex min-w-0 items-center gap-2">
           <Mark agent={agent} />
           <span className="min-w-0 flex-1 truncate font-medium text-sm">{named(agent)}</span>
@@ -120,7 +123,7 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   useEffect(() => { opened.current = id; }, [id]);
   if (id === undefined) return agents.length === 0 ? null : (
     <Section title={running ? `Agents · ${running} running` : 'Agents'}>
-      <ul className="flex flex-col gap-0.5">{listed(agents).map(({ agent, depth }) => <Row key={agent.id} agent={agent} depth={depth} back={agent.id === opened.current} onOpen={() => onAgent(agent.id)} />)}</ul>
+      <ul className="flex flex-col gap-0.5">{listed(agents).map(({ agent, depth }) => <Row key={agent.id} profile={profile} agent={agent} depth={depth} back={agent.id === opened.current} onOpen={() => onAgent(agent.id)} />)}</ul>
       {list && list.more > 0 && <More more={list.more} step={SHOWN} onMore={() => setLimit(limit + SHOWN)} />}
     </Section>
   );

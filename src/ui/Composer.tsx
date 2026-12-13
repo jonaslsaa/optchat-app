@@ -6,7 +6,7 @@ import { anchorOf, CiteCommentPopover, CiteGroup, useMarks, type CiteAnchor } fr
 import { called, cited, citing, commented, inlined, joined, paired, skillNames, yours, type Cite } from './cite.ts';
 import { useCommands, useMentions, useSkills } from './Commands.tsx';
 import { skillsOf } from './commands.ts';
-import { dropped } from './drop.ts';
+import { dropped, runType } from './drop.ts';
 import { address, image, KINDS } from './images.ts';
 import { escapes, label, matches, useHeld, useShortcuts } from './keys.ts';
 import { Model } from './Model.tsx';
@@ -14,6 +14,7 @@ import { app, type State } from './store.ts';
 import { failure, news, recalled, type Item, type Live, type Notice } from './transcript.ts';
 import { Button, cn, Kbd, Spinner } from './ui.tsx';
 import { Picture } from './Picture.tsx';
+import { conversationsIn } from './prompt.ts';
 import { Prompt, type PromptBox } from './Prompt.tsx';
 import { Skills, Typed } from './Skill.tsx';
 
@@ -258,7 +259,15 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
         {window.error && window.status === 'stopped' && <Failure error={window.error} />}
         {/* However much Pi says, the box you type in stays on the page: past a few lines they scroll. */}
         {live.notices.length > 0 && <div className="flex max-h-40 flex-col gap-2 overflow-y-auto">{live.notices.map(notice => <Said key={notice.text} notice={notice} onDismiss={() => quiet(notice.text)} />)}</div>}
-        <div onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); void add(event.dataTransfer.files); } }}
+        <div onDragOver={event => {
+          if (event.dataTransfer.types.includes(runType(window.profile))) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }
+          else if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+        }} onDropCapture={event => {
+          const [found] = conversationsIn(event.dataTransfer.getData(runType(window.profile)));
+          if (!found) return;
+          event.preventDefault(); event.stopPropagation();
+          area.current?.insert([found.chip]);
+        }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); void add(event.dataTransfer.files); } }}
           className="relative isolate rounded-2xl bg-card shadow-composer after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-black/8 dark:bg-(--surface-raised) dark:shadow-none dark:after:border-white/8">
           {images.length > 0 && (
             <ul data-gallery="" aria-label="Images to send" className="flex flex-wrap gap-2.5 px-4 pt-3.5">

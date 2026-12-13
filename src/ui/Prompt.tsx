@@ -26,7 +26,8 @@ export interface PromptBox {
 }
 
 const chipOf = (node: PmNode): Chip | undefined => {
-  const { name, path, quoted, href } = node.attrs;
+  const { name, path, quoted, href, run } = node.attrs;
+  if ((node.type.name === 'window' || node.type.name === 'agent') && typeof run === 'string') return { kind: node.type.name, run };
   if (node.type.name === 'link' && typeof href === 'string') return { kind: 'link', href };
   if (node.type.name === 'skill' && typeof name === 'string') return { kind: 'skill', name };
   if (node.type.name === 'file' && typeof path === 'string') return { kind: 'file', path, ...quoted === true && { quoted } };
@@ -70,12 +71,13 @@ const ReferenceView = ({ node }: ReactNodeViewProps) => {
   if (!found || found.kind === 'skill') return null;
   return <NodeViewWrapper as="span" contentEditable={false} data-text={written(found)}><Reference chip={found} editing className={CHIP} /></NodeViewWrapper>;
 };
+const Agent = chip('agent', 'run', ReferenceView), Window = chip('window', 'run', ReferenceView);
 const Skill = chip('skill', 'name', SkillView), File = chip('file', 'path', ReferenceView), Link = chip('link', 'href', ReferenceView);
 
-/** Where you type a message: plain text in lines, where skills, links and paths are chips (`prompt.ts`). The message is
+/** Where you type a message: plain text in lines, where conversations, skills, links and paths are chips (`prompt.ts`). The message is
  * its text (`value`, `onChange`): a chip is that text shown, and copies and sends as it. A message given to it (↑, one sent
  * back, a draft) shows what it names as chips, and starts a new undo; what is typed becomes one once it is typed out (a space
- * after it), and a pick from a list or a paste at once. Chips are links, known skills and files or folders
+ * after it), and a pick from a list or a paste at once. Chips are conversations, links, known skills and files or folders
  * named, picked or dropped here. Keys go to `onKey` first, which says it took one by `preventDefault`. */
 export function Prompt({ value, skills, attributes, className, onChange, onCaret, onKey, onFiles, ref }: {
   value: string; skills: readonly string[]; attributes: Record<string, string | undefined>; className?: string;
@@ -89,7 +91,7 @@ export function Prompt({ value, skills, attributes, className, onChange, onCaret
   latest.current = { skills, onChange, onCaret, onKey, onFiles };
   const knownNow = (): Known => ({ skills: latest.current.skills, files: [...picked.current] });
   const editor = useEditor({
-    extensions: [Document, Paragraph, Text, Skill, File, Link, Extension.create({
+    extensions: [Document, Paragraph, Text, Skill, File, Link, Agent, Window, Extension.create({
       name: 'lines',
       // A new line with Shift or ⌥ and Enter: Enter alone sends (`onKey`).
       addKeyboardShortcuts() {

@@ -1,6 +1,6 @@
 import { Extension, Node, type JSONContent } from '@tiptap/core';
 import { Fragment, Slice, type Node as PmNode } from '@tiptap/pm/model';
-import { closeHistory, history, redo, undo } from '@tiptap/pm/history';
+import { closeHistory, history, redo, undo, undoDepth } from '@tiptap/pm/history';
 import { EditorState, Plugin, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type ReactNodeViewProps } from '@tiptap/react';
 import { FileIcon } from 'lucide-react';
@@ -83,8 +83,9 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
   ref?: Ref<PromptBox>;
 }) {
   // The editor is made once: what it calls back reads these, which are always the latest. `picked` are the files picked or
-  // dropped here, which are files whatever the server says, and `given` whether the message is still as it was given.
-  const latest = useRef({ known, onChange, onCaret, onKey, onFiles }), picked = useRef(new Set<string>()), given = useRef(true);
+  // dropped here, which are files whatever the server says, and `held` how what the box holds was last put there: given whole
+  // (`undefined`), pasted (`{}`) or typed, which is how a chip that comes late reads it.
+  const latest = useRef({ known, onChange, onCaret, onKey, onFiles }), picked = useRef(new Set<string>()), held = useRef<Typing | 'typed'>(undefined);
   latest.current = { known, onChange, onCaret, onKey, onFiles };
   const knownNow = (): Known => ({ skills: latest.current.known.skills, files: [...latest.current.known.files, ...picked.current] });
   const editor = useEditor({
@@ -130,7 +131,7 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
     },
     onUpdate: ({ editor, transaction }) => {
       if (transaction.getMeta('given')) return;
-      given.current = false;
+      held.current = transaction.getMeta('paste') ? {} : 'typed';
       latest.current.onChange(textOf(editor.state.doc.content), caretOf(editor.state));
     },
     onSelectionUpdate: ({ editor }) => latest.current.onCaret(caretOf(editor.state)),
@@ -143,14 +144,17 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
     const doc = state.schema.nodeFromJSON(docOf(parsed(value, knownNow())));
     editor.view.updateState(EditorState.create({ doc, plugins: state.plugins, selection: TextSelection.atEnd(doc) }));
     editor.view.dispatch(editor.state.tr.scrollIntoView());
-    given.current = true;
+    held.current = undefined;
     latest.current.onCaret(value.length);
   }, [value, editor]);
   // A skill Pi lists now, or a file the server says is there, is a chip where it was named: all of them in a message as it
-  // was given, and else not the one being typed. It is no step of undo, which would take back what was typed with it.
+  // was given or pasted, and else not the one being typed. The chip is part of the last step of undo, which takes it back with
+  // the words it was made of (a chip of words from two steps cannot be undone apart); with nothing to undo, it is no step.
   useEffect(() => {
-    const transaction = settling(editor.state, knownNow(), given.current ? undefined : { caret: caretOf(editor.state) });
-    if (transaction) editor.view.dispatch(transaction.setMeta('addToHistory', false).setMeta('given', true));
+    const transaction = settling(editor.state, knownNow(), held.current === 'typed' ? { caret: caretOf(editor.state) } : held.current);
+    if (!transaction) return;
+    // `appendedTransaction` is how the history is told a step belongs to the one before it.
+    editor.view.dispatch(undoDepth(editor.state) ? transaction.setMeta('appendedTransaction', transaction).setMeta('given', true) : transaction.setMeta('addToHistory', false).setMeta('given', true));
   }, [known.skills.join(), known.files.join(), editor]);
   // What the lists over the box say of it (which one, and which row), and what it is called.
   useLayoutEffect(() => {

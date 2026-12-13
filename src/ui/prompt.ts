@@ -69,8 +69,8 @@ export function settled(lines: Lines, known: Known, typing?: Typing): { words: F
   for (const line of lines) {
     for (const token of line) {
       const to = at + width(token);
-      if (typeof token !== 'string' && inCode(ranges, at)) words.push({ from: at, to, chip: token });
-      if (typeof token !== 'string' && !inCode(ranges, at)) { at = to; continue; }
+      // A chip is no words to make chips of: one in code only becomes words.
+      if (typeof token !== 'string') { if (inCode(ranges, at)) words.push({ from: at, to, chip: token }); at = to; continue; }
       if (spans.at(-1)?.[1] === at) spans.at(-1)![1] = to; else spans.push([at, to]);
       at = to;
     }

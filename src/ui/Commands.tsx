@@ -15,7 +15,7 @@ import { Options, stepped } from './ui.tsx';
  * Esc closes the list and nothing else (`useOverlay`), until the message is no command any more. It is the model picker's
  * list and keys (`Options`). `root` goes round the box, which the list lies over (a click on anything else closes it: the model beside it, say), `field` on the box, and `keyed` gets its keys
  * first and says whether the list took one. */
-export function useCommands(state: State, window: WindowState, text: string, change: (text: string) => void, area: RefObject<PromptBox | null>, root: RefObject<HTMLDivElement | null>) {
+export function useCommands(state: State, window: WindowState, text: string, area: RefObject<PromptBox | null>, root: RefObject<HTMLDivElement | null>) {
   const typed = asked(text), known = state.commands[window.id], id = useId();
   const [shut, setShut] = useState(false), [moved, setMoved] = useState<{ typed: string; at: number }>();
   const rows = useMemo(() => typed === undefined ? [] : matching(offered(known ?? [], window.role), typed), [known, typed, window.role]);
@@ -24,7 +24,8 @@ export function useCommands(state: State, window: WindowState, text: string, cha
   useEffect(() => { if (wanted) void app.readCommands(window.id); }, [wanted, window.id]);
   useEffect(() => { if (typed === undefined) setShut(false); }, [typed === undefined]);
   useOverlay(open, () => setShut(true), root, area);
-  const pick = (command: Command) => { change(`/${command.name} `); area.current?.focus(); };
+  // A pick is a step of undo, as one further on is: ⌘Z gives back what was typed.
+  const pick = (command: Command) => { const picked = `/${command.name} `; area.current?.replace(picked, picked.length); };
   const keyed = (event: KeyboardEvent) => {
     const { key } = event, row = rows[at], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     // With Shift, ⌘ or the like a key is the text's own: it selects, or moves the caret.

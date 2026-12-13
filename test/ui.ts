@@ -85,7 +85,7 @@ createProfile(home, 'skills-picking');
 // Messages Pi logged as typed: names of skills it did not send, which are words.
 seed(createProfile(home, 'skills-settled'), 1, Date.now(), [[['user', 'ask /skill:sol-loop, then check'], ['talk', 'Done.'], ['user', '/skill:typo hello'], ['talk', 'Done.'], ['user', 'then /skill:use-codex'], ['talk', 'Done.']]]);
 // Two things you said, the older with an `@` part of the way in, for ↑ to bring back.
-for (const name of ['chips', 'dropping', 'restoring']) createProfile(home, name);
+for (const name of ['chips', 'dropping', 'restoring', 'undoing']) createProfile(home, name);
 writeMemory(createProfile(home, 'picking'), 4, i => ['please open @src/ser now', 'Done.', 'ok and what is next?', 'Done.'][i]);
 // A chat to find in: a word in two cases, a line of code longer than the page is wide, and a long message of yours, which is
 // shown cut short, with a word at its end. And one with more messages than the chat reads at first.
@@ -711,6 +711,45 @@ test('a message given to the box gets its chips once Pi says what skills it has,
   await chip('/skill:sol-loop').waitFor({ timeout: 5000 });
   assert.equal(await value(box), 'test /skill:sol-loop,');
   assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test('undo takes back a pick or a paste with the chip it made, also one the server confirmed later from words of two steps', async () => {
+  // Files no other test names, so the server is asked about each here, and its answer comes after the paste.
+  const control = await connect(server.url), { window } = await control.request('open', { profile: 'undoing', cwd: home });
+  control.close();
+  assert.ok(window.cwd.startsWith(home), `The window runs in ${window.cwd}.`);
+  mkdirSync(join(window.cwd, 'undo'), { recursive: true });
+  for (const name of ['one.ts', 'two.ts', 'three.ts']) writeFileSync(join(window.cwd, 'undo', name), '');
+  const page = await open('undoing'), box = page.getByRole('textbox', { name: 'Message' }), chip = (text: string) => box.locator(`[data-text="${text}"]`);
+  // A skill picked from the list a `/` at the start opens: ⌘Z gives back what was typed, as with one picked further on.
+  await box.pressSequentially('/sol');
+  await page.getByRole('listbox', { name: 'Commands' }).locator('[data-at]', { hasText: 'skill:sol-loop' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Tab');
+  await chip('/skill:sol-loop').waitFor();
+  await page.keyboard.press('ControlOrMeta+z');
+  assert.equal(await value(box), '/sol');
+  await clear(box);
+  // A path pasted over part of one that is no file: its chip, of the `@` before and the words pasted, goes with the paste.
+  await give(page, 'paste', [], { 'text/plain': 'please see @undo/zero.ts now' });
+  // Selected from its end back to the `@` path's folder, which lists that folder's files once the box has the selection.
+  await box.evaluate(root => { const words = root.querySelector('p')!.firstChild!; getSelection()!.setBaseAndExtent(words, 25, words, 17); });
+  await page.getByRole('listbox', { name: 'Files' }).waitFor({ timeout: 5000 });
+  await give(page, 'paste', [], { 'text/plain': 'one.ts ' });
+  await chip('@undo/one.ts').waitFor({ timeout: 5000 });
+  await page.keyboard.press('ControlOrMeta+z');
+  assert.equal(await value(box), 'please see @undo/zero.ts now');
+  await clear(box);
+  await box.pressSequentially('look @undo/');
+  await page.keyboard.press('Escape');
+  await give(page, 'paste', [], { 'text/plain': 'two.ts foo' });
+  await chip('@undo/two.ts').waitFor({ timeout: 5000 });
+  await page.keyboard.press('ControlOrMeta+z');
+  assert.equal(await value(box), 'look @undo/');
+  // A path pasted at the end is its chip once the server says it is a file: it is not being typed.
+  await clear(box);
+  await give(page, 'paste', [], { 'text/plain': 'and @undo/three.ts' });
+  await chip('@undo/three.ts').waitFor({ timeout: 5000 });
   await page.context().close();
 });
 

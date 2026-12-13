@@ -166,7 +166,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   // An `@` where the caret is lists files, and the list of commands is then shut.
   const mentions = useMentions(window, text, caret, area, root);
   // A message that cites begins with what it cites, which is no command to Pi: a `/` is then a letter, and lists nothing.
-  const commands = useCommands(state, window, cites.length || mentions.active ? '' : text, change, area, root);
+  const commands = useCommands(state, window, cites.length || mentions.active ? '' : text, area, root);
   // A `/` further on, or in a message that cites, lists the skills, which can be named anywhere in it.
   const skills = useSkills(state, window, text, caret, commands, mentions.active, area, root);
   // The skills the window's Pi lists, which are chips where the message names them.

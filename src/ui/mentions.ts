@@ -1,3 +1,4 @@
+import { coded } from './code.ts';
 import type { Mention } from '../protocol.ts';
 
 /** The `@` the caret is in, as Pi's terminal reads one: at the start of the message or after a space, then what is typed up to
@@ -6,7 +7,9 @@ export interface Mentioning { start: number; query: string; quoted: boolean }
 export function mentioned(text: string, caret: number): Mentioning | undefined {
   const before = text.slice(0, caret), plain = /(^|\s)@([^\s"]*)$/.exec(before), quoted = plain ? undefined : /(^|\s)@"([^"\n]*)$/.exec(before);
   const found = plain ?? quoted;
-  return found ? { start: found.index + found[1].length, query: found[2], quoted: !!quoted } : undefined;
+  if (!found) return;
+  const start = found.index + found[1].length;
+  return !coded(text, start) ? { start, query: found[2], quoted: !!quoted } : undefined;
 }
 
 /** The message with the `@` the caret is in made the one picked, and where the caret goes: a file then has a space after

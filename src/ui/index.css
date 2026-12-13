@@ -337,3 +337,24 @@
     @starting-style { opacity: 0; }
   }
 }
+
+/* The code is still the composer's own paragraphs. Show a fence as source when the caret moves into it. */
+.snippet {
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+  padding-inline: 0.7rem;
+  font: 0.8125rem/1.5 var(--font-mono);
+  tab-size: 2;
+}
+.snippet.opening, .snippet.folded { margin-top: 0.3rem; border-radius: 0.55rem 0.55rem 0 0; color: var(--muted-foreground); }
+.snippet.folded { line-height: 0; border-radius: 0.55rem; margin-bottom: 0.3rem; }
+.snippet-end { height: 0.45rem; font-size: 0; border-radius: 0 0 0.55rem 0.55rem; background: color-mix(in srgb, var(--foreground) 4%, transparent); margin-bottom: 0.3rem; }
+.snippet-bar { display: flex; align-items: center; gap: 0.38rem; height: 2rem; font: 0.75rem var(--font-sans); user-select: none; }
+.snippet-bar::before { content: '</>'; font: 600 0.8rem var(--font-mono); letter-spacing: -0.1em; }
+.snippet-bar > span { display: flex; position: relative; max-width: 55%; }
+.snippet-bar > span::after { content: ''; pointer-events: none; position: absolute; right: 0.15rem; top: 0.25rem; width: 0.375rem; height: 0.375rem; transform: rotate(45deg); border: solid currentColor; border-width: 0 1px 1px 0; }
+.snippet-bar select { cursor: pointer; appearance: none; padding-right: 0.85rem; min-width: 0; field-sizing: content; font-weight: 500; color: var(--foreground); }
+.snippet-bar button { display: flex; flex: 1; align-items: center; gap: 0.38rem; height: 100%; cursor: pointer; white-space: nowrap; }
+.snippet-bar button::before { content: '·'; }
+.snippet-bar button::after { content: ''; margin: 0 0.25rem 0.18rem auto; width: 0.45rem; height: 0.45rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.snippet-bar button[aria-expanded=false]::after { transform: rotate(-45deg); margin-bottom: 0; }
+.snippet-bar button:hover { color: var(--foreground); }

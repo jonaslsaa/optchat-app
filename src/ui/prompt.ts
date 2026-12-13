@@ -9,8 +9,7 @@ export type Chip = { kind: 'skill'; name: string } | { kind: 'file'; path: strin
 export type Token = string | Chip;
 /** The composer's lines, as the editor holds them: one paragraph each. */
 export type Lines = readonly (readonly Token[])[];
-/** What may be a chip: the skills the window's Pi lists, and the files that are known to be files (picked from the `@` list,
- * dropped, or that the server said are there). An `@word` that is none of them (`@jonas`, `@tiptap/core`) stays words. */
+/** What may be a chip: the skills the window's Pi lists, and files picked or dropped here, even without an extension. */
 export interface Known { skills: readonly string[]; files: readonly string[] }
 /** What is being typed in the editor, where an unclosed backtick before a name already makes it code (`coded`), and a name
  * the caret is in or right after is no chip yet (`caret`; a paste or a pick has none). */
@@ -25,11 +24,24 @@ const width = (token: Token) => typeof token === 'string' ? token.length : writt
 export const serialized = (lines: Lines) => lines.map(line => line.map(token => typeof token === 'string' ? token : written(token)).join('')).join('\n');
 
 // An `@` at the start or after a space, then a path (quoted, for one with a space in it) up to a space or the end.
-const FILE = /(?<=^|\s)@(?:"([^"\n]+)"|([^\s"]+))(?=\s|$)/g;
-/** The paths `text` names with an `@`, not in code: what the server is asked are files. */
-export function pathsIn(text: string) {
-  const ranges = code(text);
-  return [...new Set([...text.matchAll(FILE)].filter(match => !inCode(ranges, match.index)).map(match => match[1] ?? match[2]))];
+const FILE = /(?<=^|\s)@(?:"([^"\n]+)"|([^\s"]+))(?=[.,;:!?)]*(?:\s|$))/g;
+// A reference need not exist yet. A bare handle or scoped package is ambiguous; a quoted path, extension or explicit
+// path prefix isn't. Leave the punctuation after a name in the sentence, not in the badge.
+function filesIn(text: string, picked: readonly string[], caret?: number): Found[] {
+  const found: Found[] = [];
+  for (const match of text.matchAll(FILE)) {
+    if (caret !== undefined && match.index < caret && caret <= match.index + match[0].length) continue;
+    const quoted = match[1] !== undefined, raw = match[1] ?? match[2];
+    const path = quoted || picked.includes(raw) ? raw : raw.replace(/[.,;:!?)}\]]+$/, '');
+    if (!path || path.endsWith('/')) continue;
+    if (!quoted && !picked.includes(path)) {
+      const explicit = /^(?:\.{1,2}|~)?\//.test(path) || path.split('/').length > 2 || /\.[\w+-]+$/.test(path);
+      if (!explicit || /[:@()<>`]/.test(path)) continue;
+    }
+    const from = match.index, to = from + match[0].length - (raw.length - path.length);
+    found.push({ from, to, chip: { kind: 'file', path, ...quoted && !/\s/.test(path) && { quoted: true } } });
+  }
+  return found;
 }
 export type Found = { from: number; to: number; chip: Chip };
 /** Where `text` names something `known` as a chip, not in code: a skill as pi-optchat finds one, and a file as Pi's `@` names
@@ -38,13 +50,11 @@ export function chipsIn(text: string, known: Known, typing?: Typing): Found[] {
   const ranges = code(text), caret = typing?.caret;
   const found: Found[] = [
     ...skillNames(text).filter(({ name }) => known.skills.includes(name)).map(({ name, at, end }) => ({ from: at, to: end, chip: { kind: 'skill', name } as const })),
-    ...[...text.matchAll(FILE)].filter(match => known.files.includes(match[1] ?? match[2])).map(match => ({
-      from: match.index, to: match.index + match[0].length, chip: { kind: 'file', path: match[1] ?? match[2], ...match[1] !== undefined && !/\s/.test(match[1]) && { quoted: true } } as const,
-    })),
+    ...filesIn(text, known.files, caret),
   ];
   let end = 0;
   return found
-    .filter(({ from, to }) => !(typing ? coded(text, from) : inCode(ranges, from)) && !(caret !== undefined && from < caret && caret <= to))
+    .filter(({ from, to }) => !inCode(ranges, from) && !(typing && coded(text, from)) && !(caret !== undefined && from < caret && caret <= to))
     .toSorted((a, b) => a.from - b.from || b.to - a.to)
     .filter(({ from, to }) => from >= end && (end = to, true));
 }

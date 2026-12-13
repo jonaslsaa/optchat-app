@@ -761,6 +761,20 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('list', { name: 'Images to send' }).waitFor();
     await shot(page, '266-composer-dropped-files');
   }
+  // A fenced snippet while composing, and a large paste that starts folded.
+  for (const [suffix, options] of [['', {}], ['-dark', { dark: true }]] as const) {
+    const page = await open(['mentions'], options), box = page.getByRole('textbox', { name: 'Message' });
+    const source = ['Could we simplify @src/server/pi.ts like this?', '```ts', 'async function stop(child: Process) {',
+      '  const kill = setTimeout(() => child.kill(), 500);', '  await child.exited;', '  clearTimeout(kill);', '}', '```'].join('\n');
+    await give(page, 'paste', [], { 'text/plain': source });
+    await box.locator('.snippet.body span[style]').first().waitFor({ timeout: 5000 });
+    await shot(page, `267-composer-code${suffix}`);
+    await box.press('ControlOrMeta+a');
+    const long = ['Can you review this draft of @src/server/worker.ts for @jonas?', '```ts', ...Array.from({ length: 300 }, (_, i) => `const value${i} = ${i};`), '```', 'Focus on how we handle shutdown.'].join('\n');
+    await give(page, 'paste', [], { 'text/plain': long });
+    await box.getByRole('button', { name: 'Expand code' }).waitFor({ timeout: 5000 });
+    await shot(page, `268-composer-folded${suffix}`);
+  }
   // A line of a report selected, and the button that cites it; then the comment popover right where the Cite button was,
   // two citations (one commented, one plain) as chips over what is typed, editing a chip's comment, as cards in the message
   // once it is sent, and the same message as the log has it, dark and narrow.

@@ -6,6 +6,7 @@ import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type 
 import { FileIcon } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import { offsetAt, parsed, posAt, settled, written, type Chip, type Known, type Lines, type Token, type Typing } from './prompt.ts';
+import { pasteText, snippets } from './snippets.ts';
 import { matches } from './keys.ts';
 import { SkillChip } from './Skill.tsx';
 import { cn } from './ui.tsx';
@@ -75,19 +76,19 @@ const Skill = chip('skill', 'name', SkillView), File = chip('file', 'path', File
 /** Where you type a message: plain text in lines, where the skills and files it names are chips (`prompt.ts`). The message is
  * its text (`value`, `onChange`): a chip is that text shown, and copies and sends as it. A message given to it (↑, one sent
  * back, a draft) shows what it names as chips, and starts a new undo; what is typed becomes one once it is typed out (a space
- * after it), and a pick from a list or a paste at once. What may be a chip is what is `known`, and a file picked or dropped
+ * after it), and a pick from a list or a paste at once. Chips are known skills and files named, picked or dropped
  * here. Keys go to `onKey` first, which says it took one by `preventDefault`. */
-export function Prompt({ value, known, attributes, className, onChange, onCaret, onKey, onFiles, ref }: {
-  value: string; known: Known; attributes: Record<string, string | undefined>; className?: string;
+export function Prompt({ value, skills, attributes, className, onChange, onCaret, onKey, onFiles, ref }: {
+  value: string; skills: readonly string[]; attributes: Record<string, string | undefined>; className?: string;
   onChange: (text: string, caret: number) => void; onCaret: (caret: number) => void; onKey: (event: KeyboardEvent) => void; onFiles: (files: FileList) => void;
   ref?: Ref<PromptBox>;
 }) {
   // The editor is made once: what it calls back reads these, which are always the latest. `picked` are the files picked or
-  // dropped here, which are files whatever the server says, and `held` how what the box holds was last put there: given whole
+  // dropped here, which need not have extensions, and `held` how what the box holds was last put there: given whole
   // (`undefined`), pasted (`{}`), typed, or by undo or redo, which is how a chip that comes late reads it.
-  const latest = useRef({ known, onChange, onCaret, onKey, onFiles }), picked = useRef(new Set<string>()), held = useRef<Typing | 'typed' | 'history'>(undefined);
-  latest.current = { known, onChange, onCaret, onKey, onFiles };
-  const knownNow = (): Known => ({ skills: latest.current.known.skills, files: [...latest.current.known.files, ...picked.current] });
+  const latest = useRef({ skills, onChange, onCaret, onKey, onFiles }), picked = useRef(new Set<string>()), held = useRef<Typing | 'typed' | 'history'>(undefined);
+  latest.current = { skills, onChange, onCaret, onKey, onFiles };
+  const knownNow = (): Known => ({ skills: latest.current.skills, files: [...picked.current] });
   const editor = useEditor({
     extensions: [Document, Paragraph, Text, Skill, File, Extension.create({
       name: 'lines',
@@ -96,7 +97,7 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
         const line = () => this.editor.commands.splitBlock(), view = () => this.editor.view;
         return { 'Shift-Enter': line, 'Alt-Enter': line, 'Mod-z': () => undo(view().state, view().dispatch), 'Shift-Mod-z': () => redo(view().state, view().dispatch), 'Mod-y': () => redo(view().state, view().dispatch) };
       },
-      addProseMirrorPlugins: () => [history(), new Plugin({
+      addProseMirrorPlugins: () => [history(), snippets(), new Plugin({
         // What was typed or pasted settles (`settled`), in the same step of undo: but not what undo or redo brings back, which is
         // as it was, nor what the box was given.
         appendTransaction: (transactions, _, state) => {
@@ -121,7 +122,8 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
         if (data.files.length && !(data.types.includes('text/plain') && data.types.includes('text/html'))) { latest.current.onFiles(data.files); return true; }
         const text = data.getData('text/plain');
         if (!text) return false;
-        const paragraphs = text.replace(/\r\n?/g, '\n').split('\n').map(line => view.state.schema.node('paragraph', null, line ? view.state.schema.text(line) : undefined));
+        const pasted = pasteText(view.state, text.replace(/\r\n?/g, '\n'), data.getData('vscode-editor-data'));
+        const paragraphs = pasted.split('\n').map(line => view.state.schema.node('paragraph', null, line ? view.state.schema.text(line) : undefined));
         view.dispatch(closeHistory(view.state.tr).replaceSelection(new Slice(Fragment.fromArray(paragraphs), 1, 1)).setMeta('paste', true).scrollIntoView());
         return true;
       },
@@ -147,7 +149,7 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
     held.current = undefined;
     latest.current.onCaret(value.length);
   }, [value, editor]);
-  // A skill Pi lists now, or a file the server says is there, is a chip where it was named: all of them in a message as it
+  // A skill Pi lists now is a chip where it was named: all of them in a message as it
   // was given or pasted, and else not the one being typed. The chip is part of the last step of undo, which takes it back with
   // the words it was made of (a chip of words from two steps cannot be undone apart); with nothing to undo, it is no step. After
   // an undo or a redo it waits for the next edit, which settles it: a step then would drop what redo holds, or be one of its own.
@@ -157,7 +159,7 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
     if (!transaction) return;
     // `appendedTransaction` is how the history is told a step belongs to the one before it.
     editor.view.dispatch(undoDepth(editor.state) ? transaction.setMeta('appendedTransaction', transaction).setMeta('given', true) : transaction.setMeta('addToHistory', false).setMeta('given', true));
-  }, [known.skills.join(), known.files.join(), editor]);
+  }, [skills, editor]);
   // What the lists over the box say of it (which one, and which row), and what it is called.
   useLayoutEffect(() => {
     const dom = editor.view.dom;

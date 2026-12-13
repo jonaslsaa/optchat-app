@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { dropped, relative } from '../src/ui/drop.ts';
-import { offsetAt, parsed, pathsIn, posAt, serialized, settled, tag } from '../src/ui/prompt.ts';
+import { offsetAt, parsed, posAt, serialized, settled, tag } from '../src/ui/prompt.ts';
 
 const known = { skills: ['sol-loop', 'use-codex'], files: ['src/ui/Composer.tsx', 'my notes.md', 'README.md', 'a.ts', 'b.ts', 'my /skill:sol-loop notes.txt'] };
 const skill = (name: string) => ({ kind: 'skill', name }) as const, file = (path: string, quoted?: true) => ({ kind: 'file', path, ...quoted && { quoted } }) as const;
@@ -19,8 +19,16 @@ test('a message is the composer\'s lines with what it names as chips, and they a
   assert.deepEqual(parsed('check @"my /skill:sol-loop notes.txt" please', known), [['check ', file('my /skill:sol-loop notes.txt'), ' please']]);
   // Not in code, not an e-mail address, not a skill the window's Pi does not list, and no `@word` not known to be a file.
   assert.deepEqual(parsed('see `@a.ts` and me@b.com and /skill:sol-loop @tiptap/core @jonas', { skills: [], files: ['a.ts'] }), [['see `@a.ts` and me@b.com and /skill:sol-loop @tiptap/core @jonas']]);
-  assert.deepEqual(pathsIn('@a.ts and `@b.ts` and @"c d" @a.ts'), ['a.ts', 'c d']);
   assert.deepEqual(parsed('', known), [[]]);
+});
+
+test('file references are syntax, not a filesystem check or a guess at the identity of an @mention', () => {
+  const none = { skills: [], files: [] };
+  assert.deepEqual(parsed('Ask @jonas about @future.ts, @./Makefile and @"my draft".', none),
+    [['Ask @jonas about ', file('future.ts'), ', ', file('./Makefile'), ' and ', file('my draft'), '.']]);
+  const plain = '@jonas @tiptap/core @Component() @src/ @https://site.com `@file.ts`';
+  assert.deepEqual(parsed(plain, none), [[plain]]);
+  assert.deepEqual(parsed('@Makefile', { ...none, files: ['Makefile'] }), [[file('Makefile')]]);
 });
 
 test('what is typed settles: the name the caret is in or after, or after an open backtick, is no chip yet, and a chip in code is words', () => {

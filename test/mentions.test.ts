@@ -63,7 +63,7 @@ test('an @ is read at the caret, at the start or after a space, and a path with 
   // A quote earlier in the message is no part of it.
   assert.deepEqual(at('the 12" one and @"my d'), { start: 16, query: 'my d', quoted: true });
   assert.deepEqual(at('x @a @b'), { start: 5, query: 'b', quoted: false });
-  for (const text of ['jonas@kahoot.com', 'a @b c', '@"done" ', '/skill'])
+  for (const text of ['jonas@kahoot.com', 'a @b c', '@"done" ', '/skill', '```ts\n@src', 'see `@src'])
     assert.equal(at(text), undefined, text);
 
   const typed = 'see @co please';

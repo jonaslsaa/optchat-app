@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { linkLabel } from '../src/ui/links.ts';
 import { dropped, relative } from '../src/ui/drop.ts';
 import { offsetAt, parsed, posAt, serialized, settled, tag } from '../src/ui/prompt.ts';
 
@@ -26,7 +27,7 @@ test('file references are syntax, not a filesystem check or a guess at the ident
   const none = { skills: [], files: [] };
   assert.deepEqual(parsed('Ask @jonas about @future.ts, @./Makefile and @"my draft".', none),
     [['Ask @jonas about ', file('future.ts'), ', ', file('./Makefile'), ' and ', file('my draft'), '.']]);
-  const plain = '@jonas @tiptap/core @Component() @src/ @https://site.com `@file.ts`';
+  const plain = '@jonas @tiptap/core @Component() @https://site.com `@file.ts`';
   assert.deepEqual(parsed(plain, none), [[plain]]);
   assert.deepEqual(parsed('@Makefile', { ...none, files: ['Makefile'] }), [[file('Makefile')]]);
 });
@@ -66,4 +67,29 @@ test('a dropped file that is no image is named by its path, from the window\'s f
   // In a browser there is no path: the image still goes, and the file says why it does not.
   const browser = dropped([png, notes], [], '/work/app');
   assert.deepEqual([browser.taken, browser.paths, browser.refused.length], [[png], [], 1]);
+});
+
+test('a bare web link and a finished folder are badges, not the punctuation around them, code or a Markdown target', () => {
+  const href = 'https://example.com/wiki/Apple_(fruit)?page=2#notes', text = `See (${href}), @src/ui/ and @"some docs/".`;
+  const lines = parsed(text, known);
+  assert.deepEqual(lines, [['See (', { kind: 'link', href }, '), ', file('src/ui/'), ' and ', file('some docs/'), '.']]);
+  assert.equal(serialized(lines), text);
+  for (const plain of ['`https://example.com`', '[link](https://example.com)', 'https://', 'ftp://example.com']) {
+    assert.deepEqual(parsed(plain, known), [[plain]]);
+  }
+  for (const plain of ['@src/', 'https://example.com.', 'https://example.com/']) {
+    assert.deepEqual(parsed(plain, known, { caret: plain.length }), [[plain]]);
+  }
+  assert.deepEqual(parsed('```\nhttps://example.com @src/\n```', known), [['```'], ['https://example.com @src/'], ['```']]);
+});
+
+test('labels come only from the destination, with no status, channel name or document title guessed', () => {
+  assert.deepEqual(linkLabel('https://github.com/org/repo/pull/17/files#diff'), { icon: 'pull', text: 'repo #17' });
+  assert.deepEqual(linkLabel('https://github.com/org/repo/issues/42'), { icon: 'issues', text: 'repo #42' });
+  assert.deepEqual(linkLabel('https://github.com/org/repo/commit/abc123456789'), { icon: 'commit', text: 'repo abc1234' });
+  assert.equal(linkLabel('https://work.slack.com/archives/C123/p1234?thread_ts=0')?.text, 'Slack message');
+  assert.equal(linkLabel('https://www.figma.com/design/id/Design-System?node-id=2')?.text, 'Figma · Design System');
+  assert.equal(linkLabel('https://www.figma.com/file/id/a%')?.text, 'www.figma.com');
+  assert.equal(linkLabel('https://github.com.example.net/org/repo/pull/17')?.text, 'github.com.example.net');
+  assert.equal(linkLabel('http://localhost:3000/path')?.text, 'localhost:3000');
 });

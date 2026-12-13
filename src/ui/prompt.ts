@@ -1,10 +1,11 @@
+import { linksIn } from './links.ts';
 import { skillNames } from './cite.ts';
 import { code, coded, inCode } from './code.ts';
 
-/** What the composer shows as a chip in the words, for what the message names: a skill (`/skill:name`) or a file (`@path`,
+/** What the composer shows as a chip in the words, for what the message names: a link, skill (`/skill:name`) or path (`@path`,
  * `quoted` when it was written `@"path"` with no space in it). The message itself is only ever its text: a chip is how a
  * stretch of it looks while it is typed (`written`), letter for letter. */
-export type Chip = { kind: 'skill'; name: string } | { kind: 'file'; path: string; quoted?: boolean };
+export type Chip = { kind: 'link'; href: string } | { kind: 'skill'; name: string } | { kind: 'file'; path: string; quoted?: boolean };
 /** A piece of a line of the composer: words, or a chip. */
 export type Token = string | Chip;
 /** The composer's lines, as the editor holds them: one paragraph each. */
@@ -18,7 +19,7 @@ export interface Typing { caret?: number }
 /** A path as Pi's `@` reads one: quoted when it has a space in it. */
 export const tag = (path: string) => /\s/.test(path) ? `@"${path}"` : `@${path}`;
 /** The text a chip stands for, as it was written, which is what is sent and copied. */
-export const written = (chip: Chip) => chip.kind === 'skill' ? `/skill:${chip.name}` : chip.quoted ? `@"${chip.path}"` : tag(chip.path);
+export const written = (chip: Chip) => chip.kind === 'link' ? chip.href : chip.kind === 'skill' ? `/skill:${chip.name}` : chip.quoted ? `@"${chip.path}"` : tag(chip.path);
 const width = (token: Token) => typeof token === 'string' ? token.length : written(token).length;
 /** The lines as the message they are. */
 export const serialized = (lines: Lines) => lines.map(line => line.map(token => typeof token === 'string' ? token : written(token)).join('')).join('\n');
@@ -33,9 +34,9 @@ function filesIn(text: string, picked: readonly string[], caret?: number): Found
     if (caret !== undefined && match.index < caret && caret <= match.index + match[0].length) continue;
     const quoted = match[1] !== undefined, raw = match[1] ?? match[2];
     const path = quoted || picked.includes(raw) ? raw : raw.replace(/[.,;:!?)}\]]+$/, '');
-    if (!path || path.endsWith('/')) continue;
+    if (!path || path === '/') continue;
     if (!quoted && !picked.includes(path)) {
-      const explicit = /^(?:\.{1,2}|~)?\//.test(path) || path.split('/').length > 2 || /\.[\w+-]+$/.test(path);
+      const explicit = path.endsWith('/') || /^(?:\.{1,2}|~)?\//.test(path) || path.split('/').length > 2 || /\.[\w+-]+$/.test(path);
       if (!explicit || /[:@()<>`]/.test(path)) continue;
     }
     const from = match.index, to = from + match[0].length - (raw.length - path.length);
@@ -44,13 +45,14 @@ function filesIn(text: string, picked: readonly string[], caret?: number): Found
   return found;
 }
 export type Found = { from: number; to: number; chip: Chip };
-/** Where `text` names something `known` as a chip, not in code: a skill as pi-optchat finds one, and a file as Pi's `@` names
- * one. They never overlap: of two that do, the one that starts first (or is longer) is the chip. */
+/** Where `text` names something `known` as a chip, not in code: a skill as pi-optchat finds one, a link or an `@` path.
+ * They never overlap: of two that do, the one that starts first (or is longer) is the chip. */
 export function chipsIn(text: string, known: Known, typing?: Typing): Found[] {
   const ranges = code(text), caret = typing?.caret;
   const found: Found[] = [
     ...skillNames(text).filter(({ name }) => known.skills.includes(name)).map(({ name, at, end }) => ({ from: at, to: end, chip: { kind: 'skill', name } as const })),
     ...filesIn(text, known.files, caret),
+    ...linksIn(text, caret),
   ];
   let end = 0;
   return found

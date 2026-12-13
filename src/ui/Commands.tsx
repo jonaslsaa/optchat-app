@@ -76,7 +76,7 @@ export function useMentions(window: WindowState, text: string, caret: number, ar
     if (!at || found?.query !== query) return;
     // A file taken is its chip at once; a folder stays words, for its files to be listed.
     const next = mention(text, caret, at, row);
-    area.current?.replace(next.text, next.caret, row.dir ? undefined : row.path);
+    area.current?.replace(next.text, next.caret, row);
   };
   const keyed = (event: KeyboardEvent) => {
     const { key } = event, row = rows[index], plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;

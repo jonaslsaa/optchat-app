@@ -56,6 +56,10 @@ seed(createProfile(home, 'work'), 95, NOW); // Ends with the turn that ran the t
 seed(createProfile(home, 'notes'), 2, NOW);
 // A chat that runs in a project of its own, a git repository, for the files an `@` lists.
 seed(createProfile(home, 'mentions'), 2, NOW);
+seed(createProfile(home, 'references'), 1, NOW, [[
+  ['user', 'Can you compare https://github.com/acme/desktop/pull/248 with https://github.com/acme/desktop/commit/62f24cb532e4 and check @src/ui/ against https://www.figma.com/design/demo/Composer?node-id=12-8?'],
+  ['talk', 'The layout matches. The only difference is how long file names wrap on narrow screens.'],
+]]);
 const project = join(home, 'optchat');
 for (const file of ['README.md', 'package.json', 'src/protocol.ts', 'src/client.ts', 'src/server/server.ts', 'src/server/windows.ts', 'src/ui/App.tsx', 'src/ui/Composer.tsx', 'src/ui/Commands.tsx', 'src/ui/commands.ts', 'src/ui/store.ts', 'test/windows.test.ts', 'docs/ui.md', 'dist/index.js']) {
   mkdirSync(join(project, file, '..'), { recursive: true });
@@ -774,6 +778,13 @@ async function pictures(browser: Browser, control: Client) {
     await give(page, 'paste', [], { 'text/plain': long });
     await box.getByRole('button', { name: 'Expand code' }).waitFor({ timeout: 5000 });
     await shot(page, `268-composer-folded${suffix}`);
+  }
+  // Reference badges before and after sending, without a request to the linked sites.
+  for (const [suffix, options] of [['', {}], ['-dark', { dark: true }]] as const) {
+    const page = await open(['references'], options);
+    await give(page, 'paste', [], { 'text/plain': 'Does this fix https://github.com/acme/desktop/issues/187? Check @src/ui/Prompt.tsx and https://team.slack.com/archives/C123/p1234567890 for context. The docs are at https://tiptap.dev/docs/editor.' });
+    await page.getByRole('textbox', { name: 'Message' }).getByRole('link', { name: 'Slack message' }).waitFor({ timeout: 5000 });
+    await shot(page, `269-reference-badges${suffix}`);
   }
   // A line of a report selected, and the button that cites it; then the comment popover right where the Cite button was,
   // two citations (one commented, one plain) as chips over what is typed, editing a chip's comment, as cards in the message

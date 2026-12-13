@@ -186,7 +186,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
           {fresh && !memory && <div className="flex-[1.6]" />}
         </KnownSkills>
       </main>
-      {panel && delegates && <Panel key={shown} state={state} profile={profile} under={parent} shown={panel} pulse={pulse} turn={turn} outside={window.outside !== undefined} chat={agentChat} onShow={setPanel} />}
+      {panel && delegates && <Panel key={shown} state={state} profile={profile} under={parent} shown={panel} pulse={pulse} turn={turn} outside={outside} chat={agentChat} onShow={setPanel} />}
     </div></InWindow>
   );
 }

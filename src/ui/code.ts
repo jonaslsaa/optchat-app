@@ -5,6 +5,25 @@
 // info string), and is closed by a line of only as many or more of the same; one that is never closed runs to the end.
 const OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/, CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/, BLANK = /\n[ \t]*\r?\n/;
 
+/** Paragraph indices, so the editor can decorate the same fences the skill parser skips. */
+export function* fences(lines: readonly string[]) {
+  let start: { first: number; mark: string } | undefined;
+  for (const [index, line] of lines.entries()) {
+    const bare = line.replace(/\r$/, '');
+    if (start) {
+      const close = CLOSE.exec(bare)?.[1];
+      if (close && close[0] === start.mark[0] && close.length >= start.mark.length) {
+        yield { ...start, last: index, closed: true };
+        start = undefined;
+      }
+    } else {
+      const open = OPEN.exec(bare);
+      if (open && !(open[1][0] === '`' && open[2].includes('`'))) start = { first: index, mark: open[1] };
+    }
+  }
+  if (start) yield { ...start, last: lines.length - 1, closed: false };
+}
+
 /** The stretches of `text` that are code, from where each begins to where it ends: fenced blocks, and code spans (a run of
  * backticks to the next run of as many, over line ends but not a blank line). A run of backticks closed by none is a letter. */
 export function code(text: string): [number, number][] {
@@ -19,20 +38,15 @@ export function code(text: string): [number, number][] {
       k = close;
     }
   };
-  let fence: { mark: string; from: number } | undefined, prose = 0, at = 0;
-  for (const line of text.split('\n')) {
-    const end = at + line.length, bare = line.replace(/\r$/, '');
-    if (fence) {
-      const close = CLOSE.exec(bare)?.[1];
-      if (close && close[0] === fence.mark[0] && close.length >= fence.mark.length) { found.push([fence.from, end]); fence = undefined; prose = end; }
-    } else {
-      const open = OPEN.exec(bare);
-      if (open && !(open[1][0] === '`' && open[2].includes('`'))) { spans(prose, at); fence = { mark: open[1], from: at }; }
-    }
-    at = end + 1;
+  const lines = text.split('\n'), starts: number[] = [];
+  let at = 0, prose = 0;
+  for (const line of lines) { starts.push(at); at += line.length + 1; }
+  for (const { first, last } of fences(lines)) {
+    spans(prose, starts[first]);
+    prose = starts[last] + lines[last].length;
+    found.push([starts[first], prose]);
   }
-  if (fence) found.push([fence.from, text.length]);
-  else spans(prose, text.length);
+  spans(prose, text.length);
   return found.sort(([a], [b]) => a - b);
 }
 /** Whether `index` is in one of the stretches of code `code` found. */

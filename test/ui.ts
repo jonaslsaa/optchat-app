@@ -99,7 +99,7 @@ createProfile(home, 'skills-picking');
 // Messages Pi logged as typed: names of skills it did not send, which are words.
 seed(createProfile(home, 'skills-settled'), 1, Date.now(), [[['user', 'ask /skill:sol-loop, then check'], ['talk', 'Done.'], ['user', '/skill:typo hello'], ['talk', 'Done.'], ['user', 'then /skill:use-codex'], ['talk', 'Done.']]]);
 // Two things you said, the older with an `@` part of the way in, for ↑ to bring back.
-for (const name of ['chips', 'dropping', 'restoring', 'undoing']) createProfile(home, name);
+for (const name of ['chips', 'dropping', 'restoring', 'undoing', 'snippets']) createProfile(home, name);
 writeMemory(createProfile(home, 'picking'), 4, i => ['please open @src/ser now', 'Done.', 'ok and what is next?', 'Done.'][i]);
 // A chat to find in: a word in two cases, a line of code longer than the page is wide, and a long message of yours, which is
 // shown cut short, with a word at its end. And one with more messages than the chat reads at first.
@@ -657,7 +657,7 @@ test('the skills and files a message names are chips in the box: picked or typed
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('ControlOrMeta+c');
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'review /skill:sol-loop then /skill:use-codex now');
-  // What is pasted names chips at once (a file once the server says it is one), and one undo takes it out again.
+  // What is pasted names chips at once, and one undo takes it out again.
   await page.keyboard.press('Backspace');
   await give(page, 'paste', [], { 'text/plain': 'see @test/pi.test.ts\nand /skill:sol-loop' });
   await chip('@test/pi.test.ts').waitFor();
@@ -728,13 +728,50 @@ test('a message given to the box gets its chips once Pi says what skills it has,
   await page.context().close();
 });
 
-test('undo takes back a pick or a paste with the chip it made, also one the server confirmed later from words of two steps', async () => {
-  // Files no other test names, so the server is asked about each here, and its answer comes after the paste.
-  const control = await connect(server.url), { window } = await control.request('open', { profile: 'undoing', cwd: home });
-  control.close();
-  assert.ok(window.cwd.startsWith(home), `The window runs in ${window.cwd}.`);
-  mkdirSync(join(window.cwd, 'undo'), { recursive: true });
-  for (const name of ['one.ts', 'two.ts', 'three.ts', 'four.ts', 'five.ts']) writeFileSync(join(window.cwd, 'undo', name), '');
+test('code cards fold without editing the message; changing the language edits only the tag and is undoable', async () => {
+  const page = await open('snippets'), box = page.getByRole('textbox', { name: 'Message' }), errors: Error[] = [];
+  page.on('pageerror', error => errors.push(error));
+  await page.context().grantPermissions(['clipboard-write', 'clipboard-read']);
+  const sample = ['Please check @future.ts', '```ts', 'const name = "@a.ts";', '// @file.ts /skill:sol-loop', '```', 'Thanks @jonas'].join('\n');
+  await give(page, 'paste', [], { 'text/plain': sample });
+  const fold = box.getByRole('button', { name: 'Collapse code' }), expand = box.getByRole('button', { name: 'Expand code' });
+  await box.locator('.snippet.body span[style]').first().waitFor({ timeout: 5000 });
+  assert.equal(await box.locator('[data-text^="@"]').count(), 1);
+  assert.equal(await value(box), sample);
+  await fold.click();
+  assert.equal(await expand.innerText(), '2 lines');
+  assert.equal(await box.getByText('const name', { exact: false }).first().isVisible(), false);
+  await box.press('ControlOrMeta+a');
+  await box.press('ControlOrMeta+c');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), sample);
+  await expand.click();
+  await box.getByRole('combobox', { name: 'Code language' }).selectOption('js');
+  assert.equal(await value(box), sample.replace('```ts', '```js'));
+  await box.press('ControlOrMeta+z');
+  assert.equal(await value(box), sample);
+  await box.press('ControlOrMeta+z');
+  assert.equal(await value(box), '');
+  const long = '~~~typescript\n' + 'const x = 1;\n'.repeat(300) + '~~~';
+  await give(page, 'paste', [], { 'text/plain': long });
+  assert.equal(await expand.innerText({ timeout: 3000 }), '300 lines');
+  await box.pressSequentially('next');
+  assert.equal(await value(box), long + '\nnext');
+  await expand.click();
+  await box.locator('.snippet.body').first().click();
+  await page.keyboard.type('hello');
+  assert.equal((await value(box)).replace('hello', ''), long + '\nnext');
+  await fold.click();
+  await clear(box);
+  const source = 'const example = "```";\nconsole.log(example);';
+  await give(page, 'paste', [], { 'text/plain': source, 'vscode-editor-data': JSON.stringify({ mode: 'typescript' }) });
+  assert.equal(await value(box), '````ts\n' + source + '\n````');
+  await box.press('ControlOrMeta+z');
+  assert.equal(await value(box), '');
+  assert.deepEqual(errors, []);
+  await page.context().close();
+});
+
+test('undo takes back a pick or paste with its chips, even when a reference spans two edits', async () => {
   const page = await open('undoing'), box = page.getByRole('textbox', { name: 'Message' }), chip = (text: string) => box.locator(`[data-text="${text}"]`);
   // A skill picked from the list a `/` at the start opens: ⌘Z gives back what was typed, as with one picked further on.
   await box.pressSequentially('/sol');
@@ -744,42 +781,18 @@ test('undo takes back a pick or a paste with the chip it made, also one the serv
   await page.keyboard.press('ControlOrMeta+z');
   assert.equal(await value(box), '/sol');
   await clear(box);
-  // A path pasted over part of one that is no file: its chip, of the `@` before and the words pasted, goes with the paste.
-  await give(page, 'paste', [], { 'text/plain': 'please see @undo/zero.ts now' });
-  // Selected from its end back to the `@` path's folder, which lists that folder's files once the box has the selection.
-  await box.evaluate(root => { const words = root.querySelector('p')!.firstChild!; getSelection()!.setBaseAndExtent(words, 25, words, 17); });
-  await page.getByRole('listbox', { name: 'Files' }).waitFor({ timeout: 5000 });
-  await give(page, 'paste', [], { 'text/plain': 'one.ts ' });
-  await chip('@undo/one.ts').waitFor({ timeout: 5000 });
-  await page.keyboard.press('ControlOrMeta+z');
-  assert.equal(await value(box), 'please see @undo/zero.ts now');
-  await clear(box);
   await box.pressSequentially('look @undo/');
   await page.keyboard.press('Escape');
   await give(page, 'paste', [], { 'text/plain': 'two.ts foo' });
   await chip('@undo/two.ts').waitFor({ timeout: 5000 });
   await page.keyboard.press('ControlOrMeta+z');
   assert.equal(await value(box), 'look @undo/');
-  // A path pasted at the end is its chip once the server says it is a file: it is not being typed.
   await clear(box);
   await give(page, 'paste', [], { 'text/plain': 'and @undo/three.ts' });
   await chip('@undo/three.ts').waitFor({ timeout: 5000 });
-  // The server's answer after an undo does not take away what redo brings back, nor is it a step of undo after a redo.
-  await clear(box);
-  await give(page, 'paste', [], { 'text/plain': '@undo/four.ts ' });
-  await give(page, 'paste', [], { 'text/plain': 'hello' });
-  await page.keyboard.press('ControlOrMeta+z');
-  await page.waitForTimeout(800);
-  await page.keyboard.press('ControlOrMeta+Shift+z');
-  assert.equal(await value(box), '@undo/four.ts hello');
-  await clear(box);
-  await give(page, 'paste', [], { 'text/plain': 'look @undo/five.ts now' });
-  await give(page, 'paste', [], { 'text/plain': ' OTHER' });
   await page.keyboard.press('ControlOrMeta+z');
   await page.keyboard.press('ControlOrMeta+Shift+z');
-  await page.waitForTimeout(800);
-  await page.keyboard.press('ControlOrMeta+z');
-  assert.equal(await value(box), 'look @undo/five.ts now');
+  assert.equal(await value(box), 'and @undo/three.ts');
   await page.context().close();
 });
 

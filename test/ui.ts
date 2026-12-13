@@ -720,7 +720,7 @@ test('undo takes back a pick or a paste with the chip it made, also one the serv
   control.close();
   assert.ok(window.cwd.startsWith(home), `The window runs in ${window.cwd}.`);
   mkdirSync(join(window.cwd, 'undo'), { recursive: true });
-  for (const name of ['one.ts', 'two.ts', 'three.ts']) writeFileSync(join(window.cwd, 'undo', name), '');
+  for (const name of ['one.ts', 'two.ts', 'three.ts', 'four.ts', 'five.ts']) writeFileSync(join(window.cwd, 'undo', name), '');
   const page = await open('undoing'), box = page.getByRole('textbox', { name: 'Message' }), chip = (text: string) => box.locator(`[data-text="${text}"]`);
   // A skill picked from the list a `/` at the start opens: ⌘Z gives back what was typed, as with one picked further on.
   await box.pressSequentially('/sol');
@@ -750,6 +750,22 @@ test('undo takes back a pick or a paste with the chip it made, also one the serv
   await clear(box);
   await give(page, 'paste', [], { 'text/plain': 'and @undo/three.ts' });
   await chip('@undo/three.ts').waitFor({ timeout: 5000 });
+  // The server's answer after an undo does not take away what redo brings back, nor is it a step of undo after a redo.
+  await clear(box);
+  await give(page, 'paste', [], { 'text/plain': '@undo/four.ts ' });
+  await give(page, 'paste', [], { 'text/plain': 'hello' });
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.waitForTimeout(800);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  assert.equal(await value(box), '@undo/four.ts hello');
+  await clear(box);
+  await give(page, 'paste', [], { 'text/plain': 'look @undo/five.ts now' });
+  await give(page, 'paste', [], { 'text/plain': ' OTHER' });
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await page.waitForTimeout(800);
+  await page.keyboard.press('ControlOrMeta+z');
+  assert.equal(await value(box), 'look @undo/five.ts now');
   await page.context().close();
 });
 

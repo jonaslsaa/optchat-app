@@ -84,8 +84,8 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
 }) {
   // The editor is made once: what it calls back reads these, which are always the latest. `picked` are the files picked or
   // dropped here, which are files whatever the server says, and `held` how what the box holds was last put there: given whole
-  // (`undefined`), pasted (`{}`) or typed, which is how a chip that comes late reads it.
-  const latest = useRef({ known, onChange, onCaret, onKey, onFiles }), picked = useRef(new Set<string>()), held = useRef<Typing | 'typed'>(undefined);
+  // (`undefined`), pasted (`{}`), typed, or by undo or redo, which is how a chip that comes late reads it.
+  const latest = useRef({ known, onChange, onCaret, onKey, onFiles }), picked = useRef(new Set<string>()), held = useRef<Typing | 'typed' | 'history'>(undefined);
   latest.current = { known, onChange, onCaret, onKey, onFiles };
   const knownNow = (): Known => ({ skills: latest.current.known.skills, files: [...latest.current.known.files, ...picked.current] });
   const editor = useEditor({
@@ -131,7 +131,7 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
     },
     onUpdate: ({ editor, transaction }) => {
       if (transaction.getMeta('given')) return;
-      held.current = transaction.getMeta('paste') ? {} : 'typed';
+      held.current = transaction.getMeta('history$') ? 'history' : transaction.getMeta('paste') ? {} : 'typed';
       latest.current.onChange(textOf(editor.state.doc.content), caretOf(editor.state));
     },
     onSelectionUpdate: ({ editor }) => latest.current.onCaret(caretOf(editor.state)),
@@ -149,8 +149,10 @@ export function Prompt({ value, known, attributes, className, onChange, onCaret,
   }, [value, editor]);
   // A skill Pi lists now, or a file the server says is there, is a chip where it was named: all of them in a message as it
   // was given or pasted, and else not the one being typed. The chip is part of the last step of undo, which takes it back with
-  // the words it was made of (a chip of words from two steps cannot be undone apart); with nothing to undo, it is no step.
+  // the words it was made of (a chip of words from two steps cannot be undone apart); with nothing to undo, it is no step. After
+  // an undo or a redo it waits for the next edit, which settles it: a step then would drop what redo holds, or be one of its own.
   useEffect(() => {
+    if (held.current === 'history') return;
     const transaction = settling(editor.state, knownNow(), held.current === 'typed' ? { caret: caretOf(editor.state) } : held.current);
     if (!transaction) return;
     // `appendedTransaction` is how the history is told a step belongs to the one before it.

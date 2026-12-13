@@ -63,7 +63,7 @@ export const UserRow = memo(function UserRow({ part, profile, onPlace, onFollow,
         {part.images.length > 0 && <div className={cn(alone ? BLEED : 'mb-2', 'flex flex-wrap gap-2')}>{part.images.map((image, at) => <Picture key={at} src={source(profile, image)} className={cn('max-h-48', alone ? 'rounded-[10px]' : 'rounded-sm')} />)}</div>}
         <Skills skills={above} className={cn((shown.text || part.cites.length > 0) && 'mb-1')} />
         {part.cites.length > 0 && <CiteGroup cites={part.cites} onOpen={onPlace} onFollow={onFollow} className={cn(BLEED, shown.text && 'mb-2')} />}
-        {shown.text && <Clamp text={shown.text} lines={12}><p data-cite={part.key} className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]"><Typed pieces={pieces} /></p></Clamp>}
+        {shown.text && <Clamp text={shown.text} lines={12}><Typed pieces={pieces} data-cite={part.key} className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]" /></Clamp>}
       </div>
       <div className="flex max-w-[80%] items-center gap-1.5 pe-1 opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">{sent && <CopyButton text={sent} label="Copy message" />}{onCite && typed && <CiteButton label="Cite message" onCite={anchor => onCite(typed, { id: part.key, n: 1 }, anchor)} />}<Time date={part.date} /></div>
     </div>

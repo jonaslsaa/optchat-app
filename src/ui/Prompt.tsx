@@ -3,13 +3,13 @@ import { Fragment, Slice, type Node as PmNode } from '@tiptap/pm/model';
 import { closeHistory, history, redo, undo, undoDepth } from '@tiptap/pm/history';
 import { EditorState, Plugin, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type ReactNodeViewProps } from '@tiptap/react';
-import { FileIcon } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
+import type { Mention } from '../protocol.ts';
 import { offsetAt, parsed, posAt, settled, written, type Chip, type Known, type Lines, type Token, type Typing } from './prompt.ts';
 import { pasteText, snippets } from './snippets.ts';
 import { matches } from './keys.ts';
+import { Reference } from './Reference.tsx';
 import { SkillChip } from './Skill.tsx';
-import { cn } from './ui.tsx';
 
 /** What the composer asks of the box it is typed in: where the caret is in the message (`selection`), and to put it, or the
  * message, somewhere else. Offsets are the message's, where a chip is the text it stands for. */
@@ -19,24 +19,27 @@ export interface PromptBox {
   /** Puts the caret at `caret`, and the focus in the box. */
   place: (caret: number) => void;
   /** Makes the message `text`, with the caret at `caret`: a pick from a list, which can be undone, and which is a chip at
-   * once. `file` is a file that was picked, and so is one. */
-  replace: (text: string, caret: number, file?: string) => void;
+   * once. A folder stays text under the caret to let you keep browsing. */
+  replace: (text: string, caret: number, mention?: Mention) => void;
   /** Puts chips where the caret is, a space between them and the words beside them, and the caret after them. */
   insert: (chips: readonly Chip[]) => void;
 }
 
 const chipOf = (node: PmNode): Chip | undefined => {
-  const { name, path, quoted } = node.attrs;
-  return node.type.name === 'skill' && typeof name === 'string' ? { kind: 'skill', name } : node.type.name === 'file' && typeof path === 'string' ? { kind: 'file', path, ...quoted === true && { quoted } } : undefined;
+  const { name, path, quoted, href } = node.attrs;
+  if (node.type.name === 'link' && typeof href === 'string') return { kind: 'link', href };
+  if (node.type.name === 'skill' && typeof name === 'string') return { kind: 'skill', name };
+  if (node.type.name === 'file' && typeof path === 'string') return { kind: 'file', path, ...quoted === true && { quoted } };
 };
+const chipText = (node: PmNode) => { const chip = chipOf(node); return chip ? written(chip) : ''; };
 /** The text of a piece of the document, chips as what they stand for: the message, and what is copied. */
-const textOf = (content: Fragment) => content.textBetween(0, content.size, '\n', leaf => { const chip = chipOf(leaf); return chip ? written(chip) : ''; });
+const textOf = (content: Fragment) => content.textBetween(0, content.size, '\n', chipText);
 const linesOf = (doc: PmNode): Lines => {
   const lines: Token[][] = [];
   doc.forEach(paragraph => { const line: Token[] = []; paragraph.forEach(node => { const chip = chipOf(node); if (node.isText && node.text) line.push(node.text); else if (chip) line.push(chip); }); lines.push(line); });
   return lines;
 };
-const json = (chip: Chip): JSONContent => chip.kind === 'skill' ? { type: 'skill', attrs: { name: chip.name } } : { type: 'file', attrs: { path: chip.path, quoted: chip.quoted === true } };
+const json = ({ kind, ...attrs }: Chip): JSONContent => ({ type: kind, attrs });
 const inline = (line: readonly Token[]): JSONContent[] => line.map(token => typeof token === 'string' ? { type: 'text', text: token } : json(token));
 const docOf = (lines: Lines): JSONContent => ({ type: 'doc', content: lines.map(line => ({ type: 'paragraph', content: inline(line) })) });
 
@@ -52,8 +55,9 @@ const chip = (name: Chip['kind'], attribute: string, View: (props: ReactNodeView
     ...name === 'file' && { quoted: { default: false, parseHTML: element => element.hasAttribute('data-quoted'), renderHTML: attributes => attributes.quoted ? { 'data-quoted': '' } : {} } },
   }),
   parseHTML: () => [{ tag: `span[data-${name}-chip]` }],
-  renderHTML: ({ HTMLAttributes }) => ['span', { [`data-${name}-chip`]: '', ...HTMLAttributes }],
-  renderText: ({ node }) => { const found = chipOf(node); return found ? written(found) : ''; },
+  // Rich editors paste the HTML side of the clipboard, so the atom needs its text there too.
+  renderHTML: ({ node, HTMLAttributes }) => ['span', { [`data-${name}-chip`]: '', ...HTMLAttributes }, chipText(node)],
+  renderText: ({ node }) => chipText(node),
   addNodeView: () => ReactNodeViewRenderer(View, { as: 'span' }),
 });
 const CHIP = 'mx-px rounded-sm [.ProseMirror-selectednode>&]:bg-accent [.ProseMirror-selectednode>&]:ring-2 [.ProseMirror-selectednode>&]:ring-ring/50';
@@ -61,23 +65,18 @@ const SkillView = ({ node }: ReactNodeViewProps) => {
   const found = chipOf(node);
   return <NodeViewWrapper as="span" contentEditable={false} data-text={found && written(found)}>{found?.kind === 'skill' && <SkillChip skill={{ name: found.name }} className={CHIP} />}</NodeViewWrapper>;
 };
-/** A file as the composer shows the `@path` it names: its icon and its name, cut short when it is long (the whole path on hover). */
-const FileView = ({ node }: ReactNodeViewProps) => {
+const ReferenceView = ({ node }: ReactNodeViewProps) => {
   const found = chipOf(node);
-  if (found?.kind !== 'file') return null;
-  return (
-    <NodeViewWrapper as="span" contentEditable={false} data-text={written(found)} title={found.path}>
-      <span className={cn('inline-block max-w-[min(18rem,60vw)] truncate align-bottom font-medium text-file-ink', CHIP)}><FileIcon aria-hidden className="me-[0.2em] inline size-[1em] align-[-0.14em]" />{found.path.split('/').at(-1)}</span>
-    </NodeViewWrapper>
-  );
+  if (!found || found.kind === 'skill') return null;
+  return <NodeViewWrapper as="span" contentEditable={false} data-text={written(found)}><Reference chip={found} editing className={CHIP} /></NodeViewWrapper>;
 };
-const Skill = chip('skill', 'name', SkillView), File = chip('file', 'path', FileView);
+const Skill = chip('skill', 'name', SkillView), File = chip('file', 'path', ReferenceView), Link = chip('link', 'href', ReferenceView);
 
-/** Where you type a message: plain text in lines, where the skills and files it names are chips (`prompt.ts`). The message is
+/** Where you type a message: plain text in lines, where skills, links and paths are chips (`prompt.ts`). The message is
  * its text (`value`, `onChange`): a chip is that text shown, and copies and sends as it. A message given to it (↑, one sent
  * back, a draft) shows what it names as chips, and starts a new undo; what is typed becomes one once it is typed out (a space
- * after it), and a pick from a list or a paste at once. Chips are known skills and files named, picked or dropped
- * here. Keys go to `onKey` first, which says it took one by `preventDefault`. */
+ * after it), and a pick from a list or a paste at once. Chips are links, known skills and files or folders
+ * named, picked or dropped here. Keys go to `onKey` first, which says it took one by `preventDefault`. */
 export function Prompt({ value, skills, attributes, className, onChange, onCaret, onKey, onFiles, ref }: {
   value: string; skills: readonly string[]; attributes: Record<string, string | undefined>; className?: string;
   onChange: (text: string, caret: number) => void; onCaret: (caret: number) => void; onKey: (event: KeyboardEvent) => void; onFiles: (files: FileList) => void;
@@ -90,7 +89,7 @@ export function Prompt({ value, skills, attributes, className, onChange, onCaret
   latest.current = { skills, onChange, onCaret, onKey, onFiles };
   const knownNow = (): Known => ({ skills: latest.current.skills, files: [...picked.current] });
   const editor = useEditor({
-    extensions: [Document, Paragraph, Text, Skill, File, Extension.create({
+    extensions: [Document, Paragraph, Text, Skill, File, Link, Extension.create({
       name: 'lines',
       // A new line with Shift or ⌥ and Enter: Enter alone sends (`onKey`).
       addKeyboardShortcuts() {
@@ -134,9 +133,9 @@ export function Prompt({ value, skills, attributes, className, onChange, onCaret
     onUpdate: ({ editor, transaction }) => {
       if (transaction.getMeta('given')) return;
       held.current = transaction.getMeta('history$') ? 'history' : transaction.getMeta('paste') ? {} : 'typed';
-      latest.current.onChange(textOf(editor.state.doc.content), caretOf(editor.state));
+      latest.current.onChange(textOf(editor.state.doc.content), menuCaret(editor.state));
     },
-    onSelectionUpdate: ({ editor }) => latest.current.onCaret(caretOf(editor.state)),
+    onSelectionUpdate: ({ editor }) => latest.current.onCaret(menuCaret(editor.state)),
   }, []);
   // A message given from outside (↑, one taken back, sent, a draft): what it names are chips, the caret is at its end, and
   // undo starts again from it: what was there before (a message just sent) is not undone back into the box.
@@ -147,7 +146,7 @@ export function Prompt({ value, skills, attributes, className, onChange, onCaret
     editor.view.updateState(EditorState.create({ doc, plugins: state.plugins, selection: TextSelection.atEnd(doc) }));
     editor.view.dispatch(editor.state.tr.scrollIntoView());
     held.current = undefined;
-    latest.current.onCaret(value.length);
+    latest.current.onCaret(menuCaret(editor.state));
   }, [value, editor]);
   // A skill Pi lists now is a chip where it was named: all of them in a message as it
   // was given or pasted, and else not the one being typed. The chip is part of the last step of undo, which takes it back with
@@ -171,9 +170,9 @@ export function Prompt({ value, skills, attributes, className, onChange, onCaret
       focus: () => editor.view.focus(),
       selection: () => { const { from, to } = editor.state.selection, lines = linesOf(editor.state.doc); return { start: offsetAt(lines, from), end: offsetAt(lines, to) }; },
       place: caret => { editor.view.dispatch(editor.state.tr.setSelection(at(caret)).scrollIntoView()); editor.view.focus(); },
-      replace: (text, caret, file) => {
-        if (file) picked.current.add(file);
-        const { state } = editor, lines = parsed(text, knownNow(), {}), doc = state.schema.nodeFromJSON(docOf(lines));
+      replace: (text, caret, mention) => {
+        if (mention && !mention.dir) picked.current.add(mention.path);
+        const { state } = editor, lines = parsed(text, knownNow(), mention?.dir ? { caret } : {}), doc = state.schema.nodeFromJSON(docOf(lines));
         const transaction = closeHistory(state.tr).replaceWith(0, state.doc.content.size, doc.content);
         editor.view.dispatch(transaction.setSelection(TextSelection.create(transaction.doc, posAt(lines, caret))).scrollIntoView());
         editor.view.focus();
@@ -196,6 +195,8 @@ export function Prompt({ value, skills, attributes, className, onChange, onCaret
 
 /** Where the caret is in the message. */
 const caretOf = (state: EditorState) => offsetAt(linesOf(state.doc), state.selection.head);
+/** A pasted chip under the caret is complete. Don't offer to finish it (Enter should send, not pick a child of a folder). */
+const menuCaret = (state: EditorState) => !state.selection.empty || state.selection.$head.nodeBefore?.type.name === 'file' ? 0 : caretOf(state);
 /** The step that settles the message (`settled`), if it changes anything: each chip made or taken back is a step of its own,
  * so what undo holds of what was typed around it still finds its place. */
 function settling(state: EditorState, known: Known, typing?: Typing): Transaction | undefined {

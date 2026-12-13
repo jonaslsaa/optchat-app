@@ -2,6 +2,7 @@ import { ChevronDownIcon, HistoryIcon, QuoteIcon } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { cite, named, place, placed, type Cite, type Place } from './cite.ts';
+import { referenceText } from './Reference.tsx';
 import { escapes, label } from './keys.ts';
 import { Button, cn, Kbd } from './ui.tsx';
 
@@ -55,7 +56,7 @@ export function CiteSelection({ content, logged = -1, onCite }: { content: RefOb
     // box's caret with it, so it looks as if it has no keys. Esc on the button takes both away, and is then not the chat's key.
     <span className="enter enter-grow absolute z-20 mt-1 flex" style={{ left: found.left, top: found.top }}>
       <Button size="xs" variant="glass" onPointerDown={event => event.preventDefault()} onKeyDown={event => escapes(event, drop)}
-        onClick={event => { const where = { ...anchorOf(event.currentTarget), range: found.range }, cited = cite(words(found.range), found.at && found.at.id + found.at.n - 1 <= logged ? found.at : undefined); drop(); onCite(cited, where); }}>
+        onClick={event => { const where = { ...anchorOf(event.currentTarget), range: found.range }, cited = cite(referenceText(found.range) ?? words(found.range), found.at && found.at.id + found.at.n - 1 <= logged ? found.at : undefined); drop(); onCite(cited, where); }}>
         <QuoteIcon className="size-3.5" />Cite
       </Button>
     </span>

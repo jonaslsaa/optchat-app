@@ -1,6 +1,8 @@
 import { BoxIcon } from 'lucide-react';
-import { createContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
+import { chipsIn } from './prompt.ts';
+import { Reference, referenceText } from './Reference.tsx';
 import type { Piece, Skill } from './cite.ts';
 import { escapes } from './keys.ts';
 import { Markdown } from './Markdown.tsx';
@@ -14,10 +16,10 @@ export function SkillChip({ skill, className }: { skill: Skill; className?: stri
   // Inline, and not a box of its own: the sentence it is in reads, selects and copies on through it as through its words.
   const look = cn('inline whitespace-nowrap rounded-sm font-medium text-skill-ink', className);
   const name = <><BoxIcon aria-hidden className="me-[0.2em] inline size-[1em] align-[-0.14em]" />{skill.name}</>;
-  if (!skill.body) return <span data-skill-name className={look}>{name}</span>;
+  if (!skill.body) return <span data-skill-name data-reference={`/skill:${skill.name}`} className={look}>{name}</span>;
   return (
     <>
-      <button ref={chip} type="button" data-skill aria-haspopup="dialog" aria-expanded={open} title={skill.path} onClick={() => setOpen(!open)}
+      <button ref={chip} type="button" data-skill data-reference={`/skill:${skill.name}`} aria-haspopup="dialog" aria-expanded={open} title={skill.path} onClick={() => setOpen(!open)}
         className={cn(look, 'cursor-pointer underline decoration-transparent underline-offset-[0.2em] outline-none transition-colors hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring/70')}>{name}</button>
       {open && chip.current && <SkillFile skill={skill} chip={chip.current} onClose={focus => { setOpen(false); if (focus) chip.current?.focus(); }} />}
     </>
@@ -65,5 +67,26 @@ export const KnownSkills = createContext<readonly string[]>([]);
 export function Skills({ skills, className }: { skills: readonly Skill[]; className?: string }) {
   return skills.length > 0 && <p className={cn('flex flex-wrap gap-x-3 gap-y-0.5 text-sm leading-relaxed', className)}>{skills.map((skill, at) => <SkillChip key={at} skill={skill} />)}</p>;
 }
-/** What was typed, with the skills it names as their chips where it names them (`inlined`). */
-export const Typed = ({ pieces }: { pieces: readonly Piece[] }) => pieces.map((piece, at) => typeof piece === 'string' ? piece : <SkillChip key={at} skill={piece} />);
+/** The same references as in the box. Skills have already been matched to Pi's copy of each skill (`inlined`). */
+function references(text: string) {
+  const parts = [];
+  let at = 0;
+  for (const { from, to, chip } of chipsIn(text, { skills: [], files: [] })) {
+    if (chip.kind === 'skill') continue;
+    parts.push(text.slice(at, from), <Reference key={from} chip={chip} />);
+    at = to;
+  }
+  return [...parts, text.slice(at)];
+}
+export function Typed({ pieces, ...props }: { pieces: readonly Piece[] } & ComponentProps<'p'>) {
+  return (
+    <p {...props} data-typed onCopy={event => {
+      const selection = getSelection();
+      if (!selection?.rangeCount || selection.isCollapsed) return;
+      const text = referenceText(selection.getRangeAt(0));
+      if (text) { event.preventDefault(); event.clipboardData.setData('text/plain', text); }
+    }}>
+      {pieces.map((piece, at) => typeof piece === 'string' ? references(piece) : <SkillChip key={at} skill={piece} />)}
+    </p>
+  );
+}

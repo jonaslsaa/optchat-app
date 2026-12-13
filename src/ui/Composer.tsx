@@ -88,7 +88,7 @@ export function Queued({ messages, later = 0, editable = false }: { messages: re
             {editable && !index && <> · <Kbd>{label('alt+↑')}</Kbd> edit</>}
           </span>
           <div className="flex min-w-0 flex-col gap-1.5 rounded-2xl border border-muted-foreground/40 border-dashed px-3 py-2 text-muted-foreground text-sm [overflow-wrap:anywhere]">
-            <Skills skills={above} />{cites.length > 0 && <CiteGroup cites={cites} queued className={QUEUED_BLEED} />}{(text || !cites.length && !skills.length) && <p className="whitespace-pre-wrap">{text ? <Typed pieces={pieces} /> : 'Image'}</p>}
+            <Skills skills={above} />{cites.length > 0 && <CiteGroup cites={cites} queued className={QUEUED_BLEED} />}{text ? <Typed pieces={pieces} className="whitespace-pre-wrap" /> : !cites.length && !skills.length && <p>Image</p>}
           </div>
         </li>
       ); })}

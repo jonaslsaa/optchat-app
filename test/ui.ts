@@ -99,7 +99,7 @@ createProfile(home, 'skills-picking');
 // Messages Pi logged as typed: names of skills it did not send, which are words.
 seed(createProfile(home, 'skills-settled'), 1, Date.now(), [[['user', 'ask /skill:sol-loop, then check'], ['talk', 'Done.'], ['user', '/skill:typo hello'], ['talk', 'Done.'], ['user', 'then /skill:use-codex'], ['talk', 'Done.']]]);
 // Two things you said, the older with an `@` part of the way in, for ↑ to bring back.
-for (const name of ['chips', 'dropping', 'restoring', 'undoing', 'snippets']) createProfile(home, name);
+for (const name of ['chips', 'dropping', 'restoring', 'undoing', 'snippets', 'badges']) createProfile(home, name);
 writeMemory(createProfile(home, 'picking'), 4, i => ['please open @src/ser now', 'Done.', 'ok and what is next?', 'Done.'][i]);
 // A chat to find in: a word in two cases, a line of code longer than the page is wide, and a long message of yours, which is
 // shown cut short, with a word at its end. And one with more messages than the chat reads at first.
@@ -181,6 +181,15 @@ const typed = (box: Locator) => box.evaluate((root: HTMLElement) => {
   return { text: lines(root), caret: lines(range.cloneContents()).length };
 });
 const value = async (box: Locator) => (await typed(box)).text;
+/** Both sides of a line copied from the composer: a plain editor and a rich one get the same text. */
+async function copiedLine(page: Page, text: string) {
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), text);
+  assert.equal(await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const html = await (await item.getType('text/html')).text();
+    return new DOMParser().parseFromString(html, 'text/html').body.textContent;
+  }), text);
+}
 /** Waits till `done` says so, or fails after `ms`. */
 async function settles(done: () => Promise<boolean>, ms: number) {
   for (const end = Date.now() + ms; !await done();) { if (Date.now() > end) throw new Error('Timed out.'); await new Promise(resolve => setTimeout(resolve, 50)); }
@@ -656,7 +665,7 @@ test('the skills and files a message names are chips in the box: picked or typed
   // It copies as it was typed.
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('ControlOrMeta+c');
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'review /skill:sol-loop then /skill:use-codex now');
+  await copiedLine(page, 'review /skill:sol-loop then /skill:use-codex now');
   // What is pasted names chips at once, and one undo takes it out again.
   await page.keyboard.press('Backspace');
   await give(page, 'paste', [], { 'text/plain': 'see @test/pi.test.ts\nand /skill:sol-loop' });
@@ -694,6 +703,59 @@ test('the skills and files a message names are chips in the box: picked or typed
   await page.keyboard.press('ArrowUp');
   await chip('@src/server/pi.ts').or(chip('/skill:use-codex')).first().waitFor({ timeout: 5000 });
   assert.deepEqual([await value(box), await chip('/skill:sol-loop').count(), await chip('/skill:use-codex').count()], ['review /skill:sol-loop then /skill:use-codex now', 1, 1]);
+  await page.context().close();
+});
+
+test('link and folder badges keep the address on copy, send and recall; a folder pick still drills down', async () => {
+  const control = await connect(server.url);
+  await control.request('open', { profile: 'badges', cwd: home });
+  control.close();
+  const page = await open('badges'), box = page.getByRole('textbox', { name: 'Message' });
+  page.setDefaultTimeout(4000);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await box.pressSequentially('check @sr');
+  await page.getByRole('listbox', { name: 'Files' }).locator('[data-at]', { hasText: /^src\// }).waitFor();
+  await box.press('Tab');
+  await page.getByRole('option', { name: /^server\// }).waitFor();
+  await box.press('Space');
+  await box.locator('[data-text="@src/"]').waitFor();
+  const href = 'https://github.com/example/widgets/pull/17/files?from=review#diff', text = `check @src/ against ${href}, wait for @src/server/`;
+  await give(page, 'paste', [], { 'text/plain': `against ${href}, wait for @src/server/` });
+  const link = box.getByRole('link', { name: 'widgets #17' });
+  assert.equal(await link.getAttribute('href'), href);
+  // Observe the native click without opening a browser tab or contacting the site.
+  await page.evaluate(() => document.addEventListener('click', event => {
+    if (!(event.target instanceof Element && event.target.closest('a'))) return;
+    document.body.dataset.opened = String(!event.defaultPrevented);
+    event.preventDefault();
+  }));
+  await link.click();
+  assert.equal(await page.locator('body').getAttribute('data-opened'), 'false');
+  await link.click({ modifiers: ['ControlOrMeta'] });
+  assert.equal(await page.locator('body').getAttribute('data-opened'), 'true');
+  assert.equal(await value(box), text);
+  await box.press('ControlOrMeta+a');
+  await box.press('ControlOrMeta+c');
+  await copiedLine(page, text);
+  await box.press('ArrowRight');
+  await box.press('Enter');
+  const sent = page.locator('.bg-message [data-cite]', { hasText: 'check' });
+  await sent.getByRole('link', { name: 'widgets #17' }).waitFor();
+  assert.deepEqual(await sent.locator('[data-reference]').allTextContents(), ['src/', 'widgets #17', 'src/server/']);
+  const copy = async (paragraph: Locator) => {
+    await paragraph.evaluate(element => { const range = document.createRange(); range.selectNodeContents(element); const selection = getSelection(); selection?.removeAllRanges(); selection?.addRange(range); });
+    await page.evaluate(() => navigator.clipboard.writeText(''));
+    await page.keyboard.press('ControlOrMeta+c');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), text);
+  };
+  await copy(sent);
+  await stop(page).waitFor();
+  await box.press('ArrowUp');
+  await link.waitFor();
+  assert.equal(await value(box), text);
+  // Queued text has no Cite controls. Its selection still copies the full addresses.
+  await box.press('ControlOrMeta+Enter');
+  await copy(page.getByLabel('Messages waiting for the agent').locator('p', { hasText: 'widgets #17' }));
   await page.context().close();
 });
 

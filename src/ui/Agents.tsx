@@ -6,7 +6,7 @@ import { controls, doing, handingOff, listed, named, ownAtWork, polled, stood, t
 import { Queued, SendButton } from './Composer.tsx';
 import { Mark, Took, TONES } from './Rows.tsx';
 import { escapes } from './keys.ts';
-import { app, type State } from './store.ts';
+import { app, listOf, type State } from './store.ts';
 import { Timeline } from './Timeline.tsx';
 import { idle } from './transcript.ts';
 import { Button, cn, More, Section, StatusDot } from './ui.tsx';
@@ -31,9 +31,9 @@ function Row({ agent, depth, back, onOpen }: { agent: Agent; depth: number; back
 }
 
 /** What stands at the top of the panel while an agent's chat is open in it: the way back to the list, and what it is called.
- * The row that was opened is gone, and the focus it had is on the way back. */
-export function AgentHead({ state, profile, id, onAgent }: { state: State; profile: string; id: string; onAgent: (id?: string) => void }) {
-  const agent = state.agents[profile]?.agents.find(agent => agent.id === id);
+ * The row that was opened is gone, and the focus it had is on the way back. `under`: the list is a connected window's own. */
+export function AgentHead({ state, profile, under, id, onAgent }: { state: State; profile: string; under?: string; id: string; onAgent: (id?: string) => void }) {
+  const agent = state.agents[listOf(profile, under)]?.agents.find(agent => agent.id === id);
   return (
     <>
       <Button autoFocus variant="ghost-muted" size="icon-sm" aria-label="Back to the lists" title="Back (Esc)" onClick={() => onAgent()}><ArrowLeftIcon /></Button>
@@ -50,9 +50,9 @@ const drafts = new Map<string, string>(), refusals = new Map<string, { why: stri
  * button. Interrupt and Stop are there while they would do something. What pi-optchat refuses is said here in its words.
  * A message stays in the box until it is taken, so one that is refused is still where it was typed.
  * Esc in here is this agent's while it can be interrupted, as in Pi's view of an agent: the panel, whose Esc is the way
- * back to the lists, does not hear it then. `owner`: the agent that started this one, where only that one can resume it.
- * `onDone`: something was asked, so the agent is worth reading again. */
-function Control({ profile, agent, owner, queued = [], onDone }: { profile: string; agent: Agent; owner?: Agent; queued?: readonly string[]; onDone: () => Promise<unknown> }) {
+ * back to the lists, does not hear it then. `owner`: what the agent that started this one is called, where only that one can
+ * resume it and the list knows it. `onDone`: something was asked, so the agent is worth reading again. */
+function Control({ profile, agent, owner, queued = [], onDone }: { profile: string; agent: Agent; owner?: string; queued?: readonly string[]; onDone: () => Promise<unknown> }) {
   const key = `${profile}/${agent.id}`, can = controls(agent), { word, tone } = stood(agent);
   const [text, setText] = useState(drafts.get(key) ?? ''), [asking, setAsking] = useState(false);
   const refusal = refusals.get(key), refused = refusal?.state === agent.state ? refusal.why : undefined;
@@ -92,26 +92,29 @@ function Control({ profile, agent, owner, queued = [], onDone }: { profile: stri
         {can.interrupt && <Button variant="ghost-muted" size="xs" disabled={asking} title="Cut what it is doing now: it goes on with your messages, or waits for one (Esc)" onClick={interrupt}>Interrupt</Button>}
         {can.stop && <Button variant="ghost-muted" size="xs" disabled={asking} title="End it, and the agents it started. A message starts it again" onClick={() => void ask('stopAgent', { profile, id: agent.id })}>Stop</Button>}
       </div>
-      {can.owner !== undefined && <p className="ps-1 text-muted-foreground text-xs [overflow-wrap:anywhere]">{owner ? `"${named(owner)}" started this agent, so only it can resume it.` : 'Another agent started this one, so only that agent can resume it.'}</p>}
+      {can.owner !== undefined && <p className="ps-1 text-muted-foreground text-xs [overflow-wrap:anywhere]">{owner ? `${owner} started this agent, so only it can resume it.` : 'Another agent started this one, so only that agent can resume it.'}</p>}
     </div>
   );
 }
-/** The agents working for the profile's main chat, read from its files: a list of them (nothing, where there are none), and
- * the chat of the one that is opened in its place.
- * It is read again when the main chat changes (`pulse`: that is when an agent starts or reports), and every two
+/** The agents working for the profile's main chat, or for a connected window (`under` its conversation: its own agents and
+ * theirs), read from the profile's files: a list of them (nothing, where there are none), and the chat of the one that is
+ * opened in its place.
+ * It is read again when the chat changes (`pulse`: that is when an agent starts or reports), and every two
  * seconds while one of them works, or while a Pi outside the app has the chat (`outside`), which tells the app nothing of what
  * it starts, and while a handoff is written (for the sidebar's shelf). Under an agent's chat is where you tell it, interrupt it and stop it (`Control`).
  * `timeline` is the opened agent's chat, for its find. */
-export function Agents({ state, profile, agent: id, pulse, outside, onAgent, timeline }: { state: State; profile: string; agent?: string; pulse: string; outside: boolean; onAgent: (id?: string) => void; timeline?: Ref<ComponentRef<typeof Timeline>> }) {
+export function Agents({ state, profile, under, agent: id, pulse, outside, onAgent, timeline }: { state: State; profile: string; under?: string; agent?: string; pulse: string; outside: boolean; onAgent: (id?: string) => void; timeline?: Ref<ComponentRef<typeof Timeline>> }) {
   const [limit, setLimit] = useState(SHOWN);
-  const list = state.agents[profile], agents = list?.agents ?? [], active = polled(agents, outside) || handingOff(undefined, list);
+  const list = state.agents[listOf(profile, under)], agents = list?.agents ?? [], active = polled(agents, outside) || handingOff(undefined, list);
   const agent = agents.find(agent => agent.id === id), chat = id === undefined ? undefined : state.chats[`${profile}/${id}`];
   const items = useMemo(() => chat ? transcript(chat, !agent || !working(agent)) : [], [chat, agent?.state]);
-  const read = () => Promise.all([app.readAgents(profile, limit), id !== undefined && app.readAgent(profile, id)]);
+  const read = () => Promise.all([app.readAgents(profile, limit, under), id !== undefined && app.readAgent(profile, id)]);
   // Again once the server is back, too: what was asked while it was away got no answer.
-  useEffect(() => { if (state.connection === 'open') void read(); }, [profile, id, limit, pulse, state.connection]);
-  useEffect(() => { if (!active) return; const timer = setInterval(read, EVERY); return () => clearInterval(timer); }, [active, profile, id, limit]);
+  useEffect(() => { if (state.connection === 'open') void read(); }, [profile, under, id, limit, pulse, state.connection]);
+  useEffect(() => { if (!active) return; const timer = setInterval(read, EVERY); return () => clearInterval(timer); }, [active, profile, under, id, limit]);
   const running = agents.filter(working).length;
+  // What the agent that started one is called: another in the list, or the window's own agent, which only resumes its agents.
+  const owner = ({ parent }: Agent) => { const started = agents.find(other => other.id === parent); return started ? `"${named(started)}"` : parent !== undefined && parent === under ? 'This window\'s agent' : undefined; };
   // The agent whose chat was open until now, for the focus on the way back: once, as the list is drawn again.
   const opened = useRef(id);
   useEffect(() => { opened.current = id; }, [id]);
@@ -125,27 +128,28 @@ export function Agents({ state, profile, agent: id, pulse, outside, onAgent, tim
     <>
       {items.length > 0 ? <Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && agent.state !== 'paused'} profile={profile} onAgent={onAgent} />
         : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
-      {agent ? <Control key={id} profile={profile} agent={agent} owner={agents.find(other => other.id === agent.parent)} queued={chat?.queued} onDone={read} />
-        : <p className="shrink-0 truncate border-border/70 border-t px-4 py-2.5 text-center text-muted-foreground text-xs">An agent of the main chat</p>}
+      {agent ? <Control key={id} profile={profile} agent={agent} owner={owner(agent)} queued={chat?.queued} onDone={read} />
+        : <p className="shrink-0 truncate border-border/70 border-t px-4 py-2.5 text-center text-muted-foreground text-xs">{under === undefined ? 'An agent of the main chat' : 'An agent of this window'}</p>}
     </>
   );
 }
-/** The main chat's agents while the panel is closed: read when the chat changes (`pulse`), as the open panel reads them, and
+/** The chat's agents while the panel is closed: read when the chat changes (`pulse`), as the open panel reads them, and
  * every two seconds while the status line counts agents at work or a Pi in a terminal has the chat (`busy`, by the panel's rule), for the lines under the calls that started them and
  * the line over the composer, and the handoffs on the sidebar's shelf, which a connected window has too. While the panel is open
- * it is the one that reads them. */
-export function useAgents(profile: string, { closed, pulse, busy, connected }: { closed: boolean; pulse: string; busy: boolean; connected: boolean }) {
-  useEffect(() => { if (closed && connected) void app.readAgents(profile, SHOWN); }, [profile, closed, pulse, connected]);
+ * it is the one that reads them. `under`: a connected window's own, by its conversation. */
+export function useAgents(profile: string, { under, closed, pulse, busy, connected }: { under?: string; closed: boolean; pulse: string; busy: boolean; connected: boolean }) {
+  useEffect(() => { if (closed && connected) void app.readAgents(profile, SHOWN, under); }, [profile, under, closed, pulse, connected]);
   useEffect(() => {
     if (!closed || !busy || !connected) return;
-    const timer = setInterval(() => void app.readAgents(profile, SHOWN), EVERY);
+    const timer = setInterval(() => void app.readAgents(profile, SHOWN, under), EVERY);
     return () => clearInterval(timer);
-  }, [profile, closed, busy, connected]);
+  }, [profile, under, closed, busy, connected]);
 }
-/** Over the composer while the main chat's agents work and the panel is closed: how many, and each one's title and how long it
- * has worked, on one line, cut short where it is full. A click opens the panel's list. Quiet, as the line under the box is. */
-export function AtWork({ agents, onOpen }: { agents: readonly Agent[]; onOpen: () => void }) {
-  const shown = ownAtWork(agents);
+/** Over the composer while the chat's own agents work and the panel is closed (a connected window's, `under` its conversation):
+ * how many, and each one's title and how long it has worked, on one line, cut short where it is full. A click opens the panel's
+ * list. Quiet, as the line under the box is. */
+export function AtWork({ agents, under, onOpen }: { agents: readonly Agent[]; under?: string; onOpen: () => void }) {
+  const shown = ownAtWork(agents, under);
   if (!shown.length) return null;
   return (
     <div data-no-find className="shrink-0 px-3 sm:px-12">

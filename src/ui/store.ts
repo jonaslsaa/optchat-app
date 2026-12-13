@@ -29,8 +29,9 @@ export interface State {
   live: Record<string, Live>;
   /** A connected window's conversation, which only its Pi has. */
   sessions: Record<string, PiMessage[]>;
-  /** Each profile's agents as last read from its files, and the chats of those that were opened, by profile and agent
-   * (`work/1a2b3c4d`): the messages read so far, of the `total` the server counted them from. */
+  /** Each profile's agents as last read from its files, by `listOf` (a connected window's own under the profile and its
+   * conversation), and the chats of those that were opened, by profile and agent (`work/1a2b3c4d`): the messages read so far,
+   * of the `total` the server counted them from. */
   agents: Record<string, Result<'agents'>>;
   /** Each profile's issues and pull requests, as last read. */
   github: Record<string, Result<'github'>>;
@@ -90,6 +91,8 @@ export function naming({ windows, agents, refs }: { windows: readonly WindowStat
 const agentName = (agents: readonly Agent[] | undefined, id: string) => { const agent = agents?.find(agent => agent.id === id); return agent && named(agent); };
 const PAGE = 200, SAVED = 'optchat-app', DRAFTS = 'optchat-app-drafts', DISMISSED = 'optchat-app-cut-off', SIGN_IN_ASKS = 100;
 export const mainOf = (profile: string) => `${profile}/main`;
+/** Where a list of agents is kept: the profile's, or a connected window's own, `under` its conversation (`work/1a2b3c4d`). */
+export const listOf = (profile: string, under?: string) => under === undefined ? profile : `${profile}/${under}`;
 const ordered = (windows: WindowState[]) => windows.toSorted((a, b) => a.profile.localeCompare(b.profile) || Number(b.role === 'main') - Number(a.role === 'main') || a.id.localeCompare(b.id, undefined, { numeric: true }));
 export const UNTITLED = 'Untitled window';
 /** The shelves at the foot of the sidebar, as T3 Code's are (MIT, see THIRD_PARTY_NOTICES.md): the connected windows being
@@ -470,11 +473,12 @@ export class App {
     this.put(opened.window);
     this.set({ selected: { ...this.state.selected, [profile]: opened.window.id } });
   }
-  /** A profile's agents as its files have them now: those at work, and the newest `limit` of the others. */
-  async readAgents(profile: string, limit?: number) {
-    const agents = await this.ask('agents', { profile, limit });
+  /** A profile's agents as its files have them now: those at work, and the newest `limit` of the others; a connected window's
+   * own, `under` its conversation. */
+  async readAgents(profile: string, limit?: number, under?: string) {
+    const agents = await this.ask('agents', { profile, limit, ...under !== undefined && { under } }), key = listOf(profile, under);
     // It is asked for every two seconds while an agent works: the page is drawn again only when something changed.
-    if (agents && JSON.stringify(agents) !== JSON.stringify(this.state.agents[profile])) this.set({ agents: { ...this.state.agents, [profile]: agents } });
+    if (agents && JSON.stringify(agents) !== JSON.stringify(this.state.agents[key])) this.set({ agents: { ...this.state.agents, [key]: agents } });
   }
   /** What is still to be asked of each profile's refs, and what was asked or is being asked (`line:` and `run:` keys). */
   private readonly referring = new Map<string, { asked: Set<string>; lines: Place[]; runs: string[] }>();

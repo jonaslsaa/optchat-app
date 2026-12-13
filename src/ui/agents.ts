@@ -17,9 +17,10 @@ export function busy(status = '', listed?: readonly Agent[]): boolean {
  * the main chat: pi-optchat's status line counts them (`· 1 handing off`, only when there are any), and the list has them once
  * read (`handing`), which is where a Pi in a terminal says it. */
 export const handingOff = (status = '', list?: Result<'agents'>) => / · [1-9]\d* handing off\b/.test(status) || (list?.handing?.length ?? 0) > 0;
-/** The main chat's own agents at work, oldest first: what stands over the composer while the panel is closed. Their own
- * agents are left out, as pi-optchat's count leaves them out; the panel has them. */
-export const ownAtWork = (agents: readonly Agent[]) => agents.filter(agent => working(agent) && agent.parent === undefined).toSorted((a, b) => a.started - b.started);
+/** The chat's own agents at work, oldest first: what stands over the composer while the panel is closed. Those of the main chat
+ * have no parent, and a connected window's have its conversation (`under`). Their own agents are left out, as pi-optchat's count
+ * leaves them out; the panel has them. */
+export const ownAtWork = (agents: readonly Agent[], under?: string) => agents.filter(agent => working(agent) && agent.parent === under).toSorted((a, b) => a.started - b.started);
 /** The agents a `spawn` call started (`ids`), as the list has them, in its order. One the list does not have is left out: its
  * record is gone, or it ended before the newest the list keeps. */
 export const among = (ids: readonly string[], agents: readonly Agent[]) => ids.flatMap(id => agents.find(agent => agent.id === id) ?? []);

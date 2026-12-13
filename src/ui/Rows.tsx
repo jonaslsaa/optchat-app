@@ -1,5 +1,5 @@
 import { BotIcon, CheckIcon, ChevronRightIcon, CircleSlashIcon, EyeIcon, GlobeIcon, HistoryIcon, MessagesSquareIcon, SearchIcon, SquarePenIcon, StickyNoteIcon, TerminalIcon, WrenchIcon, XIcon, type LucideIcon } from 'lucide-react';
-import { createContext, memo, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, memo, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { working as agentWorks } from '../agent.ts';
 import type { Agent, WindowState } from '../protocol.ts';
@@ -7,11 +7,11 @@ import { among, doing, named, stood } from './agents.ts';
 import { CiteButton, CiteGroup, type CiteMessage } from './Cite.tsx';
 import { asTyped, inlined, previewed, written, type Cite, type Place } from './cite.ts';
 import { Markdown } from './Markdown.tsx';
-import { act, started, thoughtLine, took, worked, type Part, type Step, type Thinking, type Tool } from './transcript.ts';
+import { act, started, thoughtLine, took, wanted, worked, type Names, type Part, type Step, type Thinking, type Tool, type Wanted } from './transcript.ts';
 import { Button, cn, CopyButton, Spinner, StatusDot } from './ui.tsx';
 import { Picture } from './Picture.tsx';
 import { KnownSkills, Skills, Typed } from './Skill.tsx';
-import { called } from './store.ts';
+import { app, called, naming } from './store.ts';
 import { WorkLogDetails, WorkLogRow } from './WorkLog.tsx';
 
 /** The rows of the chat. They only draw: what a row says is worked out in `parts` (transcript.ts). Each is drawn again only when
@@ -90,11 +90,27 @@ function ToolImage({ src }: { src: string }) {
   if (gone) return <p className="text-2xs text-secondary-label">Image unavailable</p>;
   return <Picture src={src} alt="What the tool returned" className="max-h-64 max-w-full rounded-md border border-border/60" onError={() => setGone(true)} />;
 }
+/** Whether a chat's rows are numbered as the profile's log is (the main chat, the memory view), so that how far back a call
+ * looked can be counted in messages. */
+export const InLog = createContext(false);
+/** What the page knows of what a row names by number, to say it in words (`Names`): it looks up what the row `wants` and does
+ * not know yet, and the row is drawn again when that comes. A row that names nothing does not follow the store; one drawn
+ * while the server is away asks once it is back. */
+export function useNames(profile: string, wants: Wanted): Names {
+  const logged = useContext(InLog), any = wants.lines.length > 0 || wants.runs.length > 0, subscribe = any ? app.subscribe : UNFOLLOWED;
+  const refs = useSyncExternalStore(subscribe, () => any ? app.state.refs[profile] : undefined), open = useSyncExternalStore(subscribe, () => any && app.state.connection === 'open');
+  const windows = useSyncExternalStore(subscribe, () => any ? app.state.windows : NO_WINDOWS), agents = useSyncExternalStore(subscribe, () => any ? app.state.agents[profile]?.agents : undefined);
+  const asked = JSON.stringify(wants);
+  // Asked again when what is known changes: what a renumbered memory no longer knows is asked for anew.
+  useEffect(() => { if (open) app.refer(profile, wants); }, [profile, asked, open, refs]);
+  return useMemo(() => ({ ...naming({ windows, agents, refs }, profile), logged }), [windows, agents, refs, profile, logged]);
+}
+const UNFOLLOWED = () => () => {}, NO_WINDOWS: readonly WindowState[] = [];
 /** A tool call as one line saying what it did. Opened, the line is there whole and can be selected, with under it what it does
  * not say of the call (the lines an edit changed, the text of a file), the pictures it returned and what it printed. `live`: the agent is still at work; `running` is the call's output so far, while Pi runs it. */
 function ToolRow({ step, live, running, profile }: { step: Tool; live: boolean; running?: string; profile: string }) {
   const [open, setOpen] = useState(false);
-  const Icon = toolIcon(step.name), printed = step.output ?? running, { verb, subject, detail, stat } = act(step, live);
+  const Icon = toolIcon(step.name), printed = step.output ?? running, { verb, subject, detail, stat, hint } = act(step, live, useNames(profile, wanted(step)));
   return (
     <WorkLogRow
       role="button" tabIndex={0} aria-expanded={open}
@@ -102,7 +118,7 @@ function ToolRow({ step, live, running, profile }: { step: Tool; live: boolean; 
       onClick={event => { const selected = document.getSelection(); if (!selected || selected.isCollapsed || !event.currentTarget.contains(selected.anchorNode)) setOpen(!open); }}
       onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setOpen(!open); } }}
       icon={<span className={cn('flex size-4 items-center justify-center', step.failed ? 'text-tool-error-icon/40' : 'text-icon-muted')}><Icon className="block size-4 shrink-0 stroke-2" /></span>}
-      label={<><span className="font-medium">{verb}</span> <span className={cn('opacity-80', step.name === 'bash' && 'font-mono')}>{subject}</span>
+      label={<><span className="font-medium">{verb}</span> <span title={hint} className={cn('opacity-80', step.name === 'bash' && 'font-mono')}>{subject}</span>
         {stat && <span className="ms-1.5 font-mono text-xs tabular-nums">{stat.added > 0 && <span className="me-1 text-success-foreground">+{stat.added}</span>}{stat.removed > 0 && <span className="text-destructive-foreground">−{stat.removed}</span>}</span>}</>}
       trailing={<span className="flex h-6 items-center gap-1 self-start">
         {running !== undefined && step.output === undefined && <Spinner className="text-icon-muted" />}
@@ -112,6 +128,8 @@ function ToolRow({ step, live, running, profile }: { step: Tool; live: boolean; 
     >
       {open && (
         <WorkLogDetails followLive={step.output === undefined}>
+          {/* What the line says in words, the call named by number. */}
+          {hint && <p className="font-mono text-2xs text-secondary-label">{hint}</p>}
           {/* A diff has the whole box to scroll in, its wrapped lines under their text, and what Pi printed under it ("Successfully
               replaced…") says nothing the line does not. */}
           {detail.length > 0 && <Output className={cn(stat && 'max-h-none shrink-0')}>{detail.map((shown, index) => <span key={index} className={cn('-mx-2.5 block px-2.5', stat && 'ps-[calc(0.625rem+2ch)] -indent-[2ch]', shown.change && CHANGES[shown.change])}>{shown.text}</span>)}</Output>}

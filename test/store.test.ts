@@ -314,6 +314,39 @@ test('what you told an agent waits under its chat until it reads it, and a refus
   assert.equal(app.state.error, undefined);
 });
 
+test('what the chat names by number is looked up once for every row that wants it, and what the profile lacks is known to be lacking', async t => {
+  const home = temporaryHome(), profile = createProfile(home, 'named'), server = await startServer({ home, cwd: home, pi });
+  t.after(() => server.close());
+  writeMemory(profile, 40);
+  writeRun(profile, { id: 'aaaaaaaa', state: 'completed', started: 1000, title: 'Count the files' });
+  writeRun(profile, { id: 'bbbbbbbb', state: 'running', started: 2000, task: 'Look into the flaky test.\nThen report.', connected: true });
+  const { app, until } = page(t);
+  void app.start(server.url);
+  await until(state => state.connection === 'open');
+  // Rows drawn at once ask together, and each thing once.
+  app.refer('named', { lines: [{ id: 8, n: 4 }], runs: ['aaaaaaaa'] });
+  app.refer('named', { lines: [{ id: 8, n: 4 }, { id: 39, n: 2 }], runs: ['aaaaaaaa', 'bbbbbbbb', 'cccccccc'] });
+  const { refs } = await until(state => state.refs.named !== undefined);
+  assert.deepEqual(refs.named, {
+    lines: { '8+4': { from: new Date(Date.UTC(2026, 0, 1, 0, 0, 8)).toISOString(), to: new Date(Date.UTC(2026, 0, 1, 0, 0, 11)).toISOString() }, '39+2': null },
+    runs: { aaaaaaaa: 'Count the files', bbbbbbbb: 'Look into the flaky test.', cccccccc: null },
+  });
+  // Asked again, nothing is asked.
+  app.refer('named', { lines: [{ id: 8, n: 4 }], runs: ['cccccccc'] });
+  await sleep(50);
+  assert.equal(app.state.refs.named, refs.named);
+  // More than one request takes is asked in turns.
+  app.refer('named', { lines: Array.from({ length: 600 }, (_, id) => ({ id: id + 100, n: 1 })), runs: [] });
+  await until(state => Object.keys(state.refs.named?.lines ?? {}).length === 602);
+  // Another memory numbers its messages anew: when they were said is asked again, and the agents' names are kept.
+  await app.readMemory('named');
+  writeMemory(profile, 20);
+  await app.readMemory('named');
+  assert.deepEqual(app.state.refs.named, { lines: {}, runs: refs.named.runs });
+  app.refer('named', { lines: [{ id: 8, n: 4 }], runs: [] });
+  await until(state => state.refs.named?.lines['8+4'] !== undefined);
+});
+
 test('the memory view opens line by line down to a message, and what is open stays open when it is read again', async t => {
   const home = temporaryHome(), directory = createProfile(home, 'deep'), log = join(directory, 'main', '2026-01-01.jsonl'), tree = join(directory, 'tree', '2026-01-01.jsonl');
   const entry = (i: number, kind: string, text: string) => `${JSON.stringify({ i, kind, date: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), text })}\n`;

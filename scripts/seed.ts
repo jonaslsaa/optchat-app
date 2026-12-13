@@ -310,6 +310,75 @@ export function agents(directory: string, end: number) {
   run('b2c4e6f8', undefined, 'Count the lines of TypeScript in src/ and say which file is the longest.\nReport one line.', 'completed', 7200, { ended: ago(7188), report: '4,812 lines; `src/ui/transcript.ts` is the longest at 361.' });
 }
 
+/** A chat whose agent looked back in its memory, at an agent's chat, told an agent something and started two: the rows that name a message
+ * or an agent by its number, and a report whose agent was started further back than the chat. Its earlier turns are spread
+ * over the nine days before `end`, the last of them a few messages before the call that looks back at it; its agents are
+ * `agents`'. */
+export function recalled(directory: string, end: number) {
+  const said: { kind: Said[0]; text: string; date: number }[] = [], minute = 60_000, day = 24 * 60 * minute;
+  /** Says a turn from `start` on, a message a minute, and gives the number of its first message. */
+  const turn = (lines: Said[], start: number) => { const first = said.length; lines.forEach(([kind, text], at) => said.push({ kind, text, date: start + at * minute })); return first; };
+  const lastWeek = turn(TURNS[0], end - 9 * day), sixDays = turn(TURNS[1], end - 6 * day);
+  turn(TURNS[3], end - 5 * day);
+  const threeDays = turn(TURNS[4], end - 3 * day), yesterday = turn(TURNS[2], end - day), today = turn(TEAM[0], end - 5 * 60 * minute);
+  turn(TURNS[4], end - 3 * 60 * minute);
+  turn(TURNS[1], end - 40 * minute);
+  const near = said.length - 1, zoom = (id: number | string, n?: number): Said => ['tool', `zoom ${JSON.stringify({ id, ...n && { n } })}`];
+  turn([
+    ['user', 'Where did we leave the Windows shutdown fix? And did the reconnect agent find anything we missed?'],
+    ['talk', 'I\'ll look back at what we said, then check on the agents.'],
+    zoom(near), ['echo', 'zoom: talk: One WebSocket carrying JSON…'],
+    zoom(today), ['echo', 'zoom: user: The shutdown test fails on Windows…'],
+    zoom(yesterday), ['echo', 'zoom: user: Spawn someone to check how T3 Code handles reconnects…'],
+    zoom(threeDays), ['echo', 'zoom: user: run the whole test suite…'],
+    zoom(sixDays, 4), ['echo', 'zoom: summary of the protocol and the reconnect report…'],
+    zoom(lastWeek), ['echo', 'zoom: user: Can you look at why the server takes so long to stop…'],
+    zoom('ce3d516d'), ['echo', 'zoom: [user] Read-only investigation of the reconnect path…'],
+    ['tool', `tell ${JSON.stringify({ id: 'a41f09c2', message: 'Use the ten-second grace on Windows, and report when the run is green.' })}`], ['echo', 'tell: Sent.'],
+    ['tool', `spawn ${JSON.stringify({ tasks: [{ title: 'Draft the release notes', task: 'Draft release notes for 0.2.0 from the merged pull requests since v0.1.0.' }, { task: 'Count the lines of TypeScript in src/ and say which file is the longest.' }] })}`],
+    ['echo', 'spawn: Started: 5d0e6f1b, b2c4e6f8. Reports will arrive automatically.'],
+    ['talk', 'The fix raised the grace to ten seconds on Windows (`test/pi.test.ts`), and `docs/windows.md` says why. The reconnect agent found nothing we missed: T3 Code replays by sequence number, as we do. I told the Windows agent to report once its run is green.'],
+    ['work', '[a41f09c2] **Green on Windows.** The shutdown test passes with the ten-second grace: run 8852, 4.1 s.\n\nFull chat: zoom("a41f09c2")'],
+  ], end - 18 * minute);
+  mkdirSync(join(directory, 'main'), { recursive: true });
+  writeFileSync(join(directory, 'main', '2026-11-12.jsonl'), said.map(({ kind, text, date }, i) => `${JSON.stringify({ i, kind, date: new Date(date).toISOString(), text })}\n`).join(''));
+  agents(directory, end);
+}
+
+/** What a connected window's agent does when asked to "delegate": it starts two agents of its own, and the one that reads the
+ * rule reports while the other still works. Their records are `windowAgents`. */
+export const DELEGATED: Script['replies'][string] = {
+  turns: [{
+    content: [
+      { type: 'text', text: 'I\'ll split this in two: one reads the alert rule, the other finds what happens at 02:00.' },
+      { type: 'toolCall', id: 'call-spawn', name: 'spawn', arguments: { tasks: [
+        { title: 'Find what runs at 02:00', task: 'Find what runs against session-api every night at 02:00: cron jobs, backups, deploys. Read-only.' },
+        { title: 'Read the alert rule', task: 'Read the session-api alert rule and say what it fires on. Read-only.' },
+      ] } },
+    ],
+    results: ['Started: 4c1d7a20, 8e5b3f91. Reports will arrive automatically.'],
+    reports: ['[8e5b3f91 · Read the alert rule] **It fires on 5xx above 1% for five minutes.** Nothing in the rule knows about planned work, so a nightly job that makes the API slow for a few minutes trips it.\n\nFull chat: zoom("8e5b3f91")'],
+  }],
+  answer: 'The rule fires on 5xx above 1% for five minutes, and knows nothing of planned work. The other agent is still finding what runs at 02:00; I\'ll say once it reports.',
+};
+/** The records of the agents a connected window started (`DELEGATED`): the window is `w1` to the fake Pi, which is the id of its
+ * conversation. One works with an agent of its own, and one has reported. `end` is when the picture is taken. */
+export function windowAgents(directory: string, end: number) {
+  const ago = (seconds: number) => end - seconds * 1000;
+  writeRun(directory, { id: '4c1d7a20', title: 'Find what runs at 02:00', task: 'Find what runs against session-api every night at 02:00: cron jobs, backups, deploys. Read-only.', state: 'waiting', started: ago(38), parentId: 'w1', depth: 2, model: 'anthropic/claude-sonnet-5' },
+    session('Find what runs against session-api every night at 02:00: cron jobs, backups, deploys. Read-only.', [
+      { say: 'I\'ll look at the cron jobs first, and have the logs pulled meanwhile.', calls: [['bash', { command: 'kubectl get cronjobs -A | grep session' }, 'session-api   session-backup   0 2 * * *   False   0   21h'], ['spawn', { tasks: [{ title: 'Pull last night\'s 02:00 logs', task: 'Pull the session-api logs from 01:55 to 02:15 last night.' }] }, 'Started: 2f9a6b44. Reports will arrive automatically.']] },
+    ], ago(38)));
+  writeRun(directory, { id: '2f9a6b44', title: 'Pull last night\'s 02:00 logs', task: 'Pull the session-api logs from 01:55 to 02:15 last night.', state: 'running', started: ago(22), parentId: '4c1d7a20', depth: 3, model: 'anthropic/claude-haiku-5-5' },
+    session('Pull the session-api logs from 01:55 to 02:15 last night.', [{ calls: [['bash', { command: 'logcli query \'{app="session-api"}\' --from=01:55 --to=02:15' }]] }], ago(22)));
+  writeRun(directory, { id: '8e5b3f91', title: 'Read the alert rule', task: 'Read the session-api alert rule and say what it fires on. Read-only.', state: 'completed', started: ago(38), ended: ago(9), parentId: 'w1', depth: 2, model: 'anthropic/claude-sonnet-5',
+    report: '**It fires on 5xx above 1% for five minutes.** Nothing in the rule knows about planned work, so a nightly job that makes the API slow for a few minutes trips it.' },
+    session('Read the session-api alert rule and say what it fires on. Read-only.', [
+      { say: 'Reading the rule.', calls: [['read', { path: 'alerts/session-api.yaml' }, 'expr: sum(rate(http_requests_total{app="session-api",code=~"5.."}[5m])) / sum(rate(http_requests_total{app="session-api"}[5m])) > 0.01\nfor: 5m']] },
+      { say: '**It fires on 5xx above 1% for five minutes.** Nothing in the rule knows about planned work, so a nightly job that makes the API slow for a few minutes trips it.' },
+    ], ago(38)));
+}
+
 /** Writes `turns` turns of the chat (`from`, over again) to the profile in `directory`, a message a minute (or every `apart`
  * ms), the newest that long before `end`. */
 export function seed(directory: string, turns: number, end = Date.UTC(2026, 10, 12, 9, 0, 0), from = TURNS, apart = 60_000) {

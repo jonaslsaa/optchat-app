@@ -10,7 +10,7 @@ import { startServer } from '../src/server/server.ts';
 import { defaults, describeOwner, lockProfile } from 'pi-optchat/files';
 import { createProfile, give, png, writeRun } from '../test/support.ts';
 import { chatgptExport, writeHistories } from '../test/histories.ts';
-import { agents, ALERT, CHANGES, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, WINDOWED } from './seed.ts';
+import { agents, ALERT, CHANGES, DELEGATED, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, recalled, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, windowAgents, WINDOWED } from './seed.ts';
 
 /** `npm run screenshots [directory] [--dark]`: a PNG of every main state of the UI, in /tmp/optchat-app-shots unless a directory
  * is named, and all of them in dark mode with `--dark`. It builds the UI, serves it against throwaway profiles under /tmp with
@@ -69,6 +69,10 @@ seed(createProfile(home, 'slow'), 2, NOW); // Its Pi does not start in these pic
 const long = createProfile(home, 'long');
 seed(long, 95, NOW, undefined, 40 * 60_000);
 remember(long);
+// A chat whose agent looked back over nine days, read an agent's chat and told an agent something, with its summaries.
+const recall = createProfile(home, 'recalled');
+recalled(recall, NOW);
+remember(recall, 20);
 // A chat with its summaries where a message cites what was said: the last four messages a line each, the rest folded.
 const cites = createProfile(home, 'cites');
 seed(cites, TEAM.length, NOW, TEAM);
@@ -126,6 +130,11 @@ seed(createProfile(home, 'windowed'), 1, NOW, WINDOWED, 6 * 60_000);
 const handoff = createProfile(home, 'handoff');
 seed(handoff, 1, NOW, HANDING, 6 * 60_000);
 handing(handoff, NOW - 30_000);
+// A chat with agents of its own, and the agents a connected window of it starts.
+const delegating = createProfile(home, 'delegating');
+seed(delegating, TEAM.length, NOW, TEAM);
+agents(delegating, NOW + 42_000);
+windowAgents(delegating, NOW + 42_000);
 createProfile(home, 'research');
 createProfile(home, 'pictures');
 for (const file of FILES) { mkdirSync(join(home, file, '..'), { recursive: true }); writeFileSync(join(home, file), ''); }
@@ -133,7 +142,7 @@ const gh = { command: process.execPath, args: [join(import.meta.dirname, '../tes
 process.env.FAKE_GH_HOME = join(home, 'gh');
 mkdirSync(join(home, 'gh'));
 github({ items: {}, signedOut: true });
-writeFileSync(join(home, 'fake-pi.json'), JSON.stringify(demo(NOW)));
+writeFileSync(join(home, 'fake-pi.json'), JSON.stringify({ ...demo(NOW), replies: { ...demo(NOW).replies, delegate: DELEGATED } }));
 process.env.FAKE_PI_SCRIPT = join(home, 'fake-pi.json');
 mkdirSync(out, { recursive: true });
 // The fake Pi as a command of its own, with pi-optchat in it and a model logged in: a machine that is set up.
@@ -431,6 +440,22 @@ async function pictures(browser: Browser, control: Client) {
   await slim.keyboard.press('Alt+m');
   await slim.locator('[data-line]').first().waitFor();
   await shot(slim, '32-memory-narrow');
+  // What the chat names by number, in words: how far back the agent looked, the agent whose chat it read and the one it told
+  // something (opened, with its number), and a report from an agent started further back than the chat; then the same lines in
+  // the memory view.
+  for (const dark of [false, true]) {
+    const page = await open(['recalled'], { height: 1200, dark: dark || allDark }), suffix = dark ? '-dark' : '';
+    await page.getByText('Green on Windows').waitFor();
+    await page.getByRole('button', { name: /Worked for/ }).last().click();
+    await page.getByText('Told', { exact: true }).click();
+    await page.getByText('Use the ten-second grace on Windows').waitFor();
+    await page.getByText('Green on Windows').scrollIntoViewIfNeeded();
+    await shot(page, `320-recalled${suffix}`);
+    await page.keyboard.press('Alt+m');
+    await page.locator('[data-line]').last().waitFor();
+    await shot(page, `321-recalled-memory${suffix}`);
+    await page.context().close();
+  }
   // Lines opened down to single messages: the 16 from 320 on, down to 332+2 and 334+2, with the pointer on one of them.
   for (const dark of [false, true]) {
     const page = await open(['long'], { height: 1300, dark: dark || allDark }), all = page.locator('[data-line]');
@@ -1448,6 +1473,29 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('navigation', { name: 'Windows' }).getByRole('button', { name: 'Handing off 1' }).waitFor();
     await shot(page, dark ? '297-window-handing-off-dark' : '297-window-handing-off');
     await page.close();
+  }
+  // A connected window's own agents: under the call that started them and over the composer, its panel with their list (none of
+  // the main chat's, and no GitHub), one of them opened, and the list in the dark.
+  {
+    const page = await open(['delegating']), mine = page.getByLabel('Agents', { exact: true }).last();
+    await page.getByRole('button', { name: 'New window' }).click();
+    await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+    await say(page, 'Find out why the session-api alert fires every night at 02:00; delegate it');
+    await page.getByRole('button', { name: /1 agent working/ }).waitFor();
+    await shot(page, '330-window-agents-in-chat');
+    await page.getByRole('button', { name: 'Agents', exact: true }).click();
+    await mine.getByRole('button', { name: /Pull last night/ }).waitFor();
+    await shot(page, '331-window-agents-panel');
+    await mine.getByRole('button', { name: /Find what runs at 02:00/ }).click();
+    await mine.getByRole('textbox', { name: 'Tell the agent' }).waitFor();
+    await mine.getByText(/^Find what runs against session-api/).waitFor();
+    await shot(page, '332-window-agent-opened');
+    const dark = await open(['delegating'], { dark: true });
+    await dark.getByRole('navigation', { name: 'Windows' }).getByText(/^Find out why the session-api alert/).click();
+    await dark.getByRole('button', { name: 'Agents', exact: true }).click();
+    await dark.getByLabel('Agents', { exact: true }).last().getByRole('button', { name: /Pull last night/ }).waitFor();
+    await shot(dark, '333-window-agents-panel-dark');
+    await Promise.all([page.close(), dark.close()]);
   }
   // The updates: a Pi of yours and a pi-optchat from npm that are behind what is out, and the app's own update ready. The
   // popover the update button opens, Update all under way, one that failed, everything up to date, and a checkout of yours.

@@ -12,6 +12,16 @@ const isObject = (value: unknown): value is Message => typeof value === 'object'
  * (Complete, or its Pi went) and the main chat's Pi is writing the handoff, or will once it starts. Its record says so after a
  * restart too, when the app has nothing left of the window but its line in the chat. */
 const handingOff = (run: RunInfo) => run.connected === true && !working(run) && run.handoff !== undefined && !run.handoff.delivered;
+/** The runs that `under` started, and the runs those started, all the way down. */
+function below(runs: readonly RunInfo[], under: string): Set<string> {
+  const ids = new Set([under]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const { id, parentId } of runs) if (parentId !== undefined && ids.has(parentId) && !ids.has(id)) { ids.add(id); grew = true; }
+  }
+  ids.delete(under);
+  return ids;
+}
 /** The tool calls of an agent's last reply that have no result yet. */
 function pending(messages: Message[]): Agent['doing'] {
   const at = messages.findLastIndex(message => message.role === 'assistant'), content = messages[at]?.content;
@@ -64,8 +74,10 @@ export class Agents {
   /** Whether any of the profile's agents has not ended, by its record: one that is paused too, which stopping its Pi would cut off. */
   atWork(profile: string) { return this.runs(profile).some(working); }
 
-  async list({ profile, limit = SHOWN }: Params<'agents'>): Promise<Result<'agents'>> {
-    const all = readRuns(profileDirectory(this.home, profile)), runs = all.filter(run => !run.connected).sort((a, b) => b.started - a.started), handing = all.filter(handingOff);
+  async list({ profile, limit = SHOWN, under }: Params<'agents'>): Promise<Result<'agents'>> {
+    // A connected window's list is its own agents and theirs. Its handoff is the main chat's to write, so the profile's list has those.
+    const all = readRuns(profileDirectory(this.home, profile)), own = under === undefined ? undefined : below(all, under);
+    const runs = all.filter(run => !run.connected && (own?.has(run.id) ?? true)).sort((a, b) => b.started - a.started), handing = own ? [] : all.filter(handingOff);
     // A run saved as working is at work only if a Pi has the profile open, the app's or one in a terminal: a Pi that died
     // corrects its runs' records only when the profile is next opened. A handoff, too, is only being written by a Pi that has it.
     const owned = !runs.some(working) && !handing.length || await this.owned(profile);
@@ -78,6 +90,15 @@ export class Agents {
     const ended = agents.filter(agent => !working(agent));
     const handoffs = owned ? handing.map(({ id, task }) => ({ id, task })) : [];
     return { agents: [...agents.filter(working), ...ended.slice(0, limit)], more: Math.max(0, ended.length - limit), ...handoffs.length && { handing: handoffs } };
+  }
+  /** What each of `ids` is called, of the profile's runs, agents and connected windows alike: the title it was started under, or
+   * else the first line of its task. Every run is read, not only the newest the list has. */
+  titles({ profile, runs: ids }: Pick<Params<'refs'>, 'profile' | 'runs'>): Result<'refs'>['runs'] {
+    const wanted = new Set(ids);
+    return readRuns(profileDirectory(this.home, profile)).flatMap(({ id, title, task }) => {
+      const called = title?.trim() || task.trim().split('\n')[0]?.trim();
+      return wanted.has(id) && called ? [{ id, title: called }] : [];
+    });
   }
   one({ profile, id, after = 0 }: Params<'agent'>): Result<'agent'> {
     // A report in the chat outlives its agent's record, and a click on it asks for that agent: it has no chat, which is no error.

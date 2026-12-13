@@ -101,18 +101,20 @@ const profile = process.argv[process.argv.indexOf('--optchat-profile') + 1], joi
 const write = (record: object) => process.stdout.write(`${JSON.stringify(record)}\n`);
 let noticed = 0;
 const status = (statusKey: string, statusText: string) => write({ type: 'extension_ui_request', id: statusKey, method: 'setStatus', statusKey, statusText });
-/** pi-optchat's role. `after`: when the conversation before this one was handed off, which it says from the next message on. */
-const role = (completed = false, after?: number) => status('optchat.role', JSON.stringify(joins ? { role: 'window', profile, id: 'w1', connected: true, completed, ...after !== undefined && { after } } : { role: 'owner', profile }));
+/** pi-optchat's role. `after`: when the conversation before this one was handed off, which it says from the next message on.
+ * A window's `id` is its conversation's run: `w1`, and a new one for each conversation after a handoff. */
+let conversation = 1;
+const role = (completed = false, after?: number) => status('optchat.role', JSON.stringify(joins ? { role: 'window', profile, id: `w${conversation}`, connected: true, completed, ...after !== undefined && { after } } : { role: 'owner', profile }));
 
 type Image = { type: 'image'; data: string; mimeType: string };
 export type Content = { type: 'text'; text: string } | Image | { type: 'thinking'; thinking: string } | { type: 'toolCall'; id: string; name: string; arguments: Record<string, unknown> };
 interface Said { role: string; content: Content[]; timestamp: number; stopReason?: string; errorMessage?: string; toolCallId?: string; toolName?: string; customType?: string; display?: boolean }
 const messages: Said[] = [];
 let completed = false, marked: number | undefined, after: number | undefined, holds = false;
-/** Replies by a word of the prompt: turns of the agent's work, each a reply with tool calls and what those print, and then its
- * answer. With `clock` the messages' times start there and go up a second a message, where they are otherwise the time it is.
+/** Replies by a word of the prompt: turns of the agent's work, each a reply with tool calls and what those print (and the
+ * `reports` of subagents that arrive after it, as pi-optchat steers one in), and then its answer. With `clock` the messages' times start there and go up a second a message, where they are otherwise the time it is.
  * `handoff` is what a window writes for the main chat when it is completed. */
-export interface Script { clock?: number; handoff?: string; replies: Record<string, { turns: { content: Content[]; results: string[] }[]; answer: string }> }
+export interface Script { clock?: number; handoff?: string; replies: Record<string, { turns: { content: Content[]; results: string[]; reports?: string[] }[]; answer: string }> }
 const script: Script = process.env.FAKE_PI_SCRIPT ? JSON.parse(readFileSync(process.env.FAKE_PI_SCRIPT, 'utf8')) : { replies: {} };
 /** Each message gets a later time than the one before, and by the real clock none that has not come yet: the server tells a
  * window's conversations apart by when they were said. */
@@ -147,6 +149,7 @@ function log(message: Said) {
     return `[image ${name}]`;
   };
   if (message.role === 'user') entries.push(['user', message.content.map(c => c.type === 'text' ? c.text : c.type === 'image' ? kept(c) : '').filter(Boolean).join('\n')]);
+  if (message.role === 'custom' && message.display !== false) entries.push(['work', message.content.map(c => c.type === 'text' ? c.text : '').join('\n')]);
   if (message.role === 'toolResult') entries.push(['echo', `${message.toolName}: ${message.content.map(c => c.type === 'text' ? c.text : '').join('\n')}`]);
   if (message.role === 'assistant') {
     for (const c of message.content) if (c.type === 'text') entries.push(['talk', c.text]); else if (c.type === 'toolCall') entries.push(['tool', `${c.name} ${JSON.stringify(c.arguments)}`]);
@@ -229,9 +232,13 @@ async function run(text: string, images?: Image[]) {
   }
   const scripted = Object.entries(script.replies).find(([word]) => text.includes(word))?.[1];
   // A run stopped at its dialog says nothing more.
-  for (const { content, results } of aborted ? [] : scripted?.turns ?? []) {
+  for (const { content, results, reports = [] } of aborted ? [] : scripted?.turns ?? []) {
     await reply(content, 'toolUse');
     content.filter(block => block.type === 'toolCall').forEach((call, at) => tool(call, results[at]));
+    for (const text of reports) {
+      const report: Said = { role: 'custom', customType: 'optchat-report', display: true, content: [{ type: 'text', text }], timestamp: now() };
+      write({ type: 'message_start', message: report }); ended(report);
+    }
   }
   // Asked to think, it thinks first, as a model does that Pi lets think, and a "wait" then holds it in the middle of its thought, and once it is released, in the middle of its answer ("slowly": and again with all of it out).
   const longThought = Array.from({ length: 30 }, (_, n) => `Paragraph ${n + 1} checking \`step_${n + 1}\` in the shutdown path.`).join('\n\n');
@@ -286,7 +293,7 @@ const commands: Record<string, (command: Record<string, unknown>) => unknown> = 
       if (!text.startsWith('/')) write({ type: 'extension_ui_request', id: `notice-${++noticed}`, method: 'notify', message: 'This profile has an import in progress. Use /optchat import to resume or discard it, or switch profiles.', notifyType: 'info' });
       return { disposition: 'handled' };
     }
-    if (completed) role(completed = false, after = marked); // The next message begins a new conversation, and pi-optchat says so, and from when, before the run.
+    if (completed) { conversation++; role(completed = false, after = marked); } // The next message begins a new conversation, a run of its own, and pi-optchat says so, and from when, before the run.
     if (text.includes('hold Complete')) holds = true;
     if (text.includes('crash')) { process.stderr.write('out of memory\n'); process.exit(3); }
     if (running) { (streamingBehavior === 'followUp' ? followUp : steering).push(expanded(text)); write({ type: 'queue_update', steering, followUp }); return { disposition: 'queued' }; }

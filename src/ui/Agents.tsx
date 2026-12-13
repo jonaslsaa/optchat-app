@@ -37,7 +37,7 @@ export function AgentHead({ state, profile, id, onAgent }: { state: State; profi
   return (
     <>
       <Button autoFocus variant="ghost-muted" size="icon-sm" aria-label="Back to the lists" title="Back (Esc)" onClick={() => onAgent()}><ArrowLeftIcon /></Button>
-      <h2 title={id} className="min-w-0 flex-1 truncate font-medium text-sm">{agent ? named(agent) : `Agent ${id}`}</h2>
+      <h2 title={id} className="min-w-0 flex-1 truncate font-medium text-sm">{agent ? named(agent) : state.refs[profile]?.runs[id] ?? `Agent ${id}`}</h2>
     </>
   );
 }

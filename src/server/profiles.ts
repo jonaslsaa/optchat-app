@@ -18,12 +18,16 @@ export function profileDirectory(home: string, name: string) {
 /** A line of the tree, and of one message who said it. Imported history is not always in date order, so a line is dated by its earliest and latest message. */
 function line(memory: Memory, { l, i }: Part): Line {
   const id = i * 2 ** l, n = 2 ** l;
-  let first = id, last = id, low = Date.parse(memory.root[id].date), high = low;
+  return { id, n, text: memory.summary({ l, i }), ...n === 1 && { kind: memory.root[id].kind }, ...span(memory, id, n) };
+}
+/** When the `n` messages from `id` on were said: the dates of the earliest and the latest of them. */
+function span({ root }: Memory, id: number, n: number) {
+  let first = id, last = id, low = Date.parse(root[id].date), high = low;
   for (let at = id + 1; at < id + n; at++) {
-    const time = Date.parse(memory.root[at].date);
+    const time = Date.parse(root[at].date);
     if (time < low) { first = at; low = time; } else if (time > high) { last = at; high = time; }
   }
-  return { id, n, text: memory.summary({ l, i }), ...n === 1 && { kind: memory.root[id].kind }, from: memory.root[first].date, to: memory.root[last].date };
+  return { from: root[first].date, to: root[last].date };
 }
 
 /** The tool call and its result that message `id` is one of, if it is: found by pi-optchat's own rule (its `callOf`). A
@@ -114,6 +118,12 @@ export class Profiles {
     const memory = await this.memory(profile), { root } = memory;
     if (!root[id]) throw new Error(`No message ${id}: the log has ${root.length}.`);
     return { messages: (pair(memory, id) ?? [id]).map(at => ({ ...root[at], text: memory.text(at) })) };
+  }
+  /** When the messages of each of `lines` were said, for the words a call that looked back at them is said in. A line the log
+   * does not have all of is left out. */
+  async spans({ profile, lines }: Pick<Params<'refs'>, 'profile' | 'lines'>): Promise<Result<'refs'>['lines']> {
+    const memory = await this.memory(profile), { length } = memory.root;
+    return lines.flatMap(({ id, n }) => id + n <= length ? [{ id, n, ...span(memory, id, n) }] : []);
   }
   /** The messages that say `text`, found by pi-optchat's own `search`, a page at a time, each with the stretch around where it
    * first says it. Lower case is as long as the text it is of for all but a few letters (İ): with one of those before the

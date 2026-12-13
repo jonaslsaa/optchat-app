@@ -93,7 +93,7 @@ const overlays: object[] = [];
  * dialog lies over does not hear Esc: the dialog is nearer, and the key is for what is in it. Nor does one that another
  * opened since lies in or over, as the update button's popover in the sidebar that lies over a narrow page: Esc closes the
  * nearest, and the next one the one under it. */
-export function useOverlay(open: boolean, close: () => void, root: RefObject<HTMLElement | null>, opener: RefObject<HTMLElement | null>) {
+export function useOverlay(open: boolean, close: () => void, root: RefObject<HTMLElement | null>, opener: RefObject<{ focus: () => void } | null>) {
   useEffect(() => {
     if (!open) return;
     const me = {};

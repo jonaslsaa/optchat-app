@@ -18,7 +18,8 @@
     "test/**/*.ts",
     "scripts/**/*.ts",
     "vite.config.ts",
-    "vite.desktop.config.ts"
+    "vite.desktop.config.ts",
+    "vite.preload.config.ts"
   ],
   "exclude": [
     "src/ui"

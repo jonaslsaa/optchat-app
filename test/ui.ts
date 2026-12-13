@@ -604,7 +604,8 @@ test('an @ lists the files of the window\'s folder: a folder taken lists what is
   await control.request('open', { profile: 'picking', cwd: home });
   control.close();
   const page = await open('picking'), box = page.getByRole('textbox', { name: 'Message' }), list = page.getByRole('listbox', { name: 'Files' });
-  await box.pressSequentially('look at @sr');
+  // Ask for the whole prefix at once: `@s` can show the same first row while `@sr` is still pending.
+  await box.fill('look at @sr');
   await list.waitFor({ timeout: 5000 }).catch(() => assert.fail('No list of files opened.'));
   await list.locator('[data-at]', { hasText: /^src\// }).waitFor({ timeout: 5000 });
   await page.keyboard.press('Enter');
@@ -641,7 +642,7 @@ test('the skills and files a message names are chips in the box: picked or typed
   await page.getByRole('listbox', { name: 'Skills' }).locator('[data-at]', { hasText: 'sol-loop' }).waitFor({ timeout: 5000 });
   await page.keyboard.press('Tab');
   await chip('/skill:sol-loop').waitFor();
-  await box.pressSequentially('then @sr');
+  await page.keyboard.insertText('then @sr');
   const files = page.getByRole('listbox', { name: 'Files' });
   await files.locator('[data-at]', { hasText: /^src\// }).waitFor({ timeout: 5000 });
   await page.keyboard.press('Enter');
@@ -713,10 +714,11 @@ test('link and folder badges keep the address on copy, send and recall; a folder
   const page = await open('badges'), box = page.getByRole('textbox', { name: 'Message' });
   page.setDefaultTimeout(4000);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await box.pressSequentially('check @sr');
+  await box.fill('check @sr');
   await page.getByRole('listbox', { name: 'Files' }).locator('[data-at]', { hasText: /^src\// }).waitFor();
   await box.press('Tab');
-  await page.getByRole('option', { name: /^server\// }).waitFor();
+  assert.equal(await value(box), 'check @src/');
+  await page.getByRole('listbox', { name: 'Files' }).locator('[data-at]', { hasText: /^server\// }).waitFor();
   await box.press('Space');
   await box.locator('[data-text="@src/"]').waitFor();
   const href = 'https://github.com/example/widgets/pull/17/files?from=review#diff', text = `check @src/ against ${href}, wait for @src/server/`;

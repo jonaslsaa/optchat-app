@@ -3,6 +3,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { ROW_EVENT } from '../menu.ts';
 import type { Handing, WindowState } from '../protocol.ts';
 import { canComplete } from '../window.ts';
+import { dragRun } from './drop.ts';
 import { Art } from './Art.tsx';
 import { label, useHeld } from './keys.ts';
 import { Rename } from './Rename.tsx';
@@ -36,12 +37,15 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
   const handing = state.agents[profile]?.handing;
   const row = (window: WindowState) => {
     const active = window.id === selected, name = title(window, state), connected = window.role === 'connected', index = rows.indexOf(window), on = shelf(window, handing);
+    const run = connected && !active && window.agent;
     // Complete while it can be; ✕ for a window that has nothing to hand off and is on no shelf (its Pi stopped or failed). One
     // on a shelf has neither: what is handed off stays, and a right click removes it (or a Pi that never answers Complete).
     const end = !connected ? undefined : canComplete(window) ? 'complete' : on ? undefined : 'close';
     return (
       <li key={window.id} data-row={connected ? window.id : undefined} className="group/row relative">
         <button type="button" aria-current={active || undefined} onClick={() => { onPick(); app.select(window.id); }}
+          draggable={!!run} title={run ? 'Drag into the message to reference this conversation' : undefined}
+          onDragStart={event => { if (run) dragRun(event.dataTransfer, profile, { kind: 'window', run }); }}
           aria-keyshortcuts={connected ? 'F2' : undefined} onKeyDown={event => { if (connected && event.key === 'F2') { event.preventDefault(); setRenaming(window.id); } }}
           className={cn('flex h-9 w-full select-none items-center gap-2.5 overflow-hidden rounded-md px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
             active ? 'bg-sidebar-row-active light:ring-1 light:ring-sidebar-border/70 light:ring-inset' : 'hover:bg-sidebar-row-hover')}>

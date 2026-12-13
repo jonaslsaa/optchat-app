@@ -88,7 +88,7 @@ export function naming({ windows, agents, refs }: { windows: readonly WindowStat
     span: ({ id, n }) => refs?.lines[`${id}+${n}`] ?? undefined,
   };
 }
-const agentName = (agents: readonly Agent[] | undefined, id: string) => { const agent = agents?.find(agent => agent.id === id); return agent && named(agent); };
+export const agentName = (agents: readonly Agent[] | undefined, id: string) => { const agent = agents?.find(agent => agent.id === id); return agent && named(agent); };
 const PAGE = 200, SAVED = 'optchat-app', DRAFTS = 'optchat-app-drafts', DISMISSED = 'optchat-app-cut-off', SIGN_IN_ASKS = 100;
 export const mainOf = (profile: string) => `${profile}/main`;
 /** Where a list of agents is kept: the profile's, or a connected window's own, `under` its conversation (`work/1a2b3c4d`). */

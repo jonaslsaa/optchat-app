@@ -39,7 +39,7 @@ recalled(recall, Date.now());
 remember(recall, 20);
 
 // A chat with agents of its own, and the agents a connected window of it starts when asked to "delegate".
-for (const name of ['window-agents', 'window-conversations']) {
+for (const name of ['window-agents', 'window-conversations', 'drag-runs']) {
   const delegating = createProfile(home, name);
   seed(delegating, TEAM.length, Date.now(), TEAM);
   agents(delegating, Date.now());
@@ -1288,6 +1288,57 @@ test('with the panel closed the agents a call started are under it, and over the
   await narrow.keyboard.press('Escape');
   assert.equal(await narrow.locator('dialog[open]').count(), 0, 'the sheet has closed');
   assert.equal(await focused(narrow), 'Agents and GitHub');
+});
+
+test('dragging conversations adds only zoom references; badges open the right chat and never follow a reused window', async () => {
+  const page = await open('drag-runs'), box = page.getByRole('textbox', { name: 'Message' }), main = page.getByRole('main');
+  page.setDefaultTimeout(6000);
+  const windows = page.getByRole('navigation', { name: 'Windows' }), home = windows.getByRole('button', { name: 'Main chat' });
+  await page.getByRole('button', { name: 'New window' }).click();
+  await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+  await box.fill('Investigate the alert; delegate it');
+  await box.press('Enter');
+  await main.getByRole('button', { name: 'Agents', exact: true }).click();
+  const mine = page.getByRole('complementary', { name: 'Agents', exact: true });
+  await mine.getByRole('button', { name: /Read the alert rule/ }).dragTo(box);
+  assert.equal(await value(box), 'agent zoom("8e5b3f91") ');
+  await box.getByText('Read the alert rule').click();
+  await mine.getByRole('heading', { name: 'Read the alert rule' }).waitFor();
+  await home.click();
+  assert.equal(await home.getAttribute('draggable'), 'false');
+  await box.fill('Compare');
+  const row = windows.getByRole('button', { name: /Investigate the alert/ });
+  await row.dragTo(box);
+  assert.equal(await value(box), 'Compare window zoom("w1") ');
+  await box.press('ControlOrMeta+z');
+  assert.equal(await value(box), 'Compare');
+  await box.press('ControlOrMeta+Shift+z');
+  await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+  await agent(page, 'Find the failing CI run').dragTo(box);
+  assert.equal(await value(box), 'Compare window zoom("w1") agent zoom("7be2d1a0") ');
+  await box.press('Enter');
+  const sent = main.locator('.bg-message').filter({ hasText: 'Compare' });
+  await sent.getByText('Find the failing CI run').click();
+  await panel(page).getByRole('heading', { name: 'Find the failing CI run' }).waitFor();
+  await sent.getByText('Investigate the alert; delegate it').click();
+  await main.getByRole('heading', { name: /Investigate the alert/ }).waitFor();
+  assert.equal(await value(box), 'agent zoom("8e5b3f91") ');
+  await main.getByRole('button', { name: 'Complete', exact: true }).click();
+  await windows.getByRole('button', { name: /^Completed 1$/ }).click();
+  await row.click();
+  await box.fill('Different conversation');
+  await box.press('Enter');
+  await main.getByText('Connected window', { exact: true }).waitFor();
+  await home.click();
+  assert.equal(await sent.locator('button[disabled]').getAttribute('data-reference'), 'window zoom("w1")');
+  // A second connected window can refer to the first one before it has even started a Pi.
+  await windows.getByRole('button', { name: 'New window' }).click();
+  await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+  await windows.getByRole('button', { name: /Different conversation/ }).dragTo(box);
+  assert.equal(await value(box), 'window zoom("w2") ');
+  await box.getByText('Different conversation').click();
+  await main.getByRole('heading', { name: 'Different conversation' }).waitFor();
+  await page.context().close();
 });
 
 test('a connected window has its own agents: the line over the composer, the lines under its call and its reports open them in its panel, which lists them alone and no GitHub; the main chat keeps its own', async () => {

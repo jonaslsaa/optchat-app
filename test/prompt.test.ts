@@ -23,6 +23,13 @@ test('a message is the composer\'s lines with what it names as chips, and they a
   assert.deepEqual(parsed('', known), [[]]);
 });
 
+test('conversation references round-trip as zoom calls, with example code and ordinary zoom calls left alone', () => {
+  const example = ' and `agent zoom("deadbeef")` or zoom("a41f09c2")', text = `See window zoom("01234567"), agent zoom("a41f09c2")${example}`;
+  const lines = parsed(text, known);
+  assert.deepEqual(lines, [['See ', { kind: 'window', run: '01234567' }, ', ', { kind: 'agent', run: 'a41f09c2' }, example]]);
+  assert.equal(serialized(lines), text);
+});
+
 test('file references are syntax, not a filesystem check or a guess at the identity of an @mention', () => {
   const none = { skills: [], files: [] };
   assert.deepEqual(parsed('Ask @jonas about @future.ts, @./Makefile and @"my draft".', none),

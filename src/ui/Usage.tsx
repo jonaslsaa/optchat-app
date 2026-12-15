@@ -76,6 +76,8 @@ function Bars({ usage }: { usage: Usage }) {
     const to = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: bars.length - 1 }[event.key];
     if (to === undefined) return;
     event.preventDefault();
+    // The keys move the figures off a bar the pointer still rests on, until it moves onto another.
+    setHovered(undefined);
     const next = Math.max(0, Math.min(to, bars.length - 1));
     event.currentTarget.querySelectorAll<HTMLElement>('[role=img]')[next]?.focus();
   };

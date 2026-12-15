@@ -45,13 +45,13 @@ export function when(start: string, step: Usage['step'], many = false, locale?: 
 /** How long a bar of minutes or an hour lasts, for where the last one ends: the server's (`server/usage.ts`). */
 const LASTS = { minutes: 5 * 60_000, hour: 60 * 60_000 } as const;
 /** A round top for `peak` and the lines up to it, about `count` of them: 1, 2 or 5 of a power of ten apart, as T3
- * Code's usage chart has them. */
+ * Code's usage chart has them, and never less than a cent, so a peak of a fraction of one still has a line to stand under. */
 function scale(peak: number, count = 3) {
   if (!peak) return { top: 0, lines: [] };
-  const raw = peak / count, power = 10 ** Math.floor(Math.log10(raw)), apart = (raw / power > 5 ? 10 : raw / power > 2 ? 5 : raw / power > 1 ? 2 : 1) * power;
-  // Rounded to the cent, so a top of 0.6 is not 0.6000000000000001 and a peak that is the top is not a step under it.
-  const cents = (n: number) => Math.round(n * 100) / 100, steps = Math.ceil(cents(peak / apart));
-  return { top: cents(steps * apart), lines: Array.from({ length: steps }, (_, i) => cents((i + 1) * apart)) };
+  // In whole cents, so a line is never 0.6000000000000001 and a peak that is a line is not a step under it.
+  const cents = peak * 100, raw = cents / count, power = 10 ** Math.floor(Math.log10(raw));
+  const apart = raw < 1 ? 1 : (raw / power > 5 ? 10 : raw / power > 2 ? 5 : raw / power > 1 ? 2 : 1) * power, steps = Math.ceil(cents / apart - 1e-6);
+  return { top: steps * apart / 100, lines: Array.from({ length: steps }, (_, i) => (i + 1) * apart / 100) };
 }
 /** A figure on the scale: whole dollars as they are ("$5", "$200"), and cents as cents ("$0.50", "$2.50"). */
 const mark = (n: number) => Number.isInteger(n) ? `$${n}` : dollars(n);

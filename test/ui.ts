@@ -398,6 +398,12 @@ test('a bar of the cost over time says its figures when pointed at, and the arro
   await page.keyboard.press('ArrowRight');
   assert.match(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''), /: \$0\.00, 0 tokens$/);
   await page.getByText('Nothing spent').waitFor();
+  // A bar clicked, with the pointer left on it: the keys still move the figures to the bar they reach.
+  await bars.first().click();
+  await total.waitFor();
+  await page.keyboard.press('ArrowRight');
+  await total.waitFor({ state: 'detached' });
+  await page.getByText('Nothing spent').waitFor();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Usage' }).waitFor();
 });

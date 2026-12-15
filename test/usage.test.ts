@@ -78,6 +78,18 @@ test('the bars cover the range from its first spending to now, add up to its tot
   assert.deepEqual([main.name, main.cost, main.share, main.out, main.cached, subagents.name, subagents.cost, subagents.share, subagents.out, subagents.cached], ['Main chat', '$0.31', '34%', '3.9k', '98%', 'Subagents', '$0.55', '60%', '11.8k', '90%']);
 });
 
+test('the scale of the bars is a cent apart at the least, with a top at or over the peak', () => {
+  const scaled = (main: number) => {
+    const { lines, bars } = chart({ step: 'day', bars: [{ start: '2026-11-16T00:00:00.000Z', tokens: 1, cost: { main, subagent: 0, compactor: 0, import: 0 } }] }, 'en-GB', 'UTC');
+    return [lines.map(line => `${line.mark}@${line.at}`), Number(bars[0].height.toFixed(3))];
+  };
+  // A third of a cent stands under one line of a cent, and a cent is that line; more is under lines 1, 2 or 5 of a power of ten apart.
+  assert.deepEqual(scaled(0.003), [['$0.01@1'], 0.3]);
+  assert.deepEqual(scaled(0.01), [['$0.01@1'], 1]);
+  assert.deepEqual(scaled(0.07), [['$0.05@0.5', '$0.10@1'], 0.7]);
+  assert.deepEqual(scaled(0.8), [['$0.50@0.5', '$1@1'], 0.8]);
+});
+
 test('the server reads a profile\'s ledger without writing to it, and the page keeps what it said', { timeout: 30_000 }, async t => {
   createProfile(home, 'new');
   const server = await startServer({ home, cwd: home, now: () => NOW }), client = await connect(server.url), before = [readFileSync(ledger, 'utf8'), statSync(ledger).mtimeMs];

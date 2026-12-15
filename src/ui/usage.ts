@@ -42,19 +42,45 @@ export function when(start: string, step: Usage['step'], many = false, locale?: 
   const format: Intl.DateTimeFormatOptions = step === 'month' ? { month: 'short', year: 'numeric' } : step === 'day' ? day : many ? { ...day, ...time } : time;
   return new Date(start).toLocaleString(locale, { ...format, timeZone });
 }
-/** The bars over time: each bar's height as a share of the tallest, its parts by role from the bottom up, and what it says
- * when pointed at. `ends` are the labels under the first and the last bar. */
+/** How long a bar of minutes or an hour lasts, for where the last one ends: the server's (`server/usage.ts`). */
+const LASTS = { minutes: 5 * 60_000, hour: 60 * 60_000 } as const;
+/** A round top for `peak` and the lines up to it, about `count` of them: 1, 2 or 5 of a power of ten apart, as T3
+ * Code's usage chart has them, and never less than a cent, so a peak of a fraction of one still has a line to stand under. */
+function scale(peak: number, count = 3) {
+  if (!peak) return { top: 0, lines: [] };
+  // In whole cents, so a line is never 0.6000000000000001 and a peak that is a line is not a step under it.
+  const cents = peak * 100, raw = cents / count, power = 10 ** Math.floor(Math.log10(raw));
+  const apart = raw < 1 ? 1 : (raw / power > 5 ? 10 : raw / power > 2 ? 5 : raw / power > 1 ? 2 : 1) * power, steps = Math.ceil(cents / apart - 1e-6);
+  return { top: steps * apart / 100, lines: Array.from({ length: steps }, (_, i) => (i + 1) * apart / 100) };
+}
+/** A figure on the scale: whole dollars as they are ("$5", "$200"), and cents as cents ("$0.50", "$2.50"). */
+const mark = (n: number) => Number.isInteger(n) ? `$${n}` : dollars(n);
+/** The bars over time: each bar's height as a share of the scale's round `top`, its parts by role from the bottom up, and what
+ * it says when pointed at: the stretch it covers (`span`: "11:00–12:00", "Thu 12 Nov", "November 2026"), its cost and tokens,
+ * and its cost by role. `lines` are the scale's, from the bottom up, each as a share of the height with its figure; `axis` the
+ * bars named under the chart, the first, the middle and the last; `ends` the labels of the first and the last bar. */
 export function chart({ bars, step }: Pick<Usage, 'bars' | 'step'>, locale?: string, timeZone?: string) {
   const whole = (bar: Usage['bars'][number]) => ROLES.reduce((total, { role }) => total + bar.cost[role], 0), peak = Math.max(0, ...bars.map(whole));
   const label = (start: string, many: boolean) => when(start, step, many, locale, timeZone);
   // Bars of minutes or hours that go past midnight say which day each is of.
   const days = new Set(bars.map(bar => when(bar.start, 'day', false, locale, timeZone))).size > 1;
+  const span = (start: string, next?: string) => step === 'day' ? new Date(start).toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone })
+    : step === 'month' ? new Date(start).toLocaleDateString(locale, { month: 'long', year: 'numeric', timeZone })
+    : `${label(start, days)}–${when(next ?? new Date(Date.parse(start) + LASTS[step]).toISOString(), step, false, locale, timeZone)}`;
+  const { top, lines } = scale(peak), middle = Math.floor((bars.length - 1) / 2);
   return {
     peak: dollars(peak), ends: bars.length ? [label(bars[0].start, days), label(bars.at(-1)!.start, days)] : [],
-    bars: bars.map(bar => ({
-      start: bar.start, title: `${label(bar.start, days)} · ${dollars(whole(bar))} · ${short(bar.tokens)} tokens`, height: peak ? whole(bar) / peak : 0,
-      parts: ROLES.flatMap(({ role, colour }) => bar.cost[role] > 0 ? [{ role, colour, share: bar.cost[role] / whole(bar) }] : []),
-    })),
+    lines: lines.map(line => ({ at: line / top, mark: mark(line) })),
+    axis: [...new Set([0, middle, bars.length - 1])].filter(index => index >= 0 && index < bars.length).map(index => ({ index, label: label(bars[index].start, days) })),
+    bars: bars.map((bar, index) => {
+      const cost = whole(bar), parts = ROLES.flatMap(({ role, name, colour }) => bar.cost[role] > 0 ? [{ role, name, colour, cost: dollars(bar.cost[role]), share: bar.cost[role] / cost }] : []);
+      const said = span(bar.start, bars[index + 1]?.start);
+      return {
+        start: bar.start, span: said, cost: dollars(cost), tokens: `${short(bar.tokens)} tokens`, height: top ? cost / top : 0, parts,
+        // All of it in words, for a screen reader on the bar.
+        text: `${said}: ${dollars(cost)}${parts.length ? ` (${parts.map(part => `${part.name} ${part.cost}`).join(', ')})` : ''}, ${short(bar.tokens)} tokens`,
+      };
+    }),
   };
 }
 

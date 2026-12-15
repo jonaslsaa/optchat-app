@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { connect } from '../src/client.ts';
@@ -50,13 +50,37 @@ test('a profile\'s agents are read from its files: who works on what now, and wh
   // Pi appends as each message ends, a line that is still being written among them: what is whole is read, from where the page is.
   const file = join(directory, 'runs', 'aaaaaaaa.jsonl'), picture = [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }];
   appendFileSync(file, `${JSON.stringify({ type: 'message', message: result('npm run check', 3003, picture) })}\n{"type":"message","message":{"role":"assis`);
-  assert.deepEqual(await client.request('agent', { profile: 'work', id: 'aaaaaaaa', after: chat.total }), { total: 4, messages: [result('npm run check', 3003, [{ type: 'image' }])] });
+  assert.deepEqual(await client.request('agent', { profile: 'work', id: 'aaaaaaaa', after: chat.total }), { total: 4, messages: [result('npm run check', 3003, [{ type: 'image', ref: 'aaaaaaaa/0' }])] });
   assert.deepEqual((await client.request('agents', { profile: 'work' })).agents[0].doing, []);
 
   assert.deepEqual(await client.request('agent', { profile: 'work', id: 'cccccccc' }), { total: 0, messages: [], report: 'Launch failed: no such model', ended: 1500 });
   // A connected window is no agent, and one whose record is gone has no chat: a report in the chat can still name it.
   for (const id of ['dddddddd', 'eeeeeeee']) assert.deepEqual(await client.request('agent', { profile: 'work', id }), { total: 0, messages: [] });
   await assert.rejects(client.request('agents', { profile: 'nobody' }), /No profile named nobody\./);
+});
+
+test('a tool result carries references; opening one reads only that picture from the saved session', async t => {
+  const directory = createProfile(home, 'pictures'), id = 'abcd1234';
+  const first = Buffer.alloc(1024 * 1024, 0xff), second = Buffer.from('second');
+  const image = (bytes: Buffer, mimeType: string) => ({ type: 'image', data: bytes.toString('base64'), mimeType });
+  writeRun(directory, { id, state: 'completed', started: 1 }, [user('View and task', 1), calls(2, 'capture'), result('capture', 3, [
+    { type: 'text', text: '📷 Før' }, image(first, 'image/png'), { type: 'text', text: 'Etter' }, image(second, 'image/webp'),
+  ])]);
+  const server = await startServer({ home, cwd: home, pi }), client = await connect(server.url);
+  t.after(async () => { client.close(); await server.close(); });
+  const chat = await client.request('agent', { profile: 'pictures', id });
+  assert.ok(JSON.stringify(chat).length < 1024);
+  const get = (index: number, token = new URL(server.page).hash.slice(1)) => fetch(new URL(`/images/pictures/${id}/${index}?token=${token}`, server.page));
+  assert.equal((await get(0, '')).status, 404);
+  assert.equal((await get(2)).status, 404);
+  const file = join(directory, 'runs', `${id}.jsonl`);
+  appendFileSync(file, '{"type":"message"'); // A later message is still being written.
+  const picture = await get(1);
+  assert.equal(picture.headers.get('content-type'), 'image/webp');
+  assert.deepEqual(Buffer.from(await picture.arrayBuffer()), second);
+  assert.deepEqual(Buffer.from(await (await get(0)).arrayBuffer()), first);
+  unlinkSync(file);
+  assert.equal((await get(1)).status, 404);
 });
 
 test('a connected window whose handoff the main chat\'s Pi is writing is said to be handing off, while a Pi has the profile', { timeout: 30_000 }, async t => {

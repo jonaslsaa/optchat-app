@@ -131,12 +131,16 @@ const date = (message: PiMessage) => new Date(message.timestamp).toISOString();
 /** What pi-optchat logs a message as, by its own `said`: your words as `user`, a reply's text as `talk` and its tool calls as
  * `tool`, a tool's result and a failed reply as `echo`. What OptChat itself puts in the chat (a subagent's report) is Pi's
  * custom message, which pi-optchat logs as `work` where it sends it. A tool call keeps its id, which the log does not have.
- * The log names an image by its file, which is not written yet: your message and a tool's result keep theirs. An agent's chat
- * does not carry its images (agents.ts), and has none to draw. */
+ * The log names an image by its file, which is not written yet: your message and a tool's result keep theirs. An agent's tool results
+ * have only references to the images in its session file (agents.ts). */
 export function said(message: PiMessage, streaming = false): Line[] {
   const report = message.role === 'custom' && message.display !== false && words(message.content);
   const calls = Array.isArray(message.content) ? message.content.flatMap(block => isObject(block) && block.type === 'toolCall' ? String(block.id) : []) : [];
-  const images = (message.role === 'user' || message.role === 'toolResult') && Array.isArray(message.content) ? message.content.flatMap(block => isObject(block) && block.type === 'image' && typeof block.data === 'string' ? `data:${String(block.mimeType)};base64,${block.data}` : []) : [];
+  const images = (message.role === 'user' || message.role === 'toolResult') && Array.isArray(message.content) ? message.content.flatMap(block => {
+    if (!isObject(block) || block.type !== 'image') return [];
+    if (typeof block.data === 'string') return `data:${String(block.mimeType)};base64,${block.data}`;
+    return typeof block.ref === 'string' && /^[a-zA-Z0-9-]+\/\d+$/.test(block.ref) ? block.ref : [];
+  }) : [];
   return (report ? [['work', report] as const] : recorded(message, { imageRef: () => images.length ? '' : '[image]' })).map(([kind, text]) => {
     const call = kind === 'tool' ? calls.shift() : undefined;
     return { kind, text, date: date(message), ...streaming && { streaming }, ...call && { call }, ...images.length && { images } };

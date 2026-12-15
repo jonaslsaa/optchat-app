@@ -1044,6 +1044,23 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('dialog', { name: 'The image, large' }).waitFor();
     await shot(page, '168-tool-image-large');
   }
+  // The same picture in a subagent's session, not a named image from the profile's log.
+  {
+    const title = 'Check the narrow layout', task = 'Inspect the screenshot and check whether the message box fits.';
+    writeRun(seen, { id: '22bb4466', title, task, started: NOW, ended: NOW + 30_000, state: 'completed' }, [
+      { role: 'user', content: task, timestamp: NOW },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'read', name: 'read', arguments: { path: '/tmp/shots/11-narrow.png' } }], timestamp: NOW + 1_000 },
+      { role: 'toolResult', toolCallId: 'read', toolName: 'read', content: [{ type: 'text', text: 'Read image file [image/png]' }, { type: 'image', mimeType: 'image/png', data: readFileSync(join(out, '11-narrow.png'), 'base64') }], timestamp: NOW + 2_000 },
+      { role: 'assistant', content: [{ type: 'text', text: 'The box fits, but the padding takes up too much space on both sides.' }], timestamp: NOW + 30_000 },
+    ]);
+    const panel = await open(['seen']);
+    await panel.getByRole('button', { name: 'Agents and GitHub' }).click();
+    await panel.getByText(title).click();
+    await panel.getByRole('button', { name: /1 tool call$/ }).click();
+    await panel.getByRole('button', { name: /^Read \/tmp\/shots\/11-narrow\.png/ }).click();
+    await panel.getByAltText('What the tool returned').evaluate(img => img instanceof HTMLImageElement ? img.decode() : undefined);
+    await shot(panel, '339-agent-tool-image');
+  }
   for (const [name, options] of [['98-files-named', {}], ['99-files-named-dark', { dark: true }], ['100-files-named-narrow', { width: 420 }]] as const) {
     const page = await open(['files'], options);
     await page.getByRole('button', { name: 'the shutdown test' }).waitFor();

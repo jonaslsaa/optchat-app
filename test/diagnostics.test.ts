@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cited } from '../src/ui/cite.ts';
-import { askProfile, setupDiagnostic, themeDiagnostic } from '../src/ui/diagnostics.ts';
-import { App, type State } from '../src/ui/store.ts';
+import { setupDiagnostic, themeDiagnostic } from '../src/ui/diagnostics.ts';
+import { App, askProfile, type State } from '../src/ui/store.ts';
 import type { Setup } from '../src/protocol.ts';
 
 const setup: Setup = { pi: { state: 'ok', version: '1.6.0', latest: '1.7.0' }, optchat: { state: 'ok', version: '0.12.8' }, login: { state: 'ok', providers: ['anthropic'] } };

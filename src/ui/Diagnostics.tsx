@@ -1,20 +1,16 @@
 import { MessagesSquareIcon } from 'lucide-react';
 import { useState } from 'react';
-import { askProfile, type Snapshot } from './diagnostics.ts';
-import { app, useApp } from './store.ts';
+import type { Snapshot } from './diagnostics.ts';
+import { app, askProfile, useApp } from './store.ts';
 import { Button, CopyButton } from './ui.tsx';
 
 /** Open a draft, never a prompt. If the window can't open, leave the error and its copy button in reach. */
 export function Diagnostics({ snapshot, onOpen }: { snapshot: Snapshot; onOpen?: () => void }) {
   const profile = askProfile(useApp()), [opening, setOpening] = useState(false);
   const ask = async () => {
-    if (!profile) return;
     setOpening(true);
-    try {
-      // The user may have started an import in a terminal since this page opened.
-      const status = await app.readImport(profile, { report: true });
-      if (status?.state === 'idle' && askProfile(app.state) === profile && await app.newWindow(profile, snapshot.draft)) onOpen?.();
-    } finally { setOpening(false); }
+    try { if (await app.askAgent(snapshot.draft)) onOpen?.(); }
+    finally { setOpening(false); }
   };
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1">

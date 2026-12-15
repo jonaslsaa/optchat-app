@@ -154,7 +154,7 @@ export class Setup {
   /** The Pi the app installed, if it has. */
   private readonly managed: Launch;
   private checked?: Promise<Checked>;
-  private job?: State['job'];
+  private job?: NonNullable<State['job']> & { target?: string };
   /** Installs that are running, one after another, with one of Pi among them: until they end, its files may be half swapped. */
   private installing?: Promise<boolean>;
   /** An install is asked for or running. */
@@ -203,7 +203,15 @@ export class Setup {
   /** What is there, as last checked; `fresh` checks again. */
   async state({ fresh = false }: Params<'setup'> = {}): Promise<State> {
     if (fresh) await Promise.all([this.learn(), this.look(true)]);
-    return { ...(await this.current()).state, ...this.job && { job: this.job } };
+    const { state } = await this.current();
+    if (!this.job) return state;
+    // A terminal might have fixed a failed install. Judge it by the version asked for, not the newest one today.
+    const { target, ...job } = this.job;
+    if (job.state === 'failed' && short(job.what, state[job.what], target) === undefined) {
+      this.job = undefined;
+      return state;
+    }
+    return { ...state, job };
   }
   /** Starts an install, or an update of what is too old or has a newer one out; `all` updates each that can be, Pi first, and
    * stops at one that fails. One runs at a time, and only of what is the app's to change: a Pi goes into the app's own folder
@@ -239,7 +247,7 @@ export class Setup {
         if (shortfall === undefined) continue;
         const plan = await this.plan(what).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
         if (plan instanceof Error) {
-          this.job = { what, state: 'failed', line: (plan.message === shortfall ? shortfall : `${shortfall} ${plan.message}`).slice(0, 300) };
+          this.job = { what, target, state: 'failed', line: (plan.message === shortfall ? shortfall : `${shortfall} ${plan.message}`).slice(0, 300) };
           void this.push();
           failed = true;
           break;
@@ -294,7 +302,7 @@ export class Setup {
     await this.look(true);
     const name = basename(launch.command), shortfall = short(what, (await this.current()).state[what], target);
     const why = missing ? `${launch.command} was not found on this machine.` : code === 0 ? `${name} ran to its end, but ${shortfall}` : `${name} ended with code ${code}: ${failed ?? last}`;
-    this.job = shortfall === undefined ? { what, state: 'done', line: 'Done.' } : { what, state: 'failed', command: shown(launch, args), output, line: why.slice(0, 300) };
+    this.job = shortfall === undefined ? { what, state: 'done', line: 'Done.' } : { what, target, state: 'failed', command: shown(launch, args), output, line: why.slice(0, 300) };
     void this.push();
     return this.job.state === 'done';
   }

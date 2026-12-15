@@ -127,9 +127,9 @@ test('a tool call shows the pictures its result has, live or from the log, witho
   assert.partialDeepStrictEqual(tool(live), { output: 'Read image file [image/png], not [image]', images: ['data:image/png;base64,aGk='] });
   const kept = logged([entry(0, 'tool', 1, 'read {"path":"shot.png"}'), entry(1, 'echo', 2, 'read: Read image file [image/png]\n[image 0123456789abcdef]')]);
   assert.partialDeepStrictEqual(tool(kept), { output: 'Read image file [image/png]', images: ['0123456789abcdef'] });
-  // An agent's chat leaves its images out (agents.ts): there is nothing to draw.
-  const named = spoken([reply(1, read), { role: 'toolResult', timestamp: T + 2000, toolName: 'read', content: [text('Read image file [image/png]'), { type: 'image' }] }]);
-  assert.deepEqual(tool(named), { key: 0, type: 'tool', name: 'read', args: { path: 'shot.png' }, call: 'c1', output: 'Read image file [image/png]', failed: false, date: at(1) });
+  // A subagent's tool returns a reference into its own session, not the image data.
+  const named = spoken([reply(1, read), { role: 'toolResult', timestamp: T + 2000, toolName: 'read', content: [text('Read image file [image/png]'), { type: 'image', ref: 'abcd1234/0' }] }]);
+  assert.deepEqual(tool(named), { key: 0, type: 'tool', name: 'read', args: { path: 'shot.png' }, call: 'c1', output: 'Read image file [image/png]', images: ['abcd1234/0'], failed: false, date: at(1) });
 });
 
 test('while a reply streams only its own part is made again, so the chat above it is not drawn again', () => {

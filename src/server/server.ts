@@ -206,9 +206,11 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     try {
       if (request.method !== 'GET' || !allowed(request)) { response.writeHead(404).end(); return; }
       const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost'), image = /^\/images\/([^/]+)\/([0-9a-f]{16})$/.exec(pathname);
-      if (pathname === '/file') {
-        // Behind the socket's token: a file anywhere on this machine is for the page alone.
-        const shown = searchParams.get('token') === token ? picture(searchParams.get('path') ?? '') : undefined;
+      const tool = /^\/images\/([^/]+)\/([a-zA-Z0-9-]+)\/(\d+)$/.exec(pathname);
+      if (tool || pathname === '/file') {
+        // A file on this machine or a tool's result in an agent session is for the page alone.
+        if (searchParams.get('token') !== token) { response.writeHead(404).end(); return; }
+        const shown = tool ? agents.image(tool[1], tool[2], Number(tool[3])) : picture(searchParams.get('path') ?? '');
         if (shown) response.writeHead(200, { 'content-type': shown.type, 'cache-control': 'no-store' }).end(shown.data);
         else response.writeHead(404).end();
         return;

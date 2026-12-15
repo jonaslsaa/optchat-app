@@ -9,6 +9,7 @@ import { asTyped, inlined, previewed, written, type Cite, type Place } from './c
 import { Markdown } from './Markdown.tsx';
 import { act, started, thoughtLine, took, wanted, worked, type Names, type Part, type Step, type Thinking, type Tool, type Wanted } from './transcript.ts';
 import { Button, cn, CopyButton, Spinner, StatusDot } from './ui.tsx';
+import { token } from './safe.ts';
 import { Picture } from './Picture.tsx';
 import { KnownSkills, Skills, Typed } from './Skill.tsx';
 import { app, called, naming } from './store.ts';
@@ -43,8 +44,12 @@ export function Clamp({ text, lines, short = false, children }: { text: string; 
   );
 }
 
-/** Where the page finds an image a message or a tool's result has: the address it came with, or its file in the profile. */
-const source = (profile: string, image: string) => image.startsWith('data:') ? image : `/images/${profile}/${image}`;
+/** A live image, a named picture in the profile, or a subagent's saved tool result (`run/index`). */
+function source(profile: string, image: string) {
+  if (image.startsWith('data:')) return image;
+  const path = `/images/${profile}/${image}`;
+  return image.includes('/') ? `${path}?token=${encodeURIComponent(token)}` : path;
+}
 /** The cite card, and the images of a message that is only images, sit 6px in from the bubble's edges they meet, so their 10px
  * corners follow the bubble's 16px ones (16 = 10 + 6). Images with words keep to the words' 12px edge, and their corners to
  * 4px (16 = 4 + 12). A message that only cites is its card, which the bubble hugs. */

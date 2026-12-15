@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { isMime, type Mime } from 'pi-optchat/core';
 import { attachAgent, profileOwner, readRuns, resumeCutOff, type AttachedAgent, type RunInfo } from 'pi-optchat/files';
 import { working } from '../agent.ts';
 import type { Agent, Params, Result } from '../protocol.ts';
@@ -30,36 +31,75 @@ function pending(messages: Message[]): Agent['doing'] {
     ? [{ name: String(block.name), args: isObject(block.arguments) ? block.arguments : {} }] : []);
 }
 
+/** Index just the pictures in tool results. A chat sent to the page (and kept here) never carries their base64. */
+function session(file: string, { id, task }: RunInfo) {
+  const bytes = readFileSync(file), messages: Message[] = [], images: { start: number; length: number; type: Mime }[] = [];
+  for (let start = 0, end; start < bytes.length; start = end + 1) {
+    end = bytes.indexOf('\n', start);
+    if (end < 0) end = bytes.length;
+    let entry: unknown;
+    try { entry = JSON.parse(bytes.toString('utf8', start, end)); } catch { continue; } // Pi may still be writing this line.
+    if (!isObject(entry) || entry.type !== 'message' || !isObject(entry.message) || entry.message.role === 'system') continue;
+    const message = entry.message;
+    let cursor = start;
+    if (!messages.length && message.role === 'user') message.content = task;
+    else if (Array.isArray(message.content)) message.content = message.content.map(part => {
+      if (!isObject(part) || part.type !== 'image') return part;
+      const { data, mimeType } = part;
+      if (message.role !== 'toolResult' || typeof data !== 'string' || !data || typeof mimeType !== 'string' || !isMime(mimeType)) return { type: 'image' };
+      // Pi writes JSON.stringify: base64 is verbatim, so even a result with several pictures needs one read per picture.
+      const offset = bytes.subarray(cursor, end).indexOf(data);
+      if (offset < 0) return { type: 'image' };
+      const ref = `${id}/${images.length}`;
+      cursor += offset;
+      images.push({ start: cursor, length: data.length, type: mimeType });
+      cursor += data.length;
+      return { type: 'image', ref };
+    });
+    messages.push(message);
+  }
+  return { file, messages, images };
+}
+
 /** A profile's subagents, as pi-optchat keeps them on disk: a record of each (`readRuns`), and each one's chat in a Pi session
  * file, which Pi appends to as every message ends. Nothing is asked of a Pi and nothing is written, so an agent can be followed
  * from here while it works: by message, not by word. */
 export class Agents {
   /** Session files as last read, the latest few: one is read again only when it has grown. */
-  private readonly read = new Map<string, { print: string; messages: Message[] }>();
+  private readonly read = new Map<string, ReturnType<typeof session> & { print: string }>();
   private readonly home: string;
   constructor(home: string) { this.home = home; }
 
   /** An agent's chat: what its session file has of the conversation, with its task alone as the first message (it was sent
    * under a view of the profile's memory, which is the main chat's and long) and images named but not carried. */
-  private chat({ sessionFile: file, task }: RunInfo): Message[] {
-    if (!file) return [];
-    let print: string, text: string;
+  private chat(profile: string, run: RunInfo) {
+    const file = run.sessionFile, key = `${profile}/${run.id}`;
+    if (!file) return;
     // A session file can go at any moment (a run deleted in a terminal): then there is no chat, as when it never was.
     try {
-      const { size, mtimeMs } = statSync(file), read = this.read.get(file);
-      print = `${size}|${mtimeMs}`;
-      if (read?.print === print) return read.messages;
-      text = readFileSync(file, 'utf8');
-    } catch { return []; }
-    // A line Pi is still writing does not parse yet: it is read the next time.
-    const entries = text.split('\n').flatMap((line): unknown[] => { try { return [JSON.parse(line)]; } catch { return []; } });
-    const messages = entries.flatMap(entry => isObject(entry) && entry.type === 'message' && isObject(entry.message) && entry.message.role !== 'system' ? [entry.message] : [])
-      .map((message, at) => at === 0 && message.role === 'user' ? { ...message, content: task }
-        : Array.isArray(message.content) ? { ...message, content: message.content.map(part => isObject(part) && part.type === 'image' ? { type: 'image' } : part) } : message);
-    this.read.delete(file);
-    this.read.set(file, { print, messages });
-    for (const oldest of this.read.keys()) { if (this.read.size <= KEPT) break; this.read.delete(oldest); }
-    return messages;
+      const { size, mtimeMs } = statSync(file), read = this.read.get(key), print = `${size}|${mtimeMs}`;
+      if (read?.file === file && read.print === print) return read;
+      const chat = { ...session(file, run), print };
+      this.read.delete(key);
+      this.read.set(key, chat);
+      for (const oldest of this.read.keys()) { if (this.read.size <= KEPT) break; this.read.delete(oldest); }
+      return chat;
+    } catch { return; }
+  }
+  /** A picture from a tool call the page opened. Pi appends, so its bytes stay put even as the agent goes on. */
+  image(profile: string, id: string, index: number) {
+    let chat = this.read.get(`${profile}/${id}`);
+    if (!chat) {
+      const run = this.runs(profile).find(run => run.id === id);
+      if (run) chat = this.chat(profile, run);
+    }
+    const image = chat?.images[index];
+    if (!chat || !image) return;
+    const bytes = Buffer.allocUnsafe(image.length), fd = openSync(chat.file, 'r');
+    try {
+      if (readSync(fd, bytes, 0, image.length, image.start) !== image.length) return;
+      return { type: image.type, data: Buffer.from(bytes.toString('ascii'), 'base64') };
+    } finally { closeSync(fd); }
   }
   /** The profile's agents: connected windows are runs to pi-optchat too, and are windows here. */
   private runs(profile: string) { return readRuns(profileDirectory(this.home, profile)).filter(run => !run.connected); }
@@ -88,7 +128,7 @@ export class Agents {
       const { id, title, task, model, started, ended, parentId, report } = run, state = working(run) && !owned ? 'interrupted' : run.state;
       const headline = report?.split('\n').find(line => line.trim())?.trim().slice(0, 200);
       return { id, ...title && { title }, task, model, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
-        doing: working({ state }) ? pending(this.chat(run)) : [], ...headline && { headline } };
+        doing: working({ state }) ? pending(this.chat(profile, run)?.messages ?? []) : [], ...headline && { headline } };
     });
     const ended = agents.filter(agent => !working(agent));
     const handoffs = owned ? handing.map(({ id, task }) => ({ id, task })) : [];
@@ -105,7 +145,7 @@ export class Agents {
   }
   one({ profile, id, after = 0 }: Params<'agent'>): Result<'agent'> {
     // A report in the chat outlives its agent's record, and a click on it asks for that agent: it has no chat, which is no error.
-    const run = this.runs(profile).find(run => run.id === id), messages = run ? this.chat(run) : [];
+    const run = this.runs(profile).find(run => run.id === id), messages = run ? this.chat(profile, run)?.messages ?? [] : [];
     // What you told it and it has not read: pi-optchat keeps that in the record, and the chat has it once it is read.
     const queued = run?.guidance.flatMap(({ state, from, text }) => state === 'queued' && from === 'user' ? [text] : []) ?? [];
     return { total: messages.length, messages: messages.slice(after), ...run?.report !== undefined && { report: run.report }, ...run?.ended !== undefined && { ended: run.ended }, ...queued.length && { queued } };

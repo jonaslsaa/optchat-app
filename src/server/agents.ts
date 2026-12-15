@@ -65,14 +65,17 @@ export class Agents {
   private runs(profile: string) { return readRuns(profileDirectory(this.home, profile)).filter(run => !run.connected); }
   /** Whether a Pi has the profile open, the app's or one in a terminal. A holder that does not answer is there all the same. */
   private owned(profile: string) { return profileOwner(profileDirectory(this.home, profile)).then(owner => owner !== undefined, () => true); }
-  /** How many of the profile's agents are running, by their records alone: no chat is read, so it can be asked often. */
-  async running(profile: string) {
-    const count = this.runs(profile).filter(run => run.state === 'running').length;
+
+  /** Work in the owner's Pi, excluding handoffs already counted by their live window. */
+  async running(profile: string, completing: ReadonlySet<string>) {
+    const count = readRuns(profileDirectory(this.home, profile)).filter(run => run.connected
+      ? handingOff(run) && !completing.has(run.id) : run.state === 'running').length;
     return count > 0 && await this.owned(profile) ? count : 0;
   }
-
-  /** Whether any of the profile's agents has not ended, by its record: one that is paused too, which stopping its Pi would cut off. */
-  atWork(profile: string) { return this.runs(profile).some(working); }
+  /** Stopping the owner would also cut off agents that are paused or waiting. */
+  atWork(profile: string) {
+    return readRuns(profileDirectory(this.home, profile)).some(run => run.connected ? handingOff(run) : working(run));
+  }
 
   async list({ profile, limit = SHOWN, under }: Params<'agents'>): Promise<Result<'agents'>> {
     // A connected window's list is its own agents and theirs. Its handoff is the main chat's to write, so the profile's list has those.

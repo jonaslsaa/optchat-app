@@ -3,8 +3,8 @@ export interface Blocker { start(): number; stop(id: number): void }
 export interface Awake {
   /** Whether the Mac is to be kept awake at all: the app's setting. */
   wanted(): boolean;
-  /** How many agents work now, in the server's own count. */
-  working(): Promise<number>;
+  /** Whether the server has work to keep this computer awake for. */
+  busy(): Promise<boolean>;
   blocker: Blocker;
 }
 /** How many looks in a row have to find nothing at work before the Mac may sleep again: one is not believed. Between an
@@ -14,13 +14,13 @@ const IDLE = 2;
 /** Keeps the Mac awake while agents work. What it gives is for a timer: a look, which holds the Mac awake from the first one
  * that finds an agent at work until `IDLE` in a row found none, or the setting is turned off, which lets go at that look. It
  * is held once however often it is looked. Nothing lets go as the app quits: macOS does, when the process is gone. */
-export function awake({ wanted, working, blocker }: Awake) {
+export function awake({ wanted, busy, blocker }: Awake) {
   let held: number | undefined, idle = 0;
   return async () => {
-    // A count that fails is nothing at work: the Mac is not kept awake for what cannot be seen.
-    const on = wanted(), busy = on && await working().catch(() => 0) > 0;
-    idle = busy ? 0 : idle + 1;
-    if (busy && held === undefined) held = blocker.start();
+    // A check that fails is nothing at work: the Mac is not kept awake for what cannot be seen.
+    const on = wanted(), active = on && await busy().catch(() => false);
+    idle = active ? 0 : idle + 1;
+    if (active && held === undefined) held = blocker.start();
     else if (held !== undefined && (!on || idle >= IDLE)) { blocker.stop(held); held = undefined; }
   };
 }

@@ -3,9 +3,9 @@ import { loadConfig, profileOwner } from 'pi-optchat/files';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
-import { canComplete } from '../window.ts';
+import { busy, canComplete } from '../window.ts';
 import { chosen, offered } from './models.ts';
-import { Pi, reason } from './pi.ts';
+import { Pi, type PiRpc, reason } from './pi.ts';
 import { profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT, older } from './setup.ts';
 
@@ -27,7 +27,7 @@ interface Versions { pi?: string; optchat?: string }
 /** What each of `Versions` is called on the page. */
 const PARTS = { pi: 'Pi', optchat: 'pi-optchat' } as const satisfies Record<keyof Versions, string>;
 interface Opened {
-  state: WindowState; pi?: Pi; starting?: Promise<Pi>;
+  state: WindowState; pi?: PiRpc; starting?: Promise<PiRpc>;
   /** The versions of Pi and pi-optchat its Pi started on: it keeps that code until it stops, whatever is installed since. */
   loaded?: Versions;
   /** Its Pi is being started again (`restart`). */
@@ -92,6 +92,16 @@ export class Windows {
   constructor(options: WindowsOptions) { this.options = options; }
 
   list(): Result<'windows'> { return { windows: [...this.windows.values()].map(w => w.state) }; }
+  /** A prompt waiting for Pi discovery is already work, even though the window stays stopped until Pi is spawned.
+   * Only a main Pi we actually started can have agents and an import of ours. */
+  activity() {
+    const active: WindowState[] = [], owners: string[] = [];
+    for (const opened of this.windows.values()) {
+      if (opened.starting || busy(opened.state)) active.push(opened.state);
+      if (opened.pi && isMain(opened)) owners.push(opened.state.profile);
+    }
+    return { active, owners };
+  }
   async open({ profile, role = 'main', cwd }: Params<'open'>): Promise<Result<'open'>> {
     const opened = this.window(profile, role, cwd);
     if (isMain(opened)) await this.look(opened);
@@ -130,7 +140,8 @@ export class Windows {
   async close({ window }: Params<'close'>): Promise<Result<'close'>> {
     const opened = this.get(window);
     if (!isMain(opened)) opened.closed = true;
-    await this.stop(opened);
+    // A connected window with no Pi can be forgotten at once, even if its owner never answers the start.
+    if (!opened.closed || opened.pi) await this.stop(opened);
     if (opened.closed && this.windows.delete(window)) { opened.state.status = 'closed'; this.changed(opened); }
     return {};
   }
@@ -185,6 +196,7 @@ export class Windows {
     const main = this.window(profile);
     await main.restarting?.catch(() => {});
     await this.look(main);
+    if (this.closing) throw new Error('The server is closing.');
     if (!main.state.outside) await this.started(main);
   }
   /** Starts the profile's main chat's Pi again, so that it runs the Pi and pi-optchat installed now. What it was doing stops, as it
@@ -197,8 +209,9 @@ export class Windows {
   }
   /** Keeps the app's Pi on a profile on the Pi and pi-optchat that are installed. One that started on an older one of either (an
    * install or a patch update of Pi here, a pull in a checkout of pi-optchat) is started again if it
-   * has nothing to do: no window of the profile is in a run or starting, and `idle` says nothing else is at work in it (its
-   * agents, an import). A Pi at work is never stopped unasked: it is marked `stale`, and the page offers to start it again. */
+   * has nothing to do: no window of the profile is starting, in a run or completing a handoff, and `idle` says nothing else
+   * is at work in it (its agents, a background handoff, an import). A Pi at work is never stopped unasked: it is marked
+   * `stale`, and the page offers to start it again. */
   async current(profile: string, idle: () => Promise<boolean>) {
     const main = this.windows.get(mainId(profile));
     if (main?.restarting) return main.restarting;
@@ -207,17 +220,17 @@ export class Windows {
     if (!main || !part) return;
     const installed = `${PARTS[part]} ${now[part]}`;
     // At work is looked at last, after what is asked, so nothing can start in between and be stopped by the restart.
-    const idling = await idle(), busy = [...this.windows.values()].some(({ state, starting }) => state.profile === profile && (starting !== undefined || state.status === 'running'));
-    if (idling && !busy) return this.restart(profile);
+    if (await idle() && !this.activity().active.some(window => window.profile === profile)) return this.restart(profile);
     if (main.state.stale !== installed) { main.state.stale = installed; this.changed(main); }
   }
   /** Stops every Pi and starts no more. Connected windows go first: each hands its conversation to the profile's owner as it
    * leaves, so the owner has to be there still. */
   async shutdown() {
     this.closing = true;
-    const windows = [...this.windows.values()];
-    await Promise.all(windows.filter(opened => !isMain(opened)).map(opened => this.stop(opened)));
-    await Promise.all(windows.filter(isMain).map(opened => this.stop(opened)));
+    // A connected window without a Pi may itself be waiting for a silent owner to start. Stop those together.
+    const { first = [], rest = [] } = Object.groupBy(this.windows.values(), opened => !isMain(opened) && opened.pi ? 'first' : 'rest');
+    await Promise.all(first.map(opened => this.stop(opened)));
+    await Promise.all(rest.map(opened => this.stop(opened)));
   }
 
   /** Sends pi-optchat's `/complete`. Until Pi has answered it, the window takes no other message, and says it is `completing`.
@@ -228,6 +241,7 @@ export class Windows {
   }
   /** The profile's main window, made the first time it is asked for, or a new connected window. */
   private window(profile: string, role: WindowState['role'] = 'main', cwd = this.options.cwd()) {
+    if (this.closing) throw new Error('The server is closing.');
     profileDirectory(this.options.home, profile);
     const id = role === 'main' ? mainId(profile) : `${profile}/${++this.connected}`;
     let opened = this.windows.get(id);
@@ -317,7 +331,7 @@ export class Windows {
   }
   /** Gives a Pi the model `wanted`, if any, and takes its word for what it then runs on. Pi's `set_model` picks a thinking
    * level of its own for the model, so the level is set after it. */
-  private async choose({ state }: Opened, pi: Pi, wanted?: ModelChoice) {
+  private async choose({ state }: Opened, pi: PiRpc, wanted?: ModelChoice) {
     if (wanted) {
       await pi.request({ type: 'set_model', provider: wanted.provider, modelId: wanted.model });
       await pi.request({ type: 'set_thinking_level', level: wanted.thinking });
@@ -328,11 +342,11 @@ export class Windows {
   private async stop(opened: Opened) {
     // With no Pi yet, a start is still finding out what to run (who holds the profile, which Pi, the main window's Pi for a
     // connected one): it is told to spawn none.
-    if (!opened.pi) { opened.stopping = opened.starting !== undefined; return; }
-    await opened.pi.stop(this.options.grace);
+    if (opened.pi) await opened.pi.stop(this.options.grace);
+    else if (opened.starting) opened.stopping = true;
     await opened.starting?.catch(() => {});
   }
-  private exited(opened: Opened, pi: Pi, error?: string) {
+  private exited(opened: Opened, pi: PiRpc, error?: string) {
     if (opened.pi !== pi) return;
     const { state } = opened, why = state.status === 'starting' ? opened.fault ?? error : error;
     opened.pi = undefined; opened.ui.clear();

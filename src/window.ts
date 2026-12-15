@@ -5,6 +5,8 @@ import type { WindowState } from './protocol.ts';
  * it cuts what the agent reads, so the window shows the conversation the agent has. */
 export const current = <M extends { timestamp: number }>({ since }: Pick<WindowState, 'since'>, messages: M[]) =>
   since === undefined ? messages : messages.filter(message => message.timestamp >= since);
+/** A handoff can outlast the run that started it. Count the window only once. */
+export const busy = ({ status, completing }: WindowState) => status === 'starting' || status === 'running' || completing === true;
 /** Whether Complete has something to hand to the main chat: a connected window whose Pi is up, with a conversation that is not
  * handed off yet, nor being handed off. The server refuses Complete by this, and the UI offers it by this. */
 export const canComplete = ({ role, status, completed, completing }: WindowState) => role === 'connected' && (status === 'idle' || status === 'running') && !completed && !completing;

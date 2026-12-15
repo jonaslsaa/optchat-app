@@ -50,13 +50,14 @@ test('a server that is away is tried again one connection at a time, and found o
 });
 
 test('a server that started again numbers its records from one, and the page follows them', async t => {
-  const first = await startServer({ home: directory, cwd: directory, pi, token: 'again' });
+  const first = await startServer({ home: directory, cwd: mkdtempSync(join(directory, 'empty-')), pi, token: 'again' });
   const { app, until } = page(t, 25);
   const answered = (replies: number) => until(state => state.windows[0]?.status === 'idle' && state.logs.work?.entries.filter(entry => entry.kind === 'talk').length === replies);
   await app.start(first.url);
   await until(state => state.windows.length > 0);
   await app.send('work/main', 'hello');
   const before = (await answered(1)).live['work/main'].seq;
+  assert.equal(await app.isFile('work/main', 'profiles/work/config.json'), false);
   await first.close();
   await until(state => state.connection === 'lost');
   // What is asked meanwhile fails quietly: that the server is away is said once, by the connection.
@@ -67,6 +68,7 @@ test('a server that started again numbers its records from one, and the page fol
   t.after(() => second.close());
   await until(state => state.connection === 'open' && state.windows.length > 0);
   await app.send('work/main', 'hello again');
+  assert.equal(await app.isFile('work/main', 'profiles/work/config.json'), true, 'same window ID, different folder');
   const after = await answered(2);
   // The new server's window began at one again; records under the old number were not taken for ones already seen.
   assert.ok(after.live['work/main'].seq <= before, `${after.live['work/main'].seq} after ${before}`);

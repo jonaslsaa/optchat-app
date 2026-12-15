@@ -3,11 +3,14 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { request } from 'node:http';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { WebSocket } from 'ws';
 import { connect } from '../src/client.ts';
 import type { Push, WindowState } from '../src/protocol.ts';
+import { Agents } from '../src/server/agents.ts';
+import { Imports } from '../src/server/imports.ts';
+import { localWork } from '../src/server/lifecycle.ts';
 import { startServer, type ServerOptions } from '../src/server/server.ts';
 import { Windows } from '../src/server/windows.ts';
 import { isMessage, isObject } from '../src/ui/transcript.ts';
@@ -144,9 +147,16 @@ test('a main window closed while its start is still finding its Pi starts none, 
   const { window } = await windows.open({ profile: 'work' });
   const refused = assert.rejects(windows.prompt({ window: window.id, text: 'hello' }), /was closed before it started/);
   await looking();
-  await windows.close({ window: window.id });
-  find();
-  await refused;
+  const work = localWork(windows, new Agents(home), new Imports({ home, app: home, owned: profile => windows.owned(profile) }));
+  try {
+    assert.equal(window.status, 'stopped', 'there is no process yet');
+    assert.equal(await work.working(), 1, 'quitting would still drop the prompt');
+    assert.equal(await work.keepAwake(), true);
+  } finally {
+    const closing = windows.close({ window: window.id });
+    find();
+    await Promise.all([closing, refused]);
+  }
   assert.deepEqual(statuses(window.id), ['stopped']);
   assert.deepEqual(await windows.prompt({ window: window.id, text: 'hello' }), { disposition: 'started' });
 });
@@ -177,11 +187,39 @@ test('a connected window closed before a Pi was spawned for it starts none, not 
   assert.deepEqual(statuses('work/main').slice(0, 3), ['stopped', 'starting', 'idle']);
 });
 
+test('shutdown waits for a start still looking for Pi, and takes no more windows or owners', async t => {
+  const { windows, looking, find, statuses } = held(t);
+  const refused = assert.rejects(windows.owned('work'), /was closed before it started/);
+  await looking();
+  let stopped = false;
+  const closing = windows.shutdown().then(() => { stopped = true; });
+  await setImmediate(); // Drain the shutdown promises without releasing the lookup.
+  const early = stopped;
+  find();
+  await Promise.all([closing, refused]);
+  assert.equal(early, false);
+  await assert.rejects(windows.owned('busy'), /server is closing/);
+  await assert.rejects(windows.open({ profile: 'work', role: 'connected' }), /server is closing/);
+  assert.deepEqual(statuses('busy/main'), []);
+  assert.deepEqual(windows.list().windows.map(w => w.id), ['work/main']);
+});
+
+test('shutdown can stop a silent owner even when a connected window is waiting for it to start', async t => {
+  const { request, status, server } = await setup(t);
+  const { window } = await request('open', { profile: 'mute', role: 'connected' });
+  const refused = assert.rejects(request('prompt', { window: window.id, text: 'hello' }), /closed/);
+  assert.equal((await status('starting')).window.id, 'mute/main');
+  await server.close();
+  await refused;
+});
+
 test('a Pi that never answers its start can still be closed', async t => {
-  const { request, status } = await setup(t);
+  const { request, status, server } = await setup(t);
   const { window } = await request('open', { profile: 'mute' });
   const prompt = assert.rejects(request('prompt', { window: window.id, text: 'hello' }), /Pi exited/);
   await status('starting');
+  assert.equal(await server.working(), 1);
+  assert.equal(await server.keepAwake(), true);
   await request('close', { window: window.id });
   await prompt;
   assert.equal((await request('windows', {})).windows[0].status, 'stopped');
@@ -214,12 +252,15 @@ test('a message sent during a run is queued, and abort hands back what was still
 });
 
 test('a Complete under way is said in the window until its Pi answers, and asked again, by button or typed, it is no error', async t => {
-  const { request } = await setup(t);
+  const { request, server, record } = await setup(t);
   const { window } = await request('open', { profile: 'work', role: 'connected' });
   await request('prompt', { window: window.id, text: 'hello, and hold Complete' });
+  await record('agent_settled');
   const completing = async () => (await request('windows', {})).windows.find(({ id }) => id === window.id)?.completing;
   const first = request('prompt', { window: window.id, text: '/complete' });
   while (!await completing()) await sleep(10);
+  assert.equal(await server.working(), 1);
+  assert.equal(await server.keepAwake(), true);
   assert.deepEqual(await request('complete', { window: window.id }), {});
   assert.deepEqual(await request('prompt', { window: window.id, text: '/complete' }), { disposition: 'handled' });
   // Closed while it waits, the window ends the Complete with no error of its own (the UI test closes one its button began).

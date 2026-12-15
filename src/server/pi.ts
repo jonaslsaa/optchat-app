@@ -3,6 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { Value } from 'typebox/value';
 import { PiRecord } from '../protocol.ts';
 
+export type PiRpc = Pick<Pi, 'request' | 'send' | 'stop'>;
 export interface PiOptions { command: string; args: readonly string[]; cwd: string; env: NodeJS.ProcessEnv }
 export const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 /** Kills a process that was spawned `detached` with everything it started: its process group, or on Windows its process tree. */
@@ -58,7 +59,6 @@ export class Pi {
     });
   }
   private stopping = false;
-  get pid() { return this.child.pid; }
   /** Sends a command and resolves with its response's `data`, or rejects with its error. */
   request(command: PiRecord) {
     return new Promise<unknown>((resolve, reject) => {

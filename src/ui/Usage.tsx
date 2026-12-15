@@ -1,5 +1,5 @@
 import { RefreshCwIcon, XIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import type { Usage } from '../protocol.ts';
 import { Mark } from './Mark.tsx';
 import { Page, Section } from './Settings.tsx';
@@ -39,23 +39,79 @@ function Shares({ rows }: { rows: Rows }) {
     </>
   );
 }
-/** The cost over time: a bar for every stretch from the first spending to now, its parts in the roles' colours. */
+const POPOVER = 'rounded-lg border bg-popover text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]';
+type Bar = ReturnType<typeof chart>['bars'][number];
+/** A bar's figures, as T3 Code's usage chart has them when pointed at: the stretch, what each role cost, and the total. */
+const Tip = ({ bar, ref }: { bar: Bar; ref: Ref<HTMLDivElement> }) => (
+  <div ref={ref} aria-hidden="true" className={cn('pointer-events-none absolute top-0 z-50 min-w-44 px-2.5 py-2 text-xs', POPOVER)}>
+    <div className="mb-1.5 flex justify-between gap-4 text-muted-foreground"><span className="font-medium text-foreground">{bar.span}</span><span className="tabular-nums">{bar.tokens}</span></div>
+    {bar.parts.map(part => (
+      <div key={part.role} className="flex items-center justify-between gap-4 py-px">
+        <span className="flex items-center gap-1.5 text-muted-foreground"><span className={cn('size-2 rounded-xs', part.colour)} />{part.name}</span>
+        <span className="tabular-nums">{part.cost}</span>
+      </div>
+    ))}
+    <div className={cn('flex justify-between gap-4', bar.parts.length && 'mt-1 border-t pt-1')}>
+      <span className="text-muted-foreground">{bar.parts.length ? 'Total' : 'Nothing spent'}</span><span className="font-medium tabular-nums">{bar.cost}</span>
+    </div>
+  </div>
+);
+const GAP = 8;
+/** The cost over time: a bar for every stretch from the first spending to now, its parts in the roles' colours, over a round
+ * scale. A bar pointed at, or reached with the arrow keys (one stop for Tab, as a toolbar is), is lit and says its figures beside it. */
 function Bars({ usage }: { usage: Usage }) {
-  const { bars, peak, ends } = chart(usage);
+  const { bars, peak, ends, lines, axis } = chart(usage);
+  const [hovered, setHovered] = useState<number>(), [focused, setFocused] = useState<number>(), [stop, setStop] = useState<string>();
+  // The bar Tab stops at is kept by when it begins, and is the last (now) until one is reached: other bars come with another period.
+  const found = bars.findIndex(bar => bar.start === stop), current = found < 0 ? bars.length - 1 : found;
+  const shown = [hovered, focused].find(index => index !== undefined && index < bars.length), plot = useRef<HTMLDivElement>(null), tip = useRef<HTMLDivElement>(null);
+  // Beside the bar, after it where there is room and else before it, and never past the chart's edges.
+  useLayoutEffect(() => {
+    const area = plot.current, box = tip.current;
+    if (shown === undefined || !area || !box) return;
+    const width = area.clientWidth, own = box.offsetWidth, after = (shown + 1) / bars.length * width + GAP, before = shown / bars.length * width - GAP - own;
+    box.style.left = `${Math.max(0, Math.min(after + own <= width ? after : before, width - own))}px`;
+  }, [shown, bars.length]);
+  const walk = (event: KeyboardEvent<HTMLDivElement>) => {
+    const to = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: bars.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    const next = Math.max(0, Math.min(to, bars.length - 1));
+    event.currentTarget.querySelectorAll<HTMLElement>('[role=img]')[next]?.focus();
+  };
   return (
     <figure aria-label={`Cost over time, ${ends[0]} to ${ends[1]}: at most ${peak} in one bar`}>
-      <div className="flex h-28 items-end gap-px border-border/70 border-b">
-        {bars.map(bar => (
-          <div key={bar.start} title={bar.title} className="flex h-full min-w-0 flex-1 flex-col justify-end hover:bg-muted/70">
-            {bar.height > 0 && (
-              <div className="flex min-h-px flex-col-reverse overflow-hidden rounded-t-xs" style={{ height: `${bar.height * 100}%` }}>
-                {bar.parts.map(part => <div key={part.role} className={part.colour} style={{ flex: `${part.share} 1 0` }} />)}
+      <div className="flex gap-2">
+        <div aria-hidden="true" className="relative w-10 shrink-0 text-[11px] text-muted-foreground tabular-nums">
+          {[{ at: 0, mark: '$0' }, ...lines].map(line => <span key={line.mark} className="absolute end-0 translate-y-1/2 leading-none" style={{ bottom: `${line.at * 100}%` }}>{line.mark}</span>)}
+        </div>
+        <div ref={plot} className="relative h-36 min-w-0 flex-1" onPointerLeave={() => setHovered(undefined)}>
+          {lines.map(line => <div key={line.mark} aria-hidden="true" className="pointer-events-none absolute inset-x-0 border-border/60 border-t" style={{ bottom: `${line.at * 100}%` }} />)}
+          <div role="group" aria-label="Bars, one for each stretch: arrow keys move between them" onKeyDown={walk} className="relative flex h-full items-end gap-px border-border border-b">
+            {bars.map((bar, index) => (
+              <div key={bar.start} role="img" aria-label={bar.text} tabIndex={index === current ? 0 : -1}
+                onPointerEnter={() => setHovered(index)}
+                // Only a focus the keys gave shows the figures: a click leaves none behind once the pointer moves away.
+                onFocus={event => { setStop(bar.start); if (event.currentTarget.matches(':focus-visible')) setFocused(index); }} onBlur={() => setFocused(undefined)}
+                className={cn('flex h-full min-w-0 flex-1 flex-col justify-end rounded-t-xs outline-none transition-opacity duration-100 focus-visible:ring-2 focus-visible:ring-ring/50', index === shown && 'bg-foreground/6', shown !== undefined && index !== shown && 'opacity-55')}>
+                {bar.height > 0 && (
+                  <div className="flex min-h-px flex-col-reverse overflow-hidden rounded-t-xs" style={{ height: `${bar.height * 100}%` }}>
+                    {bar.parts.map(part => <div key={part.role} className={part.colour} style={{ flex: `${part.share} 1 0` }} />)}
+                  </div>
+                )}
               </div>
-            )}
+            ))}
           </div>
-        ))}
+          {shown !== undefined && <Tip ref={tip} bar={bars[shown]} />}
+        </div>
       </div>
-      <figcaption aria-hidden="true" className="mt-1.5 flex justify-between gap-3 text-muted-foreground text-xs tabular-nums"><span>{ends[0]}</span><span>Tallest: {peak}</span><span>{ends[1]}</span></figcaption>
+      {/* The first bar's label from the chart's left edge, the last's to its right, and the middle one's under its bar. */}
+      <figcaption aria-hidden="true" className="relative ms-12 mt-1.5 h-4 text-muted-foreground text-xs tabular-nums">
+        {axis.map(({ index, label }) => (
+          <span key={index} className={cn('absolute whitespace-nowrap', index === 0 ? 'start-0' : index === bars.length - 1 ? 'end-0' : '-translate-x-1/2')}
+            style={index && index !== bars.length - 1 ? { left: `${(index + 0.5) / bars.length * 100}%` } : undefined}>{label}</span>
+        ))}
+      </figcaption>
     </figure>
   );
 }

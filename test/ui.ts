@@ -24,9 +24,9 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
-for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
+for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
-  if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'arrows', 'unread', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
+  if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'chart', 'arrows', 'unread', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
   seed(profile, TEAM.length, Date.now(), TEAM);
   agents(profile, Date.now());
   // More that ended than the list shows at first.
@@ -374,6 +374,32 @@ test('the usage page closes on Esc and the run goes on, and it reads the ledger 
   await client.request('abort', { window: 'spend/main' });
   client.close();
   await page.getByText('$3.50').first().waitFor({ timeout: 5000 });
+});
+
+test('a bar of the cost over time says its figures when pointed at, and the arrow keys walk the bars from one Tab stop', async () => {
+  const spent = (ago: number, total: number) => JSON.stringify({ date: new Date(Date.now() - ago).toISOString(), role: 'main', model: 'claude-opus-5-5',
+    usage: { input: 10, output: 20, cacheRead: 70, cacheWrite: 0, totalTokens: 100, cost: { input: 0, output: total, cacheRead: 0, cacheWrite: 0, total } } });
+  writeFileSync(join(home, 'profiles', 'chart', 'usage.jsonl'), `${spent(5 * 86_400_000, 2)}\n${spent(60_000, 1)}\n`);
+  const page = await open('chart');
+  await page.getByRole('button', { name: 'Usage' }).click();
+  await page.getByRole('radio', { name: 'Last 7 days' }).check({ force: true });
+  const bars = page.getByRole('group', { name: /^Bars/ }).getByRole('img'), total = page.getByText('Total', { exact: true });
+  await bars.first().hover();
+  await total.waitFor();
+  assert.equal(await page.getByText('$2.00', { exact: true }).count(), 2, 'The tooltip does not say what the first bar cost.');
+  await page.mouse.move(0, 0);
+  await total.waitFor({ state: 'detached' });
+  // One of the bars is in the Tab order, the last; the keys move the focus and the figures with it, and Esc still closes the page.
+  assert.deepEqual(await bars.evaluateAll(all => all.map(bar => bar.getAttribute('tabindex'))), ['-1', '-1', '-1', '-1', '-1', '0']);
+  await bars.last().focus();
+  await page.keyboard.press('Home');
+  assert.match(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''), /: \$2\.00 \(Main chat \$2\.00\)/);
+  await total.waitFor();
+  await page.keyboard.press('ArrowRight');
+  assert.match(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''), /: \$0\.00, 0 tokens$/);
+  await page.getByText('Nothing spent').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Usage' }).waitFor();
 });
 
 test('the Import page opens from the memory view and closes on Esc, and the run goes on', async () => {

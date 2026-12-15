@@ -591,6 +591,17 @@ async function pictures(browser: Browser, control: Client) {
   await shot(await usage('long', { height: 1200 }, 'Last 7 days'), '74-usage-week');
   await shot(await usage('long', { dark: true, height: 1200 }, 'Last 7 days'), '75-usage-week-dark');
   await shot(await usage('long', { width: 420, height: 1300 }, 'Last 7 days'), '76-usage-week-narrow');
+  // A bar of the cost over time pointed at: lit, with its figures beside it (light, dark, and narrow, where it goes before the
+  // bar for want of room), and one reached with the arrow keys.
+  const bar = (page: Page, index: number) => page.getByRole('group', { name: /^Bars/ }).getByRole('img').nth(index);
+  for (const [options, index, name] of [[{ height: 1200 }, 2, '76b-usage-week-bar'], [{ dark: true, height: 1200 }, 2, '76c-usage-week-bar-dark'], [{ width: 420, height: 1300 }, 6, '76d-usage-week-bar-narrow']] as const) {
+    const page = await usage('long', options, 'Last 7 days');
+    await shot(page, name, bar(page, index));
+  }
+  const keyed = await usage('long', { height: 1200 });
+  await bar(keyed, -1).focus();
+  for (const _ of [1, 2, 3, 4]) await keyed.keyboard.press('ArrowLeft');
+  await shot(keyed, '76e-usage-today-bar-keys');
   await shot(await usage('empty'), '77-usage-none');
   // Past a limit and on extra usage, which has to be said plainly (and with a ledger line that cannot be read).
   await shot(await usage('notes', { height: 1400 }, 'All time'), '78-usage-unreadable-line');

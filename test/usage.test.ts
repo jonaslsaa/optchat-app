@@ -48,12 +48,16 @@ test('the bars cover the range from its first spending to now, add up to its tot
   const today = usage(work, 'Today', NOW), drawn = chart(today, 'en-GB', 'UTC');
   assert.deepEqual(today.bars.map(bar => bar.start.slice(11, 16)), ['03:00', '04:00', '05:00', '06:00', '07:00', '08:00', '09:00', '10:00', '11:00', '12:00']);
   assert.deepEqual(today.bars.map(bar => Object.entries(bar.cost).filter(([, spent]) => spent > 0).map(([role]) => role)), [['compactor'], ['subagent'], [], [], ['subagent'], [], [], [], ['main', 'subagent', 'compactor'], []]);
-  assert.deepEqual([drawn.ends, drawn.peak, drawn.bars[8].title, drawn.bars[8].height, drawn.bars[9].height], [['03:00', '12:00'], '$0.80', '11:00 · $0.80 · 503k tokens', 1, 0]);
-  assert.deepEqual(drawn.bars[8].parts.map(part => part.role), ['main', 'subagent', 'compactor']);
+  // Over a round scale, $1 for a tallest of $0.80, with a line at each half dollar; the axis names the first, middle and last bar.
+  assert.deepEqual([drawn.ends, drawn.peak, drawn.lines, drawn.axis.map(tick => tick.label), drawn.bars[8].height.toFixed(2), drawn.bars[9].height], [['03:00', '12:00'], '$0.80', [{ at: 0.5, mark: '$0.50' }, { at: 1, mark: '$1' }], ['03:00', '07:00', '12:00'], '0.80', 0]);
+  // A bar pointed at says the hour it covers, what it cost in all and by role, and its tokens.
+  assert.deepEqual([drawn.bars[8].span, drawn.bars[8].cost, drawn.bars[8].tokens, drawn.bars[8].parts.map(part => `${part.name} ${part.cost}`)], ['11:00–12:00', '$0.80', '503k tokens', ['Main chat $0.31', 'Subagents $0.46', 'Compactor $0.02']]);
+  assert.equal(drawn.bars[9].text, '12:00–13:00: $0.00, 0 tokens');
   // Bars of hours that go past midnight say the day, and longer ones the day alone.
   const nothing = { tokens: 0, cost: { main: 0, subagent: 0, compactor: 0, import: 0 } };
   assert.deepEqual(chart({ step: 'hour', bars: [{ start: '2026-11-16T23:00:00.000Z', ...nothing }, { start: '2026-11-17T00:00:00.000Z', ...nothing }] }, 'en-GB', 'UTC').ends, ['16 Nov, 23:00', '17 Nov, 00:00']);
-  assert.deepEqual(chart(usage(work, 'All time', NOW), 'en-GB', 'UTC').ends, ['27 Oct', '16 Nov']);
+  const all = chart(usage(work, 'All time', NOW), 'en-GB', 'UTC');
+  assert.deepEqual([all.ends, all.bars[0].span, all.lines.map(line => line.mark)], [['27 Oct', '16 Nov'], 'Tue 27 Oct', ['$2', '$4', '$6']]);
   // The night the clocks go back an hour comes twice (here 01:00 to 02:00 in New York, at 05:00 and at 06:00 UTC): the bars go on
   // through both, five minutes each, and an answer in the second is in its own bar, not in the first hour's.
   const night = createProfile(home, 'night'), at = (time: string) => `2026-11-01T${time}:00.000Z`;

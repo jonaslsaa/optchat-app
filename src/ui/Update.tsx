@@ -1,5 +1,6 @@
 import { DownloadIcon, RefreshCwIcon, RotateCwIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { SetupDiagnostics } from './Diagnostics.tsx';
 import { useOverlay } from './keys.ts';
 import { app, type State } from './store.ts';
 import { Button, cn, Spinner } from './ui.tsx';
@@ -35,7 +36,7 @@ const EDGE = 8;
  * Update all where there are two (Pi and pi-optchat first, the app's own last, as it restarts; it stays, held, while they
  * install), and Check for updates. Pi and pi-optchat are updated only when you ask. The icons, the ring and the popover
  * are T3 Code's sidebar update button (MIT, see THIRD_PARTY_NOTICES.md). */
-export function UpdateButton({ state, below = false, className }: { state: State; below?: boolean; className?: string }) {
+export function UpdateButton({ state, below = false, className, onOpen }: { state: State; onOpen?: () => void; below?: boolean; className?: string }) {
   const all = updates(state), { update } = state, text = summary(all), [open, setOpen] = useState(false), [checking, setChecking] = useState(false);
   const box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), popover = useRef<HTMLDivElement>(null);
   // A click on an Update waits for the server's answer, by which the install is under way: a second one meanwhile is not sent.
@@ -86,6 +87,7 @@ export function UpdateButton({ state, below = false, className }: { state: State
                   <p className="flex items-baseline gap-2 text-sm"><span className="font-medium">{line.name}</span><span className="min-w-0 truncate text-muted-foreground text-xs tabular-nums">{line.says}</span></p>
                   {line.percent !== undefined && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-foreground/60 transition-[width] duration-300" style={{ width: `${line.percent}%` }} /></span>}
                   {line.note && <p className={cn('mt-0.5 line-clamp-3 break-words text-xs', line.failed ? 'text-error-foreground' : 'text-muted-foreground')}>{line.note}</p>}
+                  {line.failed && line.name !== 'OptChat' && <SetupDiagnostics onOpen={() => { setOpen(false); onOpen?.(); }} />}
                 </div>
                 {line.busy ? <Spinner className="mt-0.5 text-muted-foreground" /> : <Act line={line} disabled={held} does={does} />}
               </li>

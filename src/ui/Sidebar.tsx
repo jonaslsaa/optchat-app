@@ -89,7 +89,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
         </Fragment>)}
       </ul>
       {/* The update button is at the sidebar's foot: Pi's and pi-optchat's updates, and the app's own where it updates itself. */}
-      <div className="flex shrink-0 px-2.5 pb-2.5"><UpdateButton state={state} /></div>
+      <div className="flex shrink-0 px-2.5 pb-2.5"><UpdateButton state={state} onOpen={onPick} /></div>
     </nav>
   );
 }

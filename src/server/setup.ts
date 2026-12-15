@@ -294,7 +294,7 @@ export class Setup {
     await this.look(true);
     const name = basename(launch.command), shortfall = short(what, (await this.current()).state[what], target);
     const why = missing ? `${launch.command} was not found on this machine.` : code === 0 ? `${name} ran to its end, but ${shortfall}` : `${name} ended with code ${code}: ${failed ?? last}`;
-    this.job = shortfall === undefined ? { what, state: 'done', line: 'Done.' } : { what, state: 'failed', output, line: why.slice(0, 300) };
+    this.job = shortfall === undefined ? { what, state: 'done', line: 'Done.' } : { what, state: 'failed', command: shown(launch, args), output, line: why.slice(0, 300) };
     void this.push();
     return this.job.state === 'done';
   }

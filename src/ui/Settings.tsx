@@ -82,7 +82,7 @@ function Choices({ settings }: { settings: Kept }) {
     </>
   );
 }
-const Needs = ({ state, onMade }: { state: State; onMade?: (profile: string) => void }) => <Section title="Setup" hint="What a chat needs. Pi and pi-optchat do all the work; the app only shows it."><Setup state={state} onMade={onMade} /></Section>;
+const Needs = (props: Parameters<typeof Setup>[0]) => <Section title="Setup" hint="What a chat needs. Pi and pi-optchat do all the work; the app only shows it."><Setup {...props} /></Section>;
 
 /** The page's tabs, each with its icon as in T3 Code's settings: what is the app's, and what is the profile's in front. */
 const TABS = { general: ['General', Settings2Icon], appearance: ['Appearance', PaletteIcon], profile: ['Profile', UserRoundIcon], instructions: ['Instructions', FileTextIcon] } as const;
@@ -98,7 +98,7 @@ export function Settings({ state, onClose, onMade }: { state: State; onClose: ()
   const order = profile === undefined ? ORDER.slice(0, 2) : ORDER, [picked, setPicked] = useState(missing(state) ? 'general' : chosen), tab = order.includes(picked) ? picked : 'general';
   // Read each time the page is opened: a terminal may have changed them since. The models are those the profile's chat can
   // run on, which its Pi lists while it runs.
-  useEffect(() => { if (profile !== undefined) { void app.readConfig(profile); void app.readModels(mainOf(profile)); } }, [profile]);
+  useEffect(() => { if (profile !== undefined) { void app.readImport(profile); void app.readConfig(profile); void app.readModels(mainOf(profile)); } }, [profile]);
   const pick = (next: Tab) => { chosen = next; setPicked(next); };
   // The arrows go from tab to tab, round, and Home and End to the first and the last, as a tab list's do; the tab gone to is
   // shown at once.
@@ -110,8 +110,8 @@ export function Settings({ state, onClose, onMade }: { state: State; onClose: ()
     document.getElementById(`${id}-${next}`)?.focus();
   };
   const pages: Record<Tab, ReactNode> = {
-    general: <>{state.settings && <Choices settings={state.settings} />}<Needs state={state} onMade={onMade} /></>,
-    appearance: state.settings && <Appearance state={state} settings={state.settings} />,
+    general: <>{state.settings && <Choices settings={state.settings} />}<Needs state={state} onMade={onMade} onOpen={onClose} /></>,
+    appearance: state.settings && <Appearance state={state} settings={state.settings} onOpen={onClose} />,
     profile: profile !== undefined && config && <>
       <Section title="Display name" hint="Shown in tabs and menus in this app. Leave blank to show the profile ID.">
         <ProfileName key={profile} profile={profile} kept={givenName(state, profile)} />

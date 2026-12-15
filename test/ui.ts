@@ -24,7 +24,7 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
-for (const name of ['bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
+for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
   if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'arrows', 'unread', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
   seed(profile, TEAM.length, Date.now(), TEAM);
@@ -2884,6 +2884,38 @@ test('a theme is picked in Appearance: a card for light and dark, a round for on
   assert.equal(await art.isVisible(), false);
 });
 
+test('Ask my agent copies or cites the same theme error, keeping Main intact and the fix editable until sent', async () => {
+  const folder = join(home, 'app', 'themes'), file = join(folder, 'Warm light.json');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(file, '{');
+  const page = await open('diagnostics'), box = page.getByRole('textbox', { name: 'Message' });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await box.fill('keep my draft');
+  const settings = page.getByRole('button', { name: 'Settings' });
+  await settings.click();
+  await page.getByRole('tab', { name: 'Appearance' }).click();
+  const card = page.locator('[data-theme="Warm light.json"]');
+  await card.getByRole('button', { name: 'Copy diagnostics' }).click();
+  const snapshot = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(snapshot, /It is not JSON/);
+  assert.ok(snapshot.includes(file));
+  await card.getByRole('button', { name: 'Ask my agent' }).click();
+  await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+  const citation = page.getByRole('list', { name: 'Cited in the message' }).getByRole('listitem');
+  assert.equal(await citation.getAttribute('title'), snapshot);
+  assert.equal(await citation.innerText(), 'Invalid theme: Warm light.json');
+  assert.equal(await box.locator('[data-text]').getAttribute('data-text'), `@"${file}"`);
+  await page.keyboard.type(' Please.');
+  assert.match(await value(box), /Please\.$/);
+  await page.getByRole('button', { name: 'Main chat' }).click();
+  assert.equal(await value(box), 'keep my draft');
+  // Returning to Settings reopens Appearance and checks the file, not the agent's word.
+  writeFileSync(file, JSON.stringify({ version: 1, name: 'Warm light', appearance: 'light', colors: { background: '#f5eedd' } }));
+  await settings.click();
+  await page.getByRole('button', { name: 'Use Warm light', exact: true }).waitFor();
+  await card.waitFor({ state: 'detached' });
+});
+
 /** Waits for what the server does on its own, once the page has asked. */
 async function until(done: () => boolean) {
   for (let tries = 0; tries < 100 && !done(); tries++) await new Promise(resolve => setTimeout(resolve, 20));
@@ -3420,8 +3452,8 @@ test('the update button is always at the sidebar\'s foot, opens what is out of O
   writeFileSync(join(folder, 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic'], optchat: '0.12.8', packages: { 'npm:pi-optchat': installed } }));
   writeFileSync(script.command, `#!/bin/sh\nFAKE_PI_HOME='${folder}' exec '${process.execPath}' '${join(import.meta.dirname, 'fake-pi.ts')}' "$@"\n`);
   chmodSync(script.command, 0o755);
-  let optchat = '0.12.2';
-  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi: script, latest: async what => what === 'pi' ? '1.5.2' : optchat, update: params => { asked.push(params); } });
+  let optchat = '0.12.2', latestPi = '1.5.2';
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi: script, latest: async what => what === 'pi' ? latestPi : optchat, update: params => { asked.push(params); } });
   const visit = async (viewport = WIDE, reducedMotion: 'reduce' | 'no-preference' = 'reduce') => {
     const context = await browser.newContext({ viewport, reducedMotion });
     await context.addInitScript(saved => localStorage.setItem('optchat-app', saved), JSON.stringify({ tabs: ['updated'], profile: 'updated', selected: {} }));
@@ -3544,6 +3576,27 @@ test('the update button is always at the sidebar\'s foot, opens what is out of O
       }
       await moving.context().close();
     }
+    // A failed Pi update, unlike a failed desktop update, can go to the profile's agent.
+    latestPi = '1.6.0';
+    writeFileSync(join(folder, 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic'], stuck: true, packages: { 'npm:pi-optchat': installed } }));
+    const failure = await visit(), dialog = failure.getByRole('dialog', { name: 'Updates' });
+    await failure.getByRole('button', { name: /^Updates/ }).click();
+    await dialog.getByRole('button', { name: 'Check for updates' }).click();
+    await dialog.getByRole('button', { name: 'Update Pi', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Ask my agent' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    const chip = failure.getByRole('list', { name: 'Cited in the message' }).getByRole('listitem');
+    assert.match(await chip.getAttribute('title') ?? '', /pi.sh update self[\s\S]*cannot self-update/);
+    await failure.getByRole('button', { name: 'Settings' }).click();
+    const ask = failure.getByRole('button', { name: 'Ask my agent' });
+    await ask.waitFor();
+    // The same job stays available to copy even if Pi can no longer run a model.
+    writeFileSync(join(folder, 'state.json'), JSON.stringify({ version: '1.5.2', providers: [], packages: { 'npm:pi-optchat': installed } }));
+    await failure.getByRole('button', { name: 'Check again' }).click();
+    await failure.getByText('No model provider is logged in.').waitFor();
+    assert.equal(await ask.count(), 0);
+    assert.equal(await failure.getByRole('button', { name: 'Copy diagnostics' }).innerText(), 'Copy diagnostics');
+    await failure.context().close();
   } finally { await own.close(); }
 });
 

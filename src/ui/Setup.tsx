@@ -1,6 +1,7 @@
 import { CheckIcon, CircleAlertIcon, CircleDashedIcon, CopyIcon, LogInIcon, RefreshCwIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { Params, Setup as SetupState } from '../protocol.ts';
+import { SetupDiagnostics } from './Diagnostics.tsx';
 import { NewProfile } from './Profiles.tsx';
 import { app, profileName, type State } from './store.ts';
 import { Button, cn, Spinner } from './ui.tsx';
@@ -71,7 +72,7 @@ function SignIn({ signingIn }: { signingIn?: Provider }) {
   );
 }
 
-export function Setup({ state, onMade }: { state: State; onMade?: (profile: string) => void }) {
+export function Setup({ state, onMade, onOpen }: { state: State; onOpen?: () => void; onMade?: (profile: string) => void }) {
   const { setup } = state, job = setup?.job, busy = job?.state === 'running';
   const [checking, setChecking] = useState(false);
   const check = () => { setChecking(true); void Promise.all([app.checkSetup(true), app.findProfiles()]).finally(() => setChecking(false)); };
@@ -81,6 +82,7 @@ export function Setup({ state, onMade }: { state: State; onMade?: (profile: stri
     <div role="status" className="mt-1.5 text-xs">
       <p className={cn('flex items-center gap-1.5', job.state === 'failed' ? 'text-error-foreground' : 'text-muted-foreground')}>{busy && <Spinner className="size-3 shrink-0" />}<span className="min-w-0 truncate">{job.line}</span></p>
       {job.output && <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">What it printed</summary><pre className="mt-1 max-h-48 overflow-auto rounded-md border bg-muted/50 p-2 font-mono text-2xs whitespace-pre-wrap">{job.output}</pre></details>}
+      {job.state === 'failed' && <SetupDiagnostics onOpen={onOpen} />}
     </div>
   );
   const pi = setup?.pi, optchat = setup?.optchat, login = setup?.login;

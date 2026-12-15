@@ -467,11 +467,13 @@ export class App {
     if (profile) this.set({ profile, selected: { ...this.state.selected, [profile]: window } });
   }
   /** A new connected window beside the profile's main chat. */
-  async newWindow(profile: string) {
+  async newWindow(profile: string, draft?: string) {
     const opened = await this.ask('open', { profile, role: 'connected' });
     if (!opened) return;
+    if (draft) this.keep(opened.window.id, draft);
     this.put(opened.window);
     this.set({ selected: { ...this.state.selected, [profile]: opened.window.id } });
+    return opened.window;
   }
   /** A profile's agents as its files have them now: those at work, and the newest `limit` of the others; a connected window's
    * own, `under` its conversation. */
@@ -584,6 +586,7 @@ export class App {
   async readImport(profile: string) {
     const status = await this.client?.request('importStatus', { profile }).catch(() => undefined);
     if (status && JSON.stringify(status) !== JSON.stringify(this.state.imports[profile])) this.importing(profile, status);
+    return status;
   }
   /** Starts, pauses, resumes or discards a profile's import, or says why not, in pi-optchat's words. */
   async startImport(profile: string, picked: Params<'importStart'>['picked'], mode: Params<'importStart'>['mode'], model?: ModelChoice) {

@@ -8,6 +8,9 @@ import { test, type TestContext } from 'node:test';
 import { WebSocket } from 'ws';
 import { connect } from '../src/client.ts';
 import type { Push, WindowState } from '../src/protocol.ts';
+import { Agents } from '../src/server/agents.ts';
+import { Imports } from '../src/server/imports.ts';
+import { localWork } from '../src/server/lifecycle.ts';
 import { startServer, type ServerOptions } from '../src/server/server.ts';
 import { Windows } from '../src/server/windows.ts';
 import { isMessage, isObject } from '../src/ui/transcript.ts';
@@ -144,9 +147,16 @@ test('a main window closed while its start is still finding its Pi starts none, 
   const { window } = await windows.open({ profile: 'work' });
   const refused = assert.rejects(windows.prompt({ window: window.id, text: 'hello' }), /was closed before it started/);
   await looking();
-  const closing = windows.close({ window: window.id });
-  find();
-  await Promise.all([closing, refused]);
+  const work = localWork(windows, new Agents(home), new Imports({ home, app: home, owned: profile => windows.owned(profile) }));
+  try {
+    assert.equal(window.status, 'stopped', 'there is no process yet');
+    assert.equal(await work.working(), 1, 'quitting would still drop the prompt');
+    assert.equal(await work.keepAwake(), true);
+  } finally {
+    const closing = windows.close({ window: window.id });
+    find();
+    await Promise.all([closing, refused]);
+  }
   assert.deepEqual(statuses(window.id), ['stopped']);
   assert.deepEqual(await windows.prompt({ window: window.id, text: 'hello' }), { disposition: 'started' });
 });

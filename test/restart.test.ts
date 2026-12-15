@@ -122,6 +122,49 @@ test('an agent at work keeps its Pi from being started again too, while one on t
   assert.equal(await pid(), before);
 });
 
+test('an idle Main writing a background handoff counts as work and defers a restart until delivery', async t => {
+  const { server, directory, pull, request, main, pid, window, idle } = await setup(t, 'handing', '0.12.2');
+  const handoff = (delivered: boolean) => writeRun(directory, { id: 'bbbbbbbb', state: 'interrupted', started: 1000, ended: 2000, connected: true, handoff: { reason: 'owner-stopped', delivered } });
+  handoff(false);
+  assert.equal(await server.working(), 0, 'no owner yet');
+  await request('prompt', { window: main, text: 'hello' });
+  await idle();
+  const before = await pid();
+  assert.equal(await server.working(), 1);
+  assert.equal(await server.keepAwake(), true);
+  pull('0.12.3');
+  await request('setup', { fresh: true });
+  assert.partialDeepStrictEqual(await window(), { status: 'idle', stale: 'pi-optchat 0.12.3' });
+  assert.equal(await pid(), before);
+
+  handoff(true);
+  assert.equal(await server.working(), 0);
+  assert.equal(await server.keepAwake(), false);
+  await request('setup', { fresh: true });
+  assert.notEqual(await pid(), before);
+});
+
+test('a connected window completing a handoff blocks a restart and counts once, even with a pending handoff record', async t => {
+  const { server, directory, pull, request, pid, window } = await setup(t, 'completing', '0.12.2');
+  const { window: { id } } = await request('open', { profile: 'completing', role: 'connected' });
+  const connected = async () => (await request('windows', {})).windows.find(w => w.id === id);
+  await request('prompt', { window: id, text: 'hello, and hold Complete' });
+  while ((await connected())?.status !== 'idle') await sleep(10);
+  const before = await pid(), done = request('complete', { window: id });
+  while (!(await connected())?.completing) await sleep(10);
+  pull('0.12.3');
+  await request('setup', { fresh: true });
+  assert.partialDeepStrictEqual(await window(), { status: 'idle', stale: 'pi-optchat 0.12.3' });
+  assert.equal(await pid(), before);
+  const agent = (await connected())?.agent;
+  assert.ok(agent);
+  writeRun(directory, { id: agent, state: 'completed', connected: true, started: 1000, ended: 2000, handoff: { reason: 'complete' } });
+  assert.equal(await server.working(), 1);
+  await request('close', { window: id });
+  await done;
+  assert.equal(await server.working(), 1, 'the handoff outlives the window');
+});
+
 test('a Pi outside the app on an older pi-optchat is left to you, and Resume says what to do', async t => {
   const { folder, directory, pull, request } = await setup(t, 'terminal', '0.12.1');
   // A Pi in a terminal: started here, not by the server.

@@ -3,8 +3,7 @@ import { loadConfig, profileOwner } from 'pi-optchat/files';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
-import { canComplete } from '../window.ts';
-import { busy } from './lifecycle.ts';
+import { busy, canComplete } from '../window.ts';
 import { chosen, offered } from './models.ts';
 import { Pi, type PiRpc, reason } from './pi.ts';
 import { profileDirectory } from './profiles.ts';
@@ -93,6 +92,16 @@ export class Windows {
   constructor(options: WindowsOptions) { this.options = options; }
 
   list(): Result<'windows'> { return { windows: [...this.windows.values()].map(w => w.state) }; }
+  /** A prompt waiting for Pi discovery is already work, even though the window stays stopped until Pi is spawned.
+   * Only a main Pi we actually started can have agents and an import of ours. */
+  activity() {
+    const active: WindowState[] = [], owners: string[] = [];
+    for (const opened of this.windows.values()) {
+      if (opened.starting || busy(opened.state)) active.push(opened.state);
+      if (opened.pi && isMain(opened)) owners.push(opened.state.profile);
+    }
+    return { active, owners };
+  }
   async open({ profile, role = 'main', cwd }: Params<'open'>): Promise<Result<'open'>> {
     const opened = this.window(profile, role, cwd);
     if (isMain(opened)) await this.look(opened);
@@ -200,8 +209,9 @@ export class Windows {
   }
   /** Keeps the app's Pi on a profile on the Pi and pi-optchat that are installed. One that started on an older one of either (an
    * install or a patch update of Pi here, a pull in a checkout of pi-optchat) is started again if it
-   * has nothing to do: no window of the profile is in a run or starting, and `idle` says nothing else is at work in it (its
-   * agents, an import). A Pi at work is never stopped unasked: it is marked `stale`, and the page offers to start it again. */
+   * has nothing to do: no window of the profile is starting, in a run or completing a handoff, and `idle` says nothing else
+   * is at work in it (its agents, a background handoff, an import). A Pi at work is never stopped unasked: it is marked
+   * `stale`, and the page offers to start it again. */
   async current(profile: string, idle: () => Promise<boolean>) {
     const main = this.windows.get(mainId(profile));
     if (main?.restarting) return main.restarting;
@@ -210,9 +220,7 @@ export class Windows {
     if (!main || !part) return;
     const installed = `${PARTS[part]} ${now[part]}`;
     // At work is looked at last, after what is asked, so nothing can start in between and be stopped by the restart.
-    const idling = await idle();
-    const active = [...this.windows.values()].some(({ state, starting }) => state.profile === profile && (starting !== undefined || busy(state)));
-    if (idling && !active) return this.restart(profile);
+    if (await idle() && !this.activity().active.some(window => window.profile === profile)) return this.restart(profile);
     if (main.state.stale !== installed) { main.state.stale = installed; this.changed(main); }
   }
   /** Stops every Pi and starts no more. Connected windows go first: each hands its conversation to the profile's owner as it

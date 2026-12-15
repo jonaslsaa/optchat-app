@@ -91,6 +91,14 @@ export function naming({ windows, agents, refs }: { windows: readonly WindowStat
 export const agentName = (agents: readonly Agent[] | undefined, id: string) => { const agent = agents?.find(agent => agent.id === id); return agent && named(agent); };
 const PAGE = 200, SAVED = 'optchat-app', DRAFTS = 'optchat-app-drafts', DISMISSED = 'optchat-app-cut-off', SIGN_IN_ASKS = 100;
 export const mainOf = (profile: string) => `${profile}/main`;
+/** A stopped Pi with no error is normal: the first message starts it. No guesses while setup or the import is unknown. */
+export function askProfile({ connection, profile, windows, setup, imports }: State) {
+  if (connection !== 'open' || !profile || imports[profile]?.state !== 'idle') return;
+  if (setup?.pi.state !== 'ok' || setup.optchat.state !== 'ok' || setup.login.state !== 'ok') return;
+  const main = windows.find(window => window.id === mainOf(profile));
+  if (main && !main.error && main.status !== 'closed' && main.outside !== 'unknown') return profile;
+}
+
 /** Where a list of agents is kept: the profile's, or a connected window's own, `under` its conversation (`work/1a2b3c4d`). */
 export const listOf = (profile: string, under?: string) => under === undefined ? profile : `${profile}/${under}`;
 const ordered = (windows: WindowState[]) => windows.toSorted((a, b) => a.profile.localeCompare(b.profile) || Number(b.role === 'main') - Number(a.role === 'main') || a.id.localeCompare(b.id, undefined, { numeric: true }));
@@ -225,7 +233,10 @@ export class App {
     const before = isObject(saved) && Array.isArray(saved.tabs) ? saved.tabs.filter((tab): tab is string => names.includes(tab)) : [];
     const tabs = before.length ? before : names.slice(0, 1);
     const profile = isObject(saved) && typeof saved.profile === 'string' && tabs.includes(saved.profile) ? saved.profile : tabs[0];
-    const selected = isObject(saved) && isObject(saved.selected) ? Object.fromEntries(Object.entries(saved.selected).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {};
+    // A restarted server can reuse a window number. A stale selection would mount the new window on its first push,
+    // before the answer to open lets newWindow put the draft in place.
+    const picks = isObject(saved) && isObject(saved.selected) ? saved.selected : {};
+    const selected = Object.fromEntries(windows.windows.filter(w => picks[w.profile] === w.id).map(w => [w.profile, w.id]));
     // A server that started again numbers its windows' records from one: what was kept of a window it does not have is let go.
     const here = (id: string) => windows.windows.some(window => window.id === id);
     const kept = <T>(by: Record<string, T>) => Object.fromEntries(Object.entries(by).filter(([id]) => here(id)));
@@ -466,12 +477,23 @@ export class App {
     const profile = this.window(window)?.profile;
     if (profile) this.set({ profile, selected: { ...this.state.selected, [profile]: window } });
   }
+  /** An import may have started in a terminal since the draft was offered. Check again before opening it. */
+  async askAgent(draft: string) {
+    const profile = askProfile(this.state);
+    if (!profile) return;
+    const status = await this.ask('importStatus', { profile });
+    if (!status) return;
+    this.importing(profile, status);
+    if (askProfile(this.state) === profile) return this.newWindow(profile, draft);
+  }
   /** A new connected window beside the profile's main chat. */
-  async newWindow(profile: string) {
+  async newWindow(profile: string, draft?: string) {
     const opened = await this.ask('open', { profile, role: 'connected' });
     if (!opened) return;
+    if (draft) this.keep(opened.window.id, draft);
     this.put(opened.window);
     this.set({ selected: { ...this.state.selected, [profile]: opened.window.id } });
+    return opened.window;
   }
   /** A profile's agents as its files have them now: those at work, and the newest `limit` of the others; a connected window's
    * own, `under` its conversation. */
@@ -567,6 +589,7 @@ export class App {
    * memory view read again. */
   private importing(profile: string, status: ImportStatus) {
     const before = this.state.imports[profile];
+    if (JSON.stringify(status) === JSON.stringify(before)) return;
     const finished = before && before.state !== 'idle' && status.state === 'idle' && status.last && Date.parse(status.last.completed) >= Date.parse(before.created) ? status.last : undefined;
     // One that started and ended while the page looked elsewhere changed the memory too, though it is not said as done.
     const ended = status.state === 'idle' ? status.last?.completed : undefined;
@@ -583,7 +606,7 @@ export class App {
   }
   async readImport(profile: string) {
     const status = await this.client?.request('importStatus', { profile }).catch(() => undefined);
-    if (status && JSON.stringify(status) !== JSON.stringify(this.state.imports[profile])) this.importing(profile, status);
+    if (status) this.importing(profile, status);
   }
   /** Starts, pauses, resumes or discards a profile's import, or says why not, in pi-optchat's words. */
   async startImport(profile: string, picked: Params<'importStart'>['picked'], mode: Params<'importStart'>['mode'], model?: ModelChoice) {

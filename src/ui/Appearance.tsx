@@ -1,6 +1,8 @@
 import { FolderOpenIcon, MoonIcon, SunIcon } from 'lucide-react';
 import { useEffect, type CSSProperties } from 'react';
 import type { Settings } from '../protocol.ts';
+import { Diagnostics } from './Diagnostics.tsx';
+import { themeDiagnostic } from './diagnostics.ts';
 import { Section } from './Settings.tsx';
 import { app, type State } from './store.ts';
 import { BUILT_IN } from './theme.ts';
@@ -95,10 +97,11 @@ function Card({ id, name, theme, drawn }: { id?: string; name: string; theme?: T
   );
 }
 /** A file in the folder that is no theme, with why: it is never drawn. */
-const Unreadable = ({ theme }: { theme: Unread }) => (
+const Unreadable = ({ theme, folder, onOpen }: { theme: Unread; folder: string; onOpen: () => void }) => (
   <div data-theme={theme.id} className="flex min-h-[7.25rem] flex-col justify-center gap-1 rounded-xl border border-error/30 bg-error-surface px-3 py-3 text-sm">
     <span className="truncate font-medium text-foreground">{theme.id}</span>
-    <span className="text-error-foreground text-xs">Not a theme. {theme.error}</span>
+    <span className="text-error-foreground text-xs [overflow-wrap:anywhere]">Not a theme. {theme.error}</span>
+    <Diagnostics snapshot={themeDiagnostic(folder, theme)} onOpen={onOpen} />
   </div>
 );
 
@@ -136,7 +139,7 @@ function Reports({ layout }: { layout: Settings['reports'] }) {
   );
 }
 
-export function Appearance({ state, settings }: { state: State; settings: Settings }) {
+export function Appearance({ state, settings, onOpen }: { state: State; settings: Settings; onOpen: () => void }) {
   // Your files are read again each time the tab is shown: one may have been added or changed since.
   useEffect(() => { void app.readThemes(); }, []);
   const all = [...BUILT_IN, ...state.themes?.files ?? []], drawn = (mode: Mode) => chosen(all, settings, mode);
@@ -159,7 +162,7 @@ export function Appearance({ state, settings }: { state: State; settings: Settin
       <Section title="Theme" hint="A click on a card uses it in light and dark, a click on one of its rounds only in that one.">
         <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 12rem), 1fr))' }}>
           <Card name={OWN_NAME} drawn={mode => drawn(mode)?.id} />
-          {all.map(theme => 'name' in theme ? <Card key={theme.id} id={theme.id} name={theme.name} theme={theme} drawn={mode => drawn(mode)?.id} /> : <Unreadable key={theme.id} theme={theme} />)}
+          {all.map(theme => 'name' in theme ? <Card key={theme.id} id={theme.id} name={theme.name} theme={theme} drawn={mode => drawn(mode)?.id} /> : state.themes && <Unreadable key={theme.id} folder={state.themes.folder} theme={theme} onOpen={onOpen} />)}
         </div>
         <div className="mt-3 flex items-center justify-between gap-4 text-sm">
           <span className="text-muted-foreground">Your own themes are <a href="https://github.com/jonaslsaa/optchat-app/blob/main/docs/ui.md#themes" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">theme files</a> (.json) in the themes folder: each shows up here.</span>

@@ -34,11 +34,9 @@ test('an install under way holds its line and Update all, and one that failed sa
   assert.equal(summary(running), 'Updates: updating…');
   const job = { what: 'pi', state: 'failed', line: 'pi ended with code 1: error: pi cannot self-update this installation.' } as const;
   const failed = updates({ setup: { pi, optchat: fine, login, job } });
-  assert.partialDeepStrictEqual(failed, { failed: true, busy: false, lines: [{ failed: true, action: { kind: 'install', what: 'pi', label: 'Update' } }] });
+  assert.partialDeepStrictEqual(failed, { failed: true, busy: false, lines: [{ failed: true, job, action: { kind: 'install', what: 'pi', label: 'Update' } }] });
   // The mark is the failure's, and so is the name: it says what is still there to do as well.
   assert.equal(summary(failed), 'Updates: one failed, 1 available');
-  // Put right another way since (updated in a terminal), it is not said any more.
-  assert.partialDeepStrictEqual(updates({ setup: { pi: fine, optchat: fine, login, job } }), { failed: false, lines: [{ says: '1.6.0 · Up to date' }] });
   // Where Update all stopped is said though there is nothing to click there: the Pi it updated cannot list its packages, or
   // has pi-optchat pinned behind what is out.
   const stopped = { what: 'optchat', state: 'failed', line: 'Pi did not list its packages.' } as const;

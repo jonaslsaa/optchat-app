@@ -15,6 +15,8 @@ export interface Line {
   /** A line under it: how an install goes or why it failed (`failed`), or what you do yourself. */
   note?: string;
   failed?: boolean;
+  /** Only a failed install has a job to ask the agent about. */
+  job?: Setup['job'];
   busy?: boolean;
   /** How far a download has come, in percent. */
   percent?: number;
@@ -46,16 +48,15 @@ function piece(what: What, need: Setup[What], job: Setup['job']): Line {
   if (job?.what !== what || job.state === 'done') return line;
   // Under way, it keeps its action, which waits (`busy`), so Update all still counts it.
   if (job.state === 'running') return { ...line, busy: true, note: job.line };
-  // One that failed is said until it is where it was to be: not once it was put right another way, as in a terminal, but
-  // also when there is no button for it any more (Update all stopped there: the Pi it put there cannot list its packages).
-  return state === 'ok' && !latest ? line : { ...line, failed: true, note: job.line };
+  return { ...line, failed: true, note: job.line, job };
 }
 
 /** Every line, and what the button says of them all: how many can be updated now (`available`), how many Update all does
  * (`all`, with those under way), whether it installs any (`installs`: Pi and pi-optchat, which go first), and whether
  * something is under way (`busy`) or failed. */
 export function updates({ setup, update }: { setup?: Setup; update?: Updating }) {
-  const lines = [...update ? [app(update)] : [], ...setup ? (['pi', 'optchat'] as const).map(what => piece(what, setup[what], setup.job)) : []];
+  const job = setup?.job;
+  const lines = [...update ? [app(update)] : [], ...setup ? (['pi', 'optchat'] as const).map(what => piece(what, setup[what], job)) : []];
   return {
     lines,
     all: lines.filter(line => line.action).length,
@@ -63,7 +64,7 @@ export function updates({ setup, update }: { setup?: Setup; update?: Updating })
     available: lines.filter(line => line.action && !line.busy).length,
     busy: lines.some(line => line.busy),
     failed: lines.some(line => line.failed),
-    installing: setup?.job?.state === 'running',
+    installing: job?.state === 'running',
   };
 }
 export type Updates = ReturnType<typeof updates>;

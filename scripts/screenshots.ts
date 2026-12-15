@@ -1593,6 +1593,31 @@ async function pictures(browser: Browser, control: Client) {
     await shown.getByRole('button', { name: 'Update Pi' }).click();
     await shown.getByText(/cannot self-update this installation/).waitFor();
     await shot(page, '315-updates-failed');
+    // Ask my agent: the same failure in Setup, a broken theme, and the window that opens with a draft, not a sent message.
+    const themeFolder = join(updating, 'app', 'themes');
+    mkdirSync(themeFolder, { recursive: true });
+    writeFileSync(join(themeFolder, 'sunset.json'), JSON.stringify({ version: 1, name: 'Sunset', appearance: 'dark', colors: { background: 'sunset' } }));
+    for (const dark of [false, true]) {
+      const suffix = dark ? '-dark' : '', profile = dark ? 'notes' : 'studio';
+      createProfile(join(updating, 'home'), profile);
+      const ask = await open([profile], { at: outdated.page, width: 920, height: 660, dark: dark || allDark });
+      const button = ask.getByRole('button', { name: 'Ask my agent' });
+      await popover(ask);
+      await button.waitFor();
+      await shot(ask, `335-ask-update${suffix}`);
+      await ask.keyboard.press('Escape');
+      await ask.getByRole('button', { name: 'Settings' }).click();
+      await button.waitFor();
+      await shot(ask, `336-ask-setup${suffix}`);
+      await ask.getByRole('tab', { name: 'Appearance' }).click();
+      await ask.locator('[data-theme="sunset.json"]').waitFor();
+      await ask.getByText('Theme', { exact: true }).evaluate(title => title.scrollIntoView());
+      await shot(ask, `337-ask-theme${suffix}`);
+      await button.click();
+      await ask.getByRole('list', { name: 'Cited in the message' }).waitFor();
+      await shot(ask, `338-ask-draft${suffix}`);
+      await ask.context().close();
+    }
     // A pi-optchat that is a folder of yours is only told of: no button, no mark.
     write({ version: '1.7.0', stuck: false, packages: { '../pi-optchat': optchat } });
     writeFileSync(join(optchat, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));

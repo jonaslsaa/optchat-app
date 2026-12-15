@@ -162,7 +162,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     const added = await Promise.all(taken.map(image)).finally(() => setReading(count => count - 1));
     app.attach(window.id, [...attached(), ...added]);
   };
-  useEffect(() => area.current?.focus(), [window.id]);
+  useEffect(() => area.current?.place(Infinity), [window.id]);
   // An `@` where the caret is lists files, and the list of commands is then shut.
   const mentions = useMentions(window, text, caret, area, root);
   // A message that cites begins with what it cites, which is no command to Pi: a `/` is then a letter, and lists nothing.

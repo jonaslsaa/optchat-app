@@ -299,6 +299,24 @@ test('what is out is only told of, and nothing updates by itself: not a Pi of yo
   assert.equal(JSON.parse(readFileSync(join(optchat, 'package.json'), 'utf8')).version, '0.12.2');
 });
 
+test('a failed update retires once a terminal reaches its target, even when a newer release follows', async t => {
+  let latest = '1.6.0';
+  const pi = { version: '1.5.2', providers: [], packages: {}, stuck: true };
+  const { folder, request } = await setup(t, { latest: async what => what === 'pi' ? latest : undefined }, pi);
+  await request('setup', { fresh: true });
+  assert.deepEqual(await request('install', { what: 'pi', wait: true }), { done: false });
+  assert.equal((await request('setup', { fresh: true })).job?.state, 'failed');
+
+  // A patch arrived while the user was installing 1.6.0 in a terminal. It was not the target of the failed update.
+  latest = '1.6.1';
+  writeFileSync(join(folder, 'state.json'), JSON.stringify({ ...pi, version: '1.6.0' }));
+  assert.equal((await request('setup', { fresh: true })).job, undefined);
+  latest = '1.7.0';
+  const next = await request('setup', { fresh: true });
+  assert.equal(next.pi.latest, latest);
+  assert.equal(next.job, undefined);
+});
+
 test('a newer Pi of yours is told of, Update runs Pi\'s own updater, and nothing is said while what is out cannot be learned', async t => {
   let latest: string | undefined; // Offline: nothing is learned.
   const { folder, ended, heard, request } = await setup(t, { latest: async what => what === 'pi' ? latest : undefined }, { version: '1.5.2', providers: [], packages: {}, latest: '1.6.0', stuck: true });

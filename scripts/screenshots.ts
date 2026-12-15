@@ -1610,6 +1610,7 @@ async function pictures(browser: Browser, control: Client) {
       await button.waitFor();
       await shot(ask, `336-ask-setup${suffix}`);
       await ask.getByRole('tab', { name: 'Appearance' }).click();
+      await ask.locator('[data-theme="sunset.json"]').waitFor();
       await ask.getByText('Theme', { exact: true }).evaluate(title => title.scrollIntoView());
       await shot(ask, `337-ask-theme${suffix}`);
       await button.click();

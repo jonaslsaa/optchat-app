@@ -225,7 +225,10 @@ export class App {
     const before = isObject(saved) && Array.isArray(saved.tabs) ? saved.tabs.filter((tab): tab is string => names.includes(tab)) : [];
     const tabs = before.length ? before : names.slice(0, 1);
     const profile = isObject(saved) && typeof saved.profile === 'string' && tabs.includes(saved.profile) ? saved.profile : tabs[0];
-    const selected = isObject(saved) && isObject(saved.selected) ? Object.fromEntries(Object.entries(saved.selected).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {};
+    // A restarted server can reuse a window number. A stale selection would mount the new window on its first push,
+    // before the answer to open lets newWindow put the draft in place.
+    const picks = isObject(saved) && isObject(saved.selected) ? saved.selected : {};
+    const selected = Object.fromEntries(windows.windows.filter(w => picks[w.profile] === w.id).map(w => [w.profile, w.id]));
     // A server that started again numbers its windows' records from one: what was kept of a window it does not have is let go.
     const here = (id: string) => windows.windows.some(window => window.id === id);
     const kept = <T>(by: Record<string, T>) => Object.fromEntries(Object.entries(by).filter(([id]) => here(id)));
@@ -583,8 +586,9 @@ export class App {
       if (this.state.memory[profile]) void this.readMemory(profile);
     }
   }
-  async readImport(profile: string) {
-    const status = await this.client?.request('importStatus', { profile }).catch(() => undefined);
+  /** Poll quietly, but show the error if a click depends on this answer. */
+  async readImport(profile: string, { report = false } = {}) {
+    const status = report ? await this.ask('importStatus', { profile }) : await this.client?.request('importStatus', { profile }).catch(() => undefined);
     if (status && JSON.stringify(status) !== JSON.stringify(this.state.imports[profile])) this.importing(profile, status);
     return status;
   }

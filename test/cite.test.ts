@@ -92,6 +92,8 @@ test('a citation can carry an optional comment as a sibling tag, multi-line and 
   assert.deepEqual(cited('<cite>one</cite>\n\n<comment>typed body</comment>'), { cites: [{ text: 'one' }], text: '<comment>typed body</comment>' });
   // A chip is called by its comment, else its words, and only one with no words by its place.
   assert.deepEqual([called(cites[0]), called(cites[1]), called(cites[2]), called(whole({ id: 64, n: 2 })), called(whole({ id: 0, n: 8 }, 'how the line begins'))], ['yeah same as T3!\nsecond line', 'check this whole block', 'plain quote', 'Memory 64+2', 'how the line begins']);
+  assert.equal(called(cite('```ts\nconst n = 2;\n```', { id: 42, n: 1 })), '```ts\nconst n = 2;\n```');
+  assert.equal(called({ text: '\n  Pi update failed  \nExit code: 1' }), 'Pi update failed');
   // In the chat a place is shown only where its number says something: a line of several messages, or no words of its own.
   assert.deepEqual([placed(cites[0]), placed(cites[1]), placed(cites[3]), placed(whole({ id: 0, n: 8 }, 'how the line begins')), placed(whole({ id: 7, n: 1 }))], [undefined, { id: 64, n: 2 }, undefined, { id: 0, n: 8 }, { id: 7, n: 1 }]);
 });

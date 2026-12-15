@@ -1,6 +1,7 @@
 import { DownloadIcon, RefreshCwIcon, RotateCwIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { SetupDiagnostics } from './Diagnostics.tsx';
+import { Diagnostics } from './Diagnostics.tsx';
+import { setupDiagnostic } from './diagnostics.ts';
 import { useOverlay } from './keys.ts';
 import { app, type State } from './store.ts';
 import { Button, cn, Spinner } from './ui.tsx';
@@ -87,7 +88,7 @@ export function UpdateButton({ state, below = false, className, onOpen }: { stat
                   <p className="flex items-baseline gap-2 text-sm"><span className="font-medium">{line.name}</span><span className="min-w-0 truncate text-muted-foreground text-xs tabular-nums">{line.says}</span></p>
                   {line.percent !== undefined && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-foreground/60 transition-[width] duration-300" style={{ width: `${line.percent}%` }} /></span>}
                   {line.note && <p className={cn('mt-0.5 line-clamp-3 break-words text-xs', line.failed ? 'text-error-foreground' : 'text-muted-foreground')}>{line.note}</p>}
-                  {line.failed && line.name !== 'OptChat' && <SetupDiagnostics onOpen={() => { setOpen(false); onOpen?.(); }} />}
+                  {line.failed && line.name !== 'OptChat' && state.setup?.job && <Diagnostics snapshot={setupDiagnostic(state.setup, state.setup.job)} onOpen={() => { setOpen(false); onOpen?.(); }} />}
                 </div>
                 {line.busy ? <Spinner className="mt-0.5 text-muted-foreground" /> : <Act line={line} disabled={held} does={does} />}
               </li>

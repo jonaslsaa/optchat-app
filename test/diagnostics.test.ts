@@ -11,6 +11,9 @@ test('only offer a draft where a connected window can run, including before the 
   const state: State = { ...new App().state, connection: 'open', profile: 'work', setup, imports: { work: { state: 'idle' } },
     windows: [{ id: 'work/main', role: 'main', status: 'stopped', profile: 'work', seq: 0, cwd: '/tmp' }] };
   assert.equal(askProfile(state), 'work');
+  const owner = { pid: 42, host: 'localhost', cwd: '/tmp' };
+  assert.equal(askProfile({ ...state, windows: [{ ...state.windows[0], outside: owner }] }), 'work');
+  assert.equal(askProfile({ ...state, windows: [{ ...state.windows[0], outside: 'unknown' }] }), undefined);
   assert.equal(askProfile({ ...state, connection: 'lost' }), undefined);
   assert.equal(askProfile({ ...state, windows: [{ ...state.windows[0], error: 'Pi crashed' }] }), undefined);
   for (const need of ['pi', 'optchat', 'login'] as const) {
@@ -29,6 +32,8 @@ test('the copied error and the citation keep the failed command and real install
     line: 'pi ended with code 1: npm error EACCES', output });
   assert.ok(text.includes('/opt/bin/pi update self') && text.includes(output));
   assert.deepEqual(cited(draft).cites, [{ text }]);
+  const single = setupDiagnostic(setup, { what: 'pi', state: 'failed', line: 'pi ended with code 1: disk full', output: 'disk full' });
+  assert.equal(single.text.match(/disk full/g)?.length, 1);
 });
 
 test('the theme file stays one reference alongside the exact validation error', () => {

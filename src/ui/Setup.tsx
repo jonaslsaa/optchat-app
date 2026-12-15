@@ -1,7 +1,9 @@
 import { CheckIcon, CircleAlertIcon, CircleDashedIcon, CopyIcon, LogInIcon, RefreshCwIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { Params, Setup as SetupState } from '../protocol.ts';
-import { SetupDiagnostics } from './Diagnostics.tsx';
+import { Diagnostics } from './Diagnostics.tsx';
+import { setupDiagnostic } from './diagnostics.ts';
+import { currentJob } from './updates.ts';
 import { NewProfile } from './Profiles.tsx';
 import { app, profileName, type State } from './store.ts';
 import { Button, cn, Spinner } from './ui.tsx';
@@ -73,16 +75,16 @@ function SignIn({ signingIn }: { signingIn?: Provider }) {
 }
 
 export function Setup({ state, onMade, onOpen }: { state: State; onOpen?: () => void; onMade?: (profile: string) => void }) {
-  const { setup } = state, job = setup?.job, busy = job?.state === 'running';
+  const { setup } = state, job = currentJob(setup), busy = job?.state === 'running';
   const [checking, setChecking] = useState(false);
   const check = () => { setChecking(true); void Promise.all([app.checkSetup(true), app.findProfiles()]).finally(() => setChecking(false)); };
   // Only what is the app's to change has a button; the rest says which command does it.
   const install = (what: What, need?: Need) => need?.installable && <Button variant="outline" disabled={busy} onClick={() => void app.install(what)}>{need.state === 'missing' ? 'Install' : 'Update'}</Button>;
-  const progress = (what: What) => job?.what === what && job.state !== 'done' && (
+  const progress = (what: What) => setup && job?.what === what && (
     <div role="status" className="mt-1.5 text-xs">
       <p className={cn('flex items-center gap-1.5', job.state === 'failed' ? 'text-error-foreground' : 'text-muted-foreground')}>{busy && <Spinner className="size-3 shrink-0" />}<span className="min-w-0 truncate">{job.line}</span></p>
       {job.output && <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">What it printed</summary><pre className="mt-1 max-h-48 overflow-auto rounded-md border bg-muted/50 p-2 font-mono text-2xs whitespace-pre-wrap">{job.output}</pre></details>}
-      {job.state === 'failed' && <SetupDiagnostics onOpen={onOpen} />}
+      {job.state === 'failed' && <Diagnostics snapshot={setupDiagnostic(setup, job)} onOpen={onOpen} />}
     </div>
   );
   const pi = setup?.pi, optchat = setup?.optchat, login = setup?.login;

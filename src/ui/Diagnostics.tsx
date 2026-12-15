@@ -1,18 +1,18 @@
 import { MessagesSquareIcon } from 'lucide-react';
 import { useState } from 'react';
-import { askProfile, setupDiagnostic } from './diagnostics.ts';
+import { askProfile, type Snapshot } from './diagnostics.ts';
 import { app, useApp } from './store.ts';
 import { Button, CopyButton } from './ui.tsx';
 
 /** Open a draft, never a prompt. If the window can't open, leave the error and its copy button in reach. */
-export function Diagnostics({ snapshot, onOpen }: { snapshot: { text: string; draft: string }; onOpen?: () => void }) {
+export function Diagnostics({ snapshot, onOpen }: { snapshot: Snapshot; onOpen?: () => void }) {
   const profile = askProfile(useApp()), [opening, setOpening] = useState(false);
   const ask = async () => {
     if (!profile) return;
     setOpening(true);
     try {
       // The user may have started an import in a terminal since this page opened.
-      const status = await app.readImport(profile);
+      const status = await app.readImport(profile, { report: true });
       if (status?.state === 'idle' && askProfile(app.state) === profile && await app.newWindow(profile, snapshot.draft)) onOpen?.();
     } finally { setOpening(false); }
   };
@@ -22,9 +22,4 @@ export function Diagnostics({ snapshot, onOpen }: { snapshot: { text: string; dr
       <CopyButton label="Copy diagnostics" text={snapshot.text}>{!profile && 'Copy diagnostics'}</CopyButton>
     </div>
   );
-}
-
-export function SetupDiagnostics({ onOpen }: { onOpen?: () => void }) {
-  const { setup } = useApp(), job = setup?.job;
-  return setup && job?.state === 'failed' && <Diagnostics snapshot={setupDiagnostic(setup, job)} onOpen={onOpen} />;
 }

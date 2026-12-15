@@ -3454,9 +3454,9 @@ test('the update button is always at the sidebar\'s foot, opens what is out of O
   chmodSync(script.command, 0o755);
   let optchat = '0.12.2', latestPi = '1.5.2';
   const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi: script, latest: async what => what === 'pi' ? latestPi : optchat, update: params => { asked.push(params); } });
-  const visit = async (viewport = WIDE, reducedMotion: 'reduce' | 'no-preference' = 'reduce') => {
+  const visit = async (viewport = WIDE, reducedMotion: 'reduce' | 'no-preference' = 'reduce', selected: Record<string, string> = {}) => {
     const context = await browser.newContext({ viewport, reducedMotion });
-    await context.addInitScript(saved => localStorage.setItem('optchat-app', saved), JSON.stringify({ tabs: ['updated'], profile: 'updated', selected: {} }));
+    await context.addInitScript(saved => localStorage.setItem('optchat-app', saved), JSON.stringify({ tabs: ['updated'], profile: 'updated', selected }));
     const page = await context.newPage();
     await page.goto(own.page);
     await page.getByRole('textbox', { name: 'Message' }).waitFor();
@@ -3579,12 +3579,16 @@ test('the update button is always at the sidebar\'s foot, opens what is out of O
     // A failed Pi update, unlike a failed desktop update, can go to the profile's agent.
     latestPi = '1.6.0';
     writeFileSync(join(folder, 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic'], stuck: true, packages: { 'npm:pi-optchat': installed } }));
-    const failure = await visit(), dialog = failure.getByRole('dialog', { name: 'Updates' });
+    // After a restart, this server's first connected window will reuse the id saved by the previous one.
+    const failure = await visit(WIDE, 'reduce', { updated: 'updated/1' }), dialog = failure.getByRole('dialog', { name: 'Updates' });
+    const picked = () => failure.evaluate(() => JSON.parse(localStorage.getItem('optchat-app')!).selected.updated);
+    assert.notEqual(await picked(), 'updated/1');
     await failure.getByRole('button', { name: /^Updates/ }).click();
     await dialog.getByRole('button', { name: 'Check for updates' }).click();
     await dialog.getByRole('button', { name: 'Update Pi', exact: true }).click();
     await dialog.getByRole('button', { name: 'Ask my agent' }).click();
     await dialog.waitFor({ state: 'detached' });
+    assert.equal(await picked(), 'updated/1');
     const chip = failure.getByRole('list', { name: 'Cited in the message' }).getByRole('listitem');
     assert.match(await chip.getAttribute('title') ?? '', /pi.sh update self[\s\S]*cannot self-update/);
     await failure.getByRole('button', { name: 'Settings' }).click();
@@ -3596,6 +3600,12 @@ test('the update button is always at the sidebar\'s foot, opens what is out of O
     await failure.getByText('No model provider is logged in.').waitFor();
     assert.equal(await ask.count(), 0);
     assert.equal(await failure.getByRole('button', { name: 'Copy diagnostics' }).innerText(), 'Copy diagnostics');
+    // Once the user updates Pi in a terminal, Check again removes both the failure and the diagnostics.
+    writeFileSync(join(folder, 'state.json'), JSON.stringify({ version: latestPi, providers: ['anthropic'], packages: { 'npm:pi-optchat': installed } }));
+    await failure.getByRole('button', { name: 'Check again' }).click();
+    await failure.getByText('No model provider is logged in.').waitFor({ state: 'detached' });
+    assert.equal(await failure.getByText(/cannot self-update/).count(), 0);
+    assert.equal(await failure.getByRole('button', { name: 'Copy diagnostics' }).count(), 0);
     await failure.context().close();
   } finally { await own.close(); }
 });

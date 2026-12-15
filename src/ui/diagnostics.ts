@@ -18,6 +18,8 @@ function diagnostic(problem: string, ...lines: (string | undefined)[]) {
   return { text: snapshot.text, draft: citing([snapshot], prompt) };
 }
 
+export type Snapshot = ReturnType<typeof diagnostic>;
+
 export function setupDiagnostic(setup: Setup, job: NonNullable<Setup['job']>) {
   const name = job.what === 'pi' ? 'Pi' : 'pi-optchat', need = setup[job.what];
   const step = need.state === 'missing' ? 'install' : 'update';

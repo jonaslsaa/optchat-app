@@ -233,7 +233,7 @@ test('the Mac is kept awake while agents work, and let go a little after the las
     const did: string[] = [], state = { working: 0 as number | Error, wanted: true };
     let ids = 0;
     const look = awake({
-      wanted: () => state.wanted, working: async () => { if (state.working instanceof Error) throw state.working; return state.working; },
+      wanted: () => state.wanted, busy: async () => { if (state.working instanceof Error) throw state.working; return state.working > 0; },
       blocker: { start: () => { did.push(`start ${++ids}`); return ids; }, stop: id => { did.push(`stop ${id}`); } },
     });
     const looks = async (times: number) => { for (let i = 0; i < times; i++) await look(); };

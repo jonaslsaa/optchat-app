@@ -233,6 +233,7 @@ export class App {
     const before = isObject(saved) && Array.isArray(saved.tabs) ? saved.tabs.filter((tab): tab is string => names.includes(tab)) : [];
     const tabs = before.length ? before : names.slice(0, 1);
     const profile = isObject(saved) && typeof saved.profile === 'string' && tabs.includes(saved.profile) ? saved.profile : tabs[0];
+    this.files.clear(); // The same window number may now name a different folder.
     // A restarted server can reuse a window number. A stale selection would mount the new window on its first push,
     // before the answer to open lets newWindow put the draft in place.
     const picks = isObject(saved) && isObject(saved.selected) ? saved.selected : {};

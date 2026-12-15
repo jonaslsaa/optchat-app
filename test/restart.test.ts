@@ -36,7 +36,7 @@ async function setup(t: TestContext, profile: string, version: string, source?: 
   const window = async () => (await request('windows', {})).windows.find(window => window.id === main);
   const agent = async () => (await request('agents', { profile })).agents.find(agent => agent.id === 'aaaaaaaa')?.state;
   await request('open', { profile });
-  return { directory, folder, pull, request, main, pid, window, agent, idle };
+  return { server, directory, folder, pull, request, main, pid, window, agent, idle };
 }
 
 test('an idle Pi of the app\'s on an older pi-optchat is started again on the new one, and Resume then works', async t => {
@@ -101,7 +101,7 @@ test('an update of the app\'s own Pi asked for while its chat is at work leaves 
 });
 
 test('an agent at work keeps its Pi from being started again too, while one on the pi-optchat installed is left alone', async t => {
-  const { directory, pull, request, main, pid, window, agent } = await setup(t, 'agents', '0.12.2');
+  const { server, directory, pull, request, main, pid, window, agent, idle } = await setup(t, 'agents', '0.12.2');
   await request('prompt', { window: main, text: 'hello' });
   const before = await pid();
   assert.deepEqual(await request('resumeAgents', { profile: 'agents' }), {});
@@ -112,7 +112,10 @@ test('an agent at work keeps its Pi from being started again too, while one on t
   assert.equal(await pid(), before);
   assert.equal((await window())?.stale, undefined);
 
-  writeRun(directory, { id: 'bbbbbbbb', state: 'paused', started: 3000 });
+  await idle();
+  writeRun(directory, { id: 'aaaaaaaa', state: 'paused', started: 3000 });
+  assert.equal(await server.working(), 0);
+  assert.equal(await server.keepAwake(), false, 'a paused agent does not keep the computer awake but still prevents an automatic restart');
   pull('0.12.3');
   await request('setup', { fresh: true });
   assert.partialDeepStrictEqual(await window(), { status: 'idle', stale: 'pi-optchat 0.12.3' });

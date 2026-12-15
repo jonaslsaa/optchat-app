@@ -2,7 +2,7 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { levels, THINKING } from '../models.ts';
 import { Price, type ModelChoice, type Offered, type Result } from '../protocol.ts';
-import { Pi } from './pi.ts';
+import { Pi, type PiRpc } from './pi.ts';
 import type { Launch } from './setup.ts';
 
 /** Pi's answers to `get_available_models` and `get_state` (its docs: rpc.md), as much of them as the app reads. A model's
@@ -15,14 +15,14 @@ const State = Type.Object({ model: Type.Optional(Type.Object({ provider: Type.St
 
 /** The models a Pi can use: those of the providers it has credentials for, each with the levels it can think at and what
  * it costs. */
-export async function offered(pi: Pi): Promise<Offered[]> {
+export async function offered(pi: PiRpc): Promise<Offered[]> {
   const answer = await pi.request({ type: 'get_available_models' });
   if (!Value.Check(Listed, answer)) throw new Error('Pi\'s list of models is not one this app knows. Update Pi or the app.');
   return answer.models.map(({ provider, id, name, cost, ...model }) => ({ provider, id, name, levels: levels(model),
     ...cost && { cost: { input: cost.input, output: cost.output, cacheRead: cost.cacheRead, cacheWrite: cost.cacheWrite } } }));
 }
 /** What a Pi runs on now, or nothing when it has no model: one with no provider logged in. */
-export async function chosen(pi: Pi): Promise<ModelChoice | undefined> {
+export async function chosen(pi: PiRpc): Promise<ModelChoice | undefined> {
   const state = await pi.request({ type: 'get_state' });
   return Value.Check(State, state) && state.model ? { provider: state.model.provider, model: state.model.id, thinking: state.thinkingLevel } : undefined;
 }

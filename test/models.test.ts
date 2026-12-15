@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { connect } from '../src/client.ts';
 import { clamp, levels } from '../src/models.ts';
 import type { ModelChoice, Offered, Push, WindowState } from '../src/protocol.ts';
+import { chosen, offered } from '../src/server/models.ts';
+import type { PiRpc } from '../src/server/pi.ts';
 import { startServer } from '../src/server/server.ts';
 import { arranged, picked, search } from '../src/ui/models.ts';
 // pi-optchat's own lock, which only Pi takes: here it stands for a Pi in a terminal.
@@ -25,6 +27,15 @@ async function setup(t: { after(run: () => unknown): void }) {
   const running = async (window: string) => { const { model, thinkingLevel } = (await client.request('command', { window, command: { type: 'get_state' } })).data as { model: { id: string }; thinkingLevel: string }; return `${model.id} ${thinkingLevel}`; };
   return { client, windows, running };
 }
+
+test('model discovery needs only Pi RPC and rejects an invalid catalog', async () => {
+  const pi: PiRpc = {
+    request: async ({ type }) => type === 'get_state' ? { model: { provider: 'test', id: 'tiny' }, thinkingLevel: 'off' } : { models: [{ id: 'tiny' }] },
+    send: () => assert.fail(), stop: async () => assert.fail(),
+  };
+  assert.deepEqual(await chosen(pi), { provider: 'test', model: 'tiny', thinking: 'off' });
+  await assert.rejects(offered(pi), /list of models/);
+});
 
 test('the levels a model thinks at, and the one it takes for another, are Pi\'s own', () => {
   // The maps are ones Pi 1.5.2 lists: Claude Opus 5.5, Claude Fable 5, Claude Haiku 4.5 (none), GPT-5 Pro, and a model that does not reason.

@@ -32,6 +32,8 @@ interface Opened extends Projection {
   restarting?: Promise<void>;
   /** A connected window on its way out: it starts no Pi, and leaves the list once its Pi has exited. */
   closed?: boolean;
+  /** An explicit close under way, shared by concurrent callers. */
+  closing?: Promise<void>;
   /** Asked to stop while its start had no Pi yet: that start spawns none. */
   stopping?: boolean;
   /** Who a start under way is for, each as whether it still wants the Pi. A start nobody wants any more spawns none. */
@@ -125,9 +127,14 @@ export class Windows {
       if (opened.settled !== before) this.flush(opened);
     }
   }
-  private async submit(opened: Opened, { text, images }: FollowUp, whenBusy: 'followUp' | 'steer'): Promise<Result<'prompt'>> {
-    await opened.restarting?.catch(() => {}); // For the Pi it is started again as, not the one that is stopping.
+  private async readyForPrompt(opened: Opened) {
+    if (opened.restarting) await opened.restarting.catch(() => {}); // For the Pi it is started again as, not the one that is stopping.
+    if (opened.closed) throw new Error('This window was closed.');
     const pi = await this.started(opened);
+    if (opened.closed || opened.pi !== pi) throw new Error('This window was closed.');
+    return pi;
+  }
+  private async dispatch(opened: Opened, pi: WindowSession, { text, images }: FollowUp, whenBusy: 'followUp' | 'steer'): Promise<Result<'prompt'>> {
     // It would steer the agent while it writes its handoff, and be part of neither conversation.
     if (opened.state.completing) {
       if (text.trim() === '/complete') return { disposition: 'handled' }; // Asked again: the one under way answers for both.
@@ -138,6 +145,9 @@ export class Windows {
     const send = () => pi.request({ type: 'prompt', message: text, ...images?.length && { images }, streamingBehavior: whenBusy });
     // pi-optchat's command, typed as a message, is Complete all the same.
     return answered('prompt', methods.prompt.result, await (text.trim() === '/complete' ? this.handingOff(opened, send, { disposition: 'handled' }) : send()));
+  }
+  private async submit(opened: Opened, message: FollowUp, whenBusy: 'followUp' | 'steer'): Promise<Result<'prompt'>> {
+    return this.dispatch(opened, await this.readyForPrompt(opened), message, whenBusy);
   }
   editQueued({ window, id }: Params<'editQueued'>, client: object) { return this.get(window).followUps.editQueued(id, client); }
   disconnected(client: object) { for (const opened of this.windows.values()) opened.followUps.disconnected(client); }
@@ -166,9 +176,14 @@ export class Windows {
   }
   private async deliver(opened: Opened, id: string, behavior: 'steer' | 'followUp') {
     const before = opened.settled;
+    let pi: WindowSession;
     await opened.followUps.deliver(id, async message => {
-      const answer = await this.submit(opened, message, behavior);
+      const answer = await this.dispatch(opened, pi, message, behavior);
       if (answer.disposition === 'handled') throw new Error('Pi did not start a turn.');
+    }, async () => {
+      pi = await this.readyForPrompt(opened);
+      if (!pi.online) throw new Error('Waiting for reconnect.');
+      if (opened.state.completing) throw new Error('This conversation is being handed to the main chat. Send your message once it is.');
     });
     if (opened.settled !== before) this.flush(opened);
   }
@@ -217,19 +232,22 @@ export class Windows {
   async close({ window }: Params<'close'>): Promise<Result<'close'>> {
     const opened = this.get(window);
     if (!isMain(opened) && opened.followUps.pending) throw new Error('Send or remove the queued messages before closing this window.');
-    if (!isMain(opened)) opened.closed = true;
-    try {
-      if (opened.pi || isMain(opened)) await this.end(opened, 'stop');
-      else if (opened.host.machine !== undefined) {
-        // A local joiner that hasn't started has no Pi. Another host can already have one without us.
-        if (!opened.host.stop) throw new Error(`Cannot confirm that ${window} stopped.`);
-        await opened.host.stop(window.split('/')[1], this.options.grace);
+    await (opened.closing ??= (async () => {
+      if (!isMain(opened)) opened.closed = true;
+      if (opened.starting && !opened.pi) opened.stopping = true;
+      try {
+        if (opened.pi || isMain(opened)) await this.end(opened, 'stop');
+        else if (opened.host.machine !== undefined) {
+          // A local joiner that hasn't started has no Pi. Another host can already have one without us.
+          if (!opened.host.stop) throw new Error(`Cannot confirm that ${window} stopped.`);
+          await opened.host.stop(window.split('/')[1], this.options.grace);
+        }
+      } catch (error) {
+        if (!isMain(opened)) delete opened.closed;
+        throw error;
       }
-    } catch (error) {
-      if (!isMain(opened)) delete opened.closed;
-      throw error;
-    }
-    if (opened.closed && this.windows.delete(window)) { opened.state.status = 'closed'; this.changed(opened); }
+      if (opened.closed && this.windows.delete(window)) { opened.state.status = 'closed'; this.changed(opened); }
+    })().finally(() => { opened.closing = undefined; }));
     return {};
   }
   rename({ window, name }: Params<'rename'>): Result<'rename'> {
@@ -510,14 +528,16 @@ export class Windows {
   private exited(opened: Opened, pi: WindowSession, error?: string) {
     if (opened.pi !== pi) return;
     const { state } = opened, why = state.status === 'starting' ? opened.fault ?? error : error;
+    const completed = state.completed === true;
     opened.pi = undefined; opened.ui.clear(); opened.native = false;
-    opened.followUps.pause('Pi stopped.');
     state.status = 'stopped'; delete state.completionQueued; delete state.completed; delete state.stale;
     if (why) state.error = why;
-    this.changed(opened);
+    if (completed) opened.followUps.conversationCompleted();
+    if (!opened.followUps.pause('Pi stopped.')) this.changed(opened);
   }
   private record(opened: Opened, record: PiRecord, source: 'live' | 'replay') {
     const { state } = opened, change = project(opened, record);
+    if (change.changed) opened.followUps.refresh();
     this.options.push({ push: 'record', window: state.id, seq: state.seq, record });
     const { dialog, settled } = change;
     if (dialog) setTimeout(() => {

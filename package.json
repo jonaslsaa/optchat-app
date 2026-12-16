@@ -17,6 +17,7 @@
     "server": "node src/server/main.ts",
     "check": "tsc --noEmit && tsc --noEmit -p src/ui",
     "test": "node --test --test-timeout=60000 test/*.test.ts",
+    "test:fuzz": "node --test test/fuzz.ts",
     "test:live": "node --test test/live.ts",
     "test:ui": "node --test --test-timeout=120000 test/ui.ts",
     "screenshots": "node scripts/screenshots.ts",

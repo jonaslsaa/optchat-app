@@ -49,12 +49,17 @@ import(require('node:url').pathToFileURL(file).href);
 `;
 
 const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
-export function sshArgs({ host, user, port, node }: Target, body: Buffer, marker: string) {
+export const remotePath = (path: string) => path.startsWith('~/') ? `"$HOME"/${quote(path.slice(2))}` : quote(path);
+export const destination = ({ host, user, port }: Target) => [...user ? ['-l', user] : [], ...port ? ['-p', String(port)] : [], '--', host];
+export function batch(target: Target, command: string) {
+  return ['-T', '-o', 'BatchMode=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-o', 'ClearAllForwardings=yes',
+    '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10', ...destination(target), command];
+}
+export function sshArgs(target: Target, body: Buffer, marker: string) {
   const hash = createHash('sha256').update(body).digest('hex');
   // A login shell such as tcsh cannot carry a multiline single-quoted argument.
   const run = `eval(Buffer.from("${Buffer.from(install).toString('base64')}","base64").toString())`;
-  const command = `exec ${quote(node || 'node')} -e ${quote(run)} ${hash} ${body.length} ${marker}`;
-  return ['-T', '-o', 'BatchMode=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-o', 'ClearAllForwardings=yes',
-    '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10',
-    ...user ? ['-l', user] : [], ...port ? ['-p', String(port)] : [], '--', host, command];
+  // No shell profile changes. A private Node must work on the next non-interactive SSH connection too.
+  const node = target.node ? remotePath(target.node) : `/bin/sh -c 'PATH="$HOME/.optchat-remote/node/bin:$PATH"; exec node "$@"' sh`;
+  return batch(target, `exec ${node} -e ${quote(run)} ${hash} ${body.length} ${marker}`);
 }

@@ -6,6 +6,7 @@ import { reason } from '../pi.ts';
 import { profileDirectory } from '../profiles.ts';
 import { workspaceKey } from './machines.ts';
 import { Replica } from './replica.ts';
+import { checkMachine } from './onboarding.ts';
 import { Transport } from './transport.ts';
 
 type Destination = { machine: Machine; identity: string; ssh: Transport };
@@ -22,6 +23,8 @@ const announce = (socket: Socket, frame: Announcement, done?: () => void) => soc
 export class Remote {
   private readonly options: Options;
   private readonly destinations = new Map<string, Destination>();
+  private readonly closing = new AbortController();
+  private readonly checking = new Set<string>();
   private readonly catalogs = new Map<string, Catalog>();
   constructor(options: Options) { this.options = options; }
   configure(homeId: string, machines: Machine[]) {
@@ -80,9 +83,29 @@ export class Remote {
     const destination = this.destinations.get(machine);
     return !destination?.machine.profiles.includes(profile) || destination.ssh.status.status === 'offline';
   }
+  /** A check never grants a profile access. For a machine without profiles, connect only for this check. */
+  async check(machine: Machine, terminal: boolean, plan?: string) {
+    const { id } = machine;
+    if (this.checking.has(id)) throw new Error('Already checking this machine.');
+    this.checking.add(id);
+    const active = this.destinations.get(id)?.ssh;
+    const ssh = active ?? new Transport(machine, `check:${id}`, this.options.transport);
+    const stop = () => ssh.disconnect();
+    this.closing.signal.addEventListener('abort', stop);
+    try {
+      const result = await checkMachine(machine, ssh, terminal, this.closing.signal, plan, this.options.transport?.launch);
+      if (active && result.status === 'ready') for (const catalog of this.catalogs.values()) catalog.online(ssh, true);
+      return result;
+    } finally {
+      this.checking.delete(id);
+      this.closing.signal.removeEventListener('abort', stop);
+      if (!active) stop();
+    }
+  }
   /** Called as soon as Pi owns the profile, before the first prompt, and on a change of owner. */
   announce(profile: string) { return this.catalogs.get(profile)?.start(); }
   close() {
+    this.closing.abort();
     for (const catalog of this.catalogs.values()) catalog.close();
     for (const { ssh } of this.destinations.values()) ssh.disconnect();
     this.catalogs.clear(); this.destinations.clear();
@@ -152,8 +175,8 @@ class Catalog {
     const link = this.link(machine);
     if (kind === 'connect') link?.request(); else link?.busy(kind === 'busy', useMemory);
   }
-  online(ssh: Transport) {
-    for (const link of this.links.values()) if (link.destination.ssh === ssh) link.online();
+  online(ssh: Transport, checked = false) {
+    for (const link of this.links.values()) if (link.destination.ssh === ssh) link.online(checked);
   }
   close() {
     clearTimeout(this.retry);
@@ -194,7 +217,9 @@ class Link {
     else { this.release?.(); this.release = undefined; }
   }
   request() { this.wanted = true; this.online(); }
-  online() {
+  online(checked = false) {
+    // An explicit successful check lifts the cooldown after a rejected login or failed setup.
+    if (checked) { clearTimeout(this.retry); this.retry = undefined; this.failure = undefined; this.delay = 1000; }
     const { ssh } = this.destination;
     if (!this.wanted || this.opening || this.socket || this.retry || (ssh.status.status === 'offline' && ssh.status.retry)) return;
     this.opening = true;

@@ -58,6 +58,7 @@ function accountFor(t: TestContext, home: string, idleMs = 300) {
   mkdirSync(join(account, 'project'));
   writeFileSync(pi, `#!${process.execPath}
     const fs = require('node:fs'), path = require('node:path');
+    if (process.argv[2] === '--offline') return console.log('provider model context');
     if (process.argv[2] === '--version') return console.log('1.6.0');
     if (process.argv[2] === 'list') return console.log(path.dirname(${JSON.stringify(plugin)}));
     require('node:assert/strict').deepEqual(process.argv.slice(2,6), ['--mode','rpc','--no-session','--optchat-worker']);
@@ -106,6 +107,26 @@ for (const failure of ['SSH login', 'worker setup']) test(`failed ${failure} wai
   work.send('lab');
   await until(() => !!work.replies.length);
   assert.equal(bridges.length, 2);
+});
+
+test('a successful manual check lifts the SSH cooldown without starting a worker', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { account, remote, lab, bridges, errors } = accountFor(t, home);
+  const deny = join(account, 'deny');
+  writeFileSync(deny, '');
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await until(() => !!work.machines.length);
+  work.send('lab');
+  await until(() => !!errors.length);
+  const failure = await remote.check(lab, false);
+  assert.equal(failure.command, 'ssh -- lab');
+  unlinkSync(deny);
+  const checked = await remote.check(lab, false);
+  assert.equal(checked.status, 'ready', checked.message);
+  assert.equal(work.attempts.length, 0);
+  work.send('lab');
+  await until(() => !!work.replies.length);
+  assert.equal(bridges.length, 3, 'reused the successful check');
 });
 
 test('destination lookup respects each profile’s current access without starting SSH', () => {

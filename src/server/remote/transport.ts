@@ -2,8 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { helper, sshArgs, type Target } from './bootstrap.ts';
-import { Mux, VERSION, type Control, type WorkerSpec } from './mux.ts';
-import type { Probe } from './probe.ts';
+import { Mux, VERSION, type Control, type Request, type WorkerSpec } from './mux.ts';
+import type { Check, Checked, Probe } from './probe.ts';
 
 type State = { status: 'disconnected' | 'connecting' } | { status: 'online'; boot: string }
   | { status: 'offline'; reason: string; retry: boolean };
@@ -129,7 +129,7 @@ class Connection {
   private tick() {
     this.heartbeat = setTimeout(() => {
       this.timeout = setTimeout(() => this.close('Remote heartbeat timed out'), this.options.timeoutMs ?? 15_000);
-      this.request('ping').then(() => { clearTimeout(this.timeout); if (this.done) this.tick(); }, () => this.close('Remote heartbeat failed'));
+      this.request({ op: 'ping' }).then(() => { clearTimeout(this.timeout); if (this.done) this.tick(); }, () => this.close('Remote heartbeat failed'));
     }, this.options.heartbeatMs ?? 15_000);
   }
 
@@ -150,12 +150,11 @@ class Connection {
     if (this.done) this.idle = setTimeout(() => this.close(), this.options.idleMs ?? 120_000);
   }
 
-  private request(op: 'ping' | 'probe' | WorkerSpec) {
+  private request(request: Request) {
     if (!this.done) return Promise.reject(new Error('SSH disconnected'));
     const id = ++this.next, call = Promise.withResolvers<unknown>();
     this.pending.set(id, call);
-    this.mux!.send(typeof op === 'string' ? { type: 'req', id, op, pi: op === 'probe' ? this.pi : undefined }
-      : { type: 'req', id, op: 'worker', worker: { ...op, pi: this.pi } });
+    this.mux!.send({ type: 'req', id, ...request });
     return call.promise;
   }
   private response({ id, value, error }: Extract<Control, { type: 'res' }>) {
@@ -163,9 +162,10 @@ class Connection {
     this.pending.delete(id);
     if (error) call?.reject(new Error(error)); else call?.resolve(value);
   }
-  ping() { return this.request('ping').finally(this.hold()); }
-  probe() { return this.request('probe').finally(this.hold()) as Promise<Probe>; }
-  ensure(worker: WorkerSpec) { return this.request(worker).finally(this.hold()); }
+  ping() { return this.request({ op: 'ping' }).finally(this.hold()); }
+  check(spec: Check) { return this.request({ op: 'check', check: { ...spec, pi: this.pi } }).finally(this.hold()) as Promise<Checked>; }
+  probe() { return this.request({ op: 'probe', pi: this.pi }).finally(this.hold()) as Promise<Probe>; }
+  ensure(worker: WorkerSpec) { return this.request({ op: 'worker', worker: { ...worker, pi: this.pi } }).finally(this.hold()); }
   open(stream: Duplex, kind: Parameters<Mux['open']>[1]) {
     if (!this.done) throw new Error('SSH disconnected');
     this.mux!.open(stream, kind);

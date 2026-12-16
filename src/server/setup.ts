@@ -99,7 +99,7 @@ const where = (command: string) => command.includes(sep) ? resolve(command)
 /** A word as a shell reads it, whole and as it is: in single quotes when it has more in it than a plain path does. */
 const word = (text: string) => /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 /** A command as a line for a terminal. */
-const shown = ({ command, args }: Launch, more: readonly string[] = []) => [command, ...args, ...more].map(word).join(' ');
+export const shown = ({ command, args }: Launch, more: readonly string[] = []) => [command, ...args, ...more].map(word).join(' ');
 
 /** Runs a command to its end, without a terminal: in its own session it cannot ask one a question, and is killed with what it
  * started when its time is up, or when `signal` says so. `missing`: there is no such command. `output` is everything it
@@ -312,13 +312,15 @@ export class Setup {
    * and Pi: the app reads none of it. */
   async signIn(params: Params<'signIn'>) {
     if (!Value.Check(methods.signIn.params, params)) throw new Error('Not a provider the app signs in to.');
-    const { opener, app } = this.options, pi = await this.launch();
-    // A file for each provider, so that a second sign-in started meanwhile cannot change what the first terminal runs.
-    const file = join(app, `sign-in-${params.provider}.command`);
-    if (!opener) throw new Error(`The app cannot open a terminal on this system. Run this in one: ${shown(pi, ['auth', 'login', params.provider])}`);
-    // The Pi in the terminal keeps its files where the app's Pi does, should that not be the usual place.
     const folder = process.env.PI_CODING_AGENT_DIR;
-    const lines = ['#!/bin/sh', ...folder ? [`export PI_CODING_AGENT_DIR=${word(folder)}`] : [], shown(pi, ['auth', 'login', params.provider]), 'echo', `echo 'You can close this window and go back to OptChat.'`];
+    return this.openTerminal(params.provider, shown(await this.launch(), ['auth', 'login', params.provider]), folder);
+  }
+  /** Open a fixed sign-in command assembled on the server. Only a local Pi inherits our Pi folder. */
+  async openTerminal(name: string, command: string, folder?: string) {
+    const { opener, app } = this.options;
+    const file = join(app, `sign-in-${name}.command`);
+    if (!opener) throw new Error(`The app cannot open a terminal on this system. Run this in one: ${command}`);
+    const lines = ['#!/bin/sh', ...folder ? [`export PI_CODING_AGENT_DIR=${word(folder)}`] : [], command, 'echo', `echo 'You can close this window and go back to OptChat.'`];
     mkdirSync(app, { recursive: true });
     rmSync(file, { force: true }); // Written anew, so that it is this server's file with this mode, whatever was there.
     writeFileSync(file, `${lines.join('\n')}\n`, { mode: 0o700, flag: 'wx' });

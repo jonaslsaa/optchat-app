@@ -27,10 +27,12 @@ export async function packages(piPath?: string) {
   const [version, list] = await Promise.all([ask(path, ['--version']), ask(path, ['list', '--no-approve'])]);
   const pi = { path, version };
   if (!version || list === undefined) return { pi: { ...pi, error: !version ? 'Pi did not report its version.' : 'Pi did not list its packages.' } };
-  for (const folder of list.split('\n').map(s => s.trim()).filter(isAbsolute)) {
+  const lines = list.split('\n').map(s => s.trim());
+  for (const [i, folder] of lines.entries()) {
+    if (!isAbsolute(folder)) continue;
     try {
       const pkg: { name?: unknown; version?: unknown } = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
-      if (pkg.name === 'pi-optchat' && typeof pkg.version === 'string') return { pi, optchat: { path: folder, version: pkg.version } };
+      if (pkg.name === 'pi-optchat' && typeof pkg.version === 'string') return { pi, optchat: { path: folder, version: pkg.version }, updatable: lines[i - 1] === 'npm:pi-optchat' };
     } catch { /* Not an installed package. */ }
   }
   return { pi };
@@ -63,3 +65,50 @@ export async function probe(piPath?: string) {
   return { home: homedir(), hostname: hostname(), node: { path: process.execPath, version: process.versions.node }, ...installed, systemd: linux };
 }
 export type Probe = Awaited<ReturnType<typeof probe>>;
+
+export type Check = { protocol: number; cwd?: string; pi?: string; install?: 'all' | 'plugin' | 'update' };
+export type Checked = { node: string; pi?: string; optchat?: string; need?: Check['install']; login?: boolean };
+
+async function install(command: string, args: string[]) {
+  const job = run(command, args, { timeout: 180_000 });
+  job.child.stdin?.end(); // Never prompt on the daemon's stdin.
+  try { await job; }
+  catch (error) {
+    const { killed, code } = error as { killed?: boolean; code?: string };
+    if (code === 'ENOENT') throw new Error(`${command} was not found. Install it alongside Node.js and check again.`);
+    throw new Error(`${command} ${args[0]} ${killed ? 'timed out' : 'failed'}. Check the connection to npm and permissions on this account, then try again.`);
+  }
+}
+
+/** Run in the daemon: check the same package, protocol and account as a worker. Pi alone reads its credentials.
+ * Never forward Pi's model list, the installer output, or the shell environment to the client. */
+export async function check(spec: Check): Promise<Checked> {
+  const { pi, optchat, updatable } = await packages(spec.pi);
+  const versions = { node: process.versions.node, pi: pi?.version, optchat: optchat?.version };
+  if (spec.cwd) {
+    const path = resolve(homedir(), spec.cwd === '~' ? '' : spec.cwd.replace(/^~\//, ''));
+    if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`The folder ${path} does not exist. Choose another folder.`);
+  }
+  if (pi && 'error' in pi) throw new Error(`${pi.error} Check ${pi.path} on the machine.`);
+  if (!pi) {
+    if (spec.pi) throw new Error(`Pi not found at ${spec.pi}. Check the Pi path or leave it blank to install Pi.`);
+    if (spec.install !== 'all') return { ...versions, need: 'all' };
+    await install('npm', ['install', '--prefix', join(homedir(), '.optchat-remote/pi'), '--ignore-scripts', '--no-audit', '--no-fund', '@earendil-works/pi-coding-agent@latest']);
+    return check({ ...spec, install: 'plugin' });
+  }
+  if (!optchat) {
+    if (spec.install !== 'all' && spec.install !== 'plugin') return { ...versions, need: 'plugin' };
+    await install(pi.path, ['install', 'npm:pi-optchat']);
+    return check({ ...spec, install: undefined });
+  }
+  try { await workerSocket(optchat, homedir(), spec.protocol); } catch (error) {
+    if (!updatable) throw new Error(`Update your pinned or local pi-optchat ${optchat.version} on the machine. ${String(error)}`);
+    if (spec.install !== 'update') return { ...versions, need: 'update' };
+    await install(pi.path, ['update', 'npm:pi-optchat']);
+    return check({ ...spec, install: undefined });
+  }
+  const models = await ask(pi.path, ['--offline', '--no-extensions', '--list-models']);
+  if (models?.includes('No models available')) return { ...versions, login: true };
+  if (!models?.match(/^provider\s+model\s+/m)) throw new Error('Pi could not list its models. Try pi --list-models on the machine.');
+  return versions;
+}

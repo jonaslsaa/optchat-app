@@ -143,6 +143,13 @@ export type Machine = Static<typeof Machine>;
 const MachineProfile = Type.Object({ id: MachineId, profile: Type.String() });
 const MachineMemory = Type.Object({ state: Type.Enum(['idle', 'syncing', 'complete', 'offline', 'failed', 'deleted']), error: Type.Optional(Type.String()) });
 const Machines = Type.Object({ machines: Type.Array(Machine) });
+/** A setup check is a snapshot, not a connection indicator. Only an explicit install may echo the plan. */
+const MachineCheck = Type.Object({
+  status: Type.Enum(['ready', 'install', 'login', 'error']), message: Type.String(), plan: Type.Optional(Type.String()),
+  command: Type.Optional(Type.String()), terminal: Type.Optional(Type.Boolean()),
+  node: Type.Optional(Type.String()), pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()),
+});
+export type MachineCheck = Static<typeof MachineCheck>;
 
 /** One thing the app needs before it can run a chat. `ok`: there and new enough. `missing`: not there. `old`: there, and too
  * old. `unknown`: could not be told (Pi itself is missing, or did not answer). `message` says what is wrong and what to do in
@@ -471,6 +478,9 @@ export const methods = {
   /** Last observed sync state; reading it never wakes SSH. Delete removes just the offline copy until next use. */
   machineMemory: method(MachineProfile, MachineMemory),
   deleteMachineMemory: method(MachineProfile, MachineMemory),
+  checkMachine: method(Type.Object({ id: MachineId }), MachineCheck),
+  installMachine: method(Type.Object({ id: MachineId, plan: Type.String({ minLength: 1 }) }), MachineCheck),
+  signInMachine: method(Type.Object({ id: MachineId, provider: Type.Optional(Account) }), none),
   addMachine: method(Machine, Machines),
   /** Replace the destination by id. Omitting profiles keeps them only if host, user and port are unchanged. */
   updateMachine: method(Type.Object({ ...destination, profiles: Type.Optional(OptIns) }, { additionalProperties: false }), Machines),

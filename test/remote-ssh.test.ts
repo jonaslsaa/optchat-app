@@ -641,3 +641,47 @@ test('history entries spanning many mux credits stream intact and cancel without
   await assert.rejects(pending);
   assert.equal(await (await ssh.connect()).ping(), 'pong');
 });
+
+test('daemon caches packages and workerSocket across worker starts and invalidates on package changes or check', async t => {
+  const { home, bin, plugin, root, machine } = account(t), key = 'abcdef0123456789';
+  const dist = join(plugin, 'dist');
+  mkdirSync(dist);
+  writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.15.0', type: 'module', exports: { './files': './dist/files.js' } }));
+  writeFileSync(join(dist, 'files.js'), `export const REMOTE_PROTOCOL = 2; export const profileSocket = dir => dir + '/remote.sock';`);
+  const callsLog = join(home, 'pi-calls.log');
+  writeFileSync(join(bin, 'pi'), `#!/bin/sh
+echo "$*" >> "${callsLog}"
+case "$1" in
+  --version) echo 1.10.0 ;;
+  list) echo "User packages:"; echo "  npm:pi-optchat"; echo "    ${plugin}"; if [ -f "${home}/added" ]; then echo "  npm:example"; echo "    ${bin}"; fi ;;
+  install) : > "${home}/added" ;;
+  remove|update) exit 0 ;;
+  --offline) echo "provider model context" ;;
+esac
+`, { mode: 0o700 });
+  mkdirSync(join(root, key), { recursive: true });
+  const worker = createServer(socket => socket.destroy()).listen(join(root, key, 'remote.sock'));
+  t.after(() => { worker.close(); });
+  await once(worker, 'listening');
+
+  const link = await machine().connect();
+  await link.ensure({ key, protocol: 2 });
+  const firstCalls = readFileSync(callsLog, 'utf8').trim().split('\n');
+  assert.equal(firstCalls.filter(line => line === '--version').length, 1);
+
+  // Second ensure hits the daemon cache without spawning pi again.
+  await link.ensure({ key, protocol: 2 });
+  assert.equal(readFileSync(callsLog, 'utf8').trim().split('\n').filter(line => line === '--version').length, 1);
+
+  // Package mutation invalidates the cache, so the next ensure re-probes.
+  await link.packages({ action: 'install', source: 'npm:example' });
+  await link.ensure({ key, protocol: 2 });
+  assert.equal(readFileSync(callsLog, 'utf8').trim().split('\n').filter(line => line === '--version').length, 2);
+
+  // Check also runs fresh and repopulates the cache for subsequent ensures.
+  await link.check({ protocol: 2 });
+  const afterCheck = readFileSync(callsLog, 'utf8').trim().split('\n').filter(line => line === '--version').length;
+  assert.equal(afterCheck, 3);
+  await link.ensure({ key, protocol: 2 });
+  assert.equal(readFileSync(callsLog, 'utf8').trim().split('\n').filter(line => line === '--version').length, 3);
+});

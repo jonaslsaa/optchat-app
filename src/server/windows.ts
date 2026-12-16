@@ -8,7 +8,7 @@ import { Value } from 'typebox/value';
 import { methods, type FollowUp, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
 import { busy, canComplete, command, dialogTimeout } from '../window.ts';
 import { FollowUps, queueDirectory, recovered, remoteWindowId, type SavedQueue } from './follow-ups.ts';
-import { chosen, offered } from './models.ts';
+import { chosen, chosenFrom, offered } from './models.ts';
 import { type PiRpc, reason } from './pi.ts';
 import { profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT, older } from './setup.ts';
@@ -579,6 +579,7 @@ export class Windows {
       }
       if (state.status === 'idle') this.flush(opened);
     };
+    let snapshotModel: ModelChoice | undefined, snapshotModelKnown = false;
     const pi: WindowSession = prepared.start({
       offline: () => {
         if (opened.pi !== pi || state.offline) return;
@@ -592,7 +593,12 @@ export class Windows {
       },
       snapshot: view => {
         if (opened.pi !== pi) return;
+        snapshotModel = view.state.model;
+        snapshotModelKnown = view.modelKnown === true;
         restore(opened, view);
+        if (!opened.starting && view.modelKnown !== undefined) {
+          if (view.state.model) state.model = view.state.model; else delete state.model;
+        }
         opened.followUps.refresh(view.failed ? 'The last run failed.' : undefined);
         const cancelled = state.completionQueued && state.status !== 'running';
         if (cancelled) delete state.completionQueued;
@@ -625,14 +631,17 @@ export class Windows {
     try {
       // Pi answers once its extensions have started the session, so by now pi-optchat has the profile or has said why not.
       // Without its profile it takes every prompt and answers nothing, so such a Pi is stopped, not left looking idle.
-      await pi.request({ type: 'get_state' });
+      // A remote host runs get_state inside the daemon before sending the initial snapshot, avoiding an extra SSH round trip.
+      const initial = pi.wake
+        ? (await pi.wake(), snapshotModelKnown ? { known: true, model: snapshotModel } : { known: false })
+        : { known: true, model: chosenFrom(await pi.request({ type: 'get_state' })) };
       attached();
       if (!opens(opened)) throw new Error(opened.fault ?? `pi-optchat did not open the profile. Is pi-optchat ${MINIMUM_OPTCHAT} or newer installed in this Pi? (pi install npm:pi-optchat)`);
       if (!joins) await this.options.announce?.(state.profile);
       attached();
       // The model picked before it ran. A Pi that cannot take it does not start, and says why; the pick is kept, so that the
       // next message does not go to another model unasked.
-      await this.choose(opened, pi, opened.pick);
+      await this.choose(opened, pi, opened.pick, initial);
       attached();
       opened.pick = undefined;
     } catch (error) {
@@ -659,12 +668,21 @@ export class Windows {
   }
   /** Gives a Pi the model `wanted`, if any, and takes its word for what it then runs on. Pi's `set_model` picks a thinking
    * level of its own for the model, so the level is set after it. */
-  private async choose({ state }: Opened, pi: Pick<PiRpc, 'request'>, wanted?: ModelChoice) {
-    if (wanted) {
-      await pi.request({ type: 'set_model', provider: wanted.provider, modelId: wanted.model });
+  private async choose(opened: Opened, pi: Pick<PiRpc, 'request'>, wanted?: ModelChoice, current?: { known: boolean; model?: ModelChoice }) {
+    const { state } = opened, known = current?.known ? current.model : undefined;
+    if (wanted && (isMain(opened) || !current?.known || !same(wanted, known))) {
+      if (!current?.known || !known || known.provider !== wanted.provider || known.model !== wanted.model) {
+        await pi.request({ type: 'set_model', provider: wanted.provider, modelId: wanted.model });
+      }
       await pi.request({ type: 'set_thinking_level', level: wanted.thinking });
+      current = undefined;
     }
-    state.model = await chosen(pi) ?? state.model;
+    if (current?.known) {
+      if (current.model) state.model = current.model; else delete state.model;
+    } else {
+      const model = await chosen(pi);
+      if (model) state.model = model; else delete state.model;
+    }
   }
   /** Ends this attachment, including one still starting: it need not answer first. */
   private async end(opened: Opened, action: 'stop' | 'detach') {

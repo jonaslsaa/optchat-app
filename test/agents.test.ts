@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, unlinkSync } from 'node:fs';
+import { appendFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { connect } from '../src/client.ts';
@@ -206,4 +206,76 @@ test('the agents a close or crash of their Pi cut off are found in every profile
   const unlock = await lockProfile(crashed, describeOwner({ profile: 'crashed', pid: 4242, host: 'a-terminal', cwd: '/somewhere' }));
   t.after(() => unlock().catch(() => {}));
   assert.deepEqual(await client.request('cutOff', {}), { profiles: [] });
+});
+
+test('AgentSessions tails appended bytes across partial lines and resets cleanly when a session file shrinks or is replaced', async t => {
+  const home = temporaryHome(), directory = createProfile(home, 'tail'), id = 'tail1234';
+  const server = await startServer({ home, cwd: home, pi }), client = await connect(server.url);
+  t.after(async () => { client.close(); await server.close(); });
+  const first = Buffer.from('first-picture'), second = Buffer.from('second-picture');
+  writeRun(directory, { id, state: 'running', started: 1, task: 'Tail task' }, [user('long view', 1)]);
+  const file = join(directory, 'runs', `${id}.jsonl`);
+  assert.deepEqual((await client.request('agent', { profile: 'tail', id })).messages, [{ role: 'user', content: 'Tail task', timestamp: 1 }]);
+
+  // Partial JSON line with no LF yet, then completed together with a toolResult carrying a picture.
+  const part = JSON.stringify({ type: 'message', message: calls(2, 'snap') });
+  appendFileSync(file, part.slice(0, 20));
+  assert.deepEqual(await client.request('agent', { profile: 'tail', id, after: 1 }), { total: 1, messages: [] });
+  appendFileSync(file, part.slice(20) + '\n' + JSON.stringify({ type: 'message', message: result('snap', 3, [{ type: 'image', data: first.toString('base64'), mimeType: 'image/png' }]) }) + '\n');
+  const appended = await client.request('agent', { profile: 'tail', id, after: 1 });
+  assert.equal(appended.total, 3);
+  assert.deepEqual(appended.messages[1], result('snap', 3, [{ type: 'image', ref: `${id}/0` }]));
+  const token = new URL(server.page).hash.slice(1);
+  const img = (index: number) => fetch(new URL(`/images/tail/${id}/${index}?token=${token}`, server.page));
+  assert.deepEqual(Buffer.from(await (await img(0)).arrayBuffer()), first);
+
+  // Truncating/rewriting the session file resets cached messages and image offsets.
+  writeFileSync(file, [
+    JSON.stringify({ type: 'message', message: user('view 2', 10) }),
+    JSON.stringify({ type: 'message', message: result('snap', 11, [{ type: 'image', data: second.toString('base64'), mimeType: 'image/webp' }]) }),
+  ].join('\n') + '\n');
+  const reset = await client.request('agent', { profile: 'tail', id });
+  assert.equal(reset.total, 2);
+  assert.deepEqual(Buffer.from(await (await img(0)).arrayBuffer()), second);
+
+  // Same-inode in-place rewrite that grows larger than the previous size must also reset, never retaining old messages.
+  const before = statSync(file);
+  const third = Buffer.from('third-picture-after-growing-rewrite');
+  const header = JSON.stringify({ type: 'session', version: 3, id, cwd: '/workspace/project/with/a/long/identical/prefix' });
+  writeFileSync(file, [
+    header,
+    JSON.stringify({ type: 'message', message: user('view 3 with a much longer rewritten first line to exceed previous size', 20) }),
+    JSON.stringify({ type: 'message', message: { role: 'assistant', content: 'Rewritten reply ' + 'z'.repeat(200), timestamp: 21 } }),
+    JSON.stringify({ type: 'message', message: result('snap', 22, [{ type: 'image', data: third.toString('base64'), mimeType: 'image/png' }]) }),
+  ].join('\n') + '\n');
+  const after = statSync(file);
+  assert.equal(after.ino, before.ino);
+  assert.ok(after.size > before.size);
+  const rewritten = await client.request('agent', { profile: 'tail', id });
+  assert.equal(rewritten.total, 3);
+  assert.equal((rewritten.messages[1] as { content: string }).content.startsWith('Rewritten reply '), true);
+  assert.deepEqual(Buffer.from(await (await img(0)).arrayBuffer()), third);
+
+  // Same-inode growing rewrite keeping the exact same >64-byte header prefix (catches tail-anchor mismatch).
+  const beforeTail = statSync(file);
+  const fourth = Buffer.from('fourth-picture-same-header-prefix');
+  writeFileSync(file, [
+    header,
+    JSON.stringify({ type: 'message', message: user('view 4 same prefix', 30) }),
+    JSON.stringify({ type: 'message', message: { role: 'assistant', content: 'Updated reply ' + 'w'.repeat(400), timestamp: 31 } }),
+    JSON.stringify({ type: 'message', message: result('snap', 32, [{ type: 'image', data: fourth.toString('base64'), mimeType: 'image/png' }]) }),
+  ].join('\n') + '\n');
+  const afterTail = statSync(file);
+  assert.equal(afterTail.ino, beforeTail.ino);
+  assert.ok(afterTail.size > beforeTail.size);
+  const rewrittenTail = await client.request('agent', { profile: 'tail', id });
+  assert.equal(rewrittenTail.total, 3);
+  assert.equal((rewrittenTail.messages[1] as { content: string }).content.startsWith('Updated reply '), true);
+  assert.deepEqual(Buffer.from(await (await img(0)).arrayBuffer()), fourth);
+
+  // Metadata updates and deletions are immediately visible in the list.
+  writeRun(directory, { id, state: 'completed', started: 1, ended: 20, task: 'Tail task', report: 'Finished.' });
+  assert.partialDeepStrictEqual((await client.request('agents', { profile: 'tail' })).agents, [{ id, state: 'completed', headline: 'Finished.' }]);
+  unlinkSync(join(directory, 'runs', `${id}.optchat.json`));
+  assert.deepEqual((await client.request('agents', { profile: 'tail' })).agents, []);
 });

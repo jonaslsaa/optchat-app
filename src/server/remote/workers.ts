@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { WorkerSpec } from './mux.ts';
-import { packages, workerSocket } from './probe.ts';
+import { invalidateProbeCache, packages, workerSocket } from './probe.ts';
 
 async function listening(path: string) {
   const socket = connect(path);
@@ -78,6 +78,7 @@ export class Workers {
     } catch (error) {
       child.stdin.end();
       if (!failure) child.kill();
+      invalidateProbeCache();
       throw error;
     }
   }

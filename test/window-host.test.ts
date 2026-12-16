@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import type { PiRecord, Push } from '../src/protocol.ts';
 import type { WindowEvents, WindowHost } from '../src/server/window-host.ts';
 import { Pi } from '../src/server/pi.ts';
+import { WindowService } from '../src/server/remote/window-service.ts';
+import { WindowWire, type FromPi, type ToPi } from '../src/server/remote/window-wire.ts';
 import { windowTool } from '../src/server/window-tools.ts';
 import { Windows } from '../src/server/windows.ts';
 import { createProfile, temporaryHome } from './support.ts';
@@ -268,4 +271,160 @@ test('a late get_state after close cannot send the prompt that started the attac
   answer.resolve();
   await Promise.all([refused, closing]);
   assert.deepEqual(actions, ['stop']);
+});
+
+test('remote start reuses snapshot model via wake without redundant get_state/set_model RPCs, and handles model-less and older snapshots', async () => {
+  const startWith = async (opts: { snapshotModel?: { provider: string; model: string; thinking: 'low' | 'medium' | 'high' }; modelKnown?: boolean; pick?: { provider: string; model: string; thinking: 'low' | 'medium' | 'high' } }) => {
+    const home = temporaryHome();
+    createProfile(home, 'work');
+    const calls: string[] = [];
+    let events!: WindowEvents;
+    const windows = new Windows({ home, app: home, grace: 2000, cwd: () => home, versions: async () => ({}),
+      push: () => {}, pi: async () => assert.fail('local pi'), catalog: async () => ({ models: [] }) });
+    const host: WindowHost = {
+      machine: 'lab', directory: () => '/remote', catalog: async () => ({ models: [] }),
+      async title() { return 'Remote'; },
+      async prepare() {
+        return {
+          start(cb) {
+            events = cb;
+            let online = false;
+            return {
+              get online() { return online; },
+              async wake() {
+                if (online) return;
+                events.snapshot({
+                  state: { id: 'work/lab-1', profile: 'work', role: 'connected', cwd: '/remote', status: 'idle', seq: 1, ...opts.snapshotModel && { model: opts.snapshotModel } },
+                  ui: [['status optchat.role', role('abc')]],
+                  records: [],
+                  dropped: 0,
+                  ...opts.modelKnown !== undefined && { modelKnown: opts.modelKnown },
+                });
+                online = true;
+                events.synced();
+              },
+              async request(command) {
+                calls.push(String(command.type));
+                if (command.type === 'get_state') return { model: { provider: opts.pick?.provider ?? 'openai', id: opts.pick?.model ?? 'gpt-6' }, thinkingLevel: opts.pick?.thinking ?? 'medium' };
+                return { disposition: 'started' };
+              },
+              send() {},
+              async stop() { events.exited(); },
+              async detach() {},
+            };
+          },
+        };
+      },
+    };
+    const { window: state } = await windows.open({ profile: 'work', role: 'connected' }, { host, key: 'lab-1' });
+    if (opts.pick) await windows.setModel({ window: state.id, model: opts.pick });
+    await windows.prompt({ window: state.id, text: 'hello' });
+    return { windows, state, calls, events };
+  };
+
+  const preset = { provider: 'openai', model: 'gpt-6', thinking: 'medium' as const };
+  // Default start: 0 get_state / set_model / set_thinking_level RPCs before prompt.
+  const first = await startWith({ snapshotModel: preset, modelKnown: true });
+  assert.deepEqual({ calls: first.calls, model: first.state.model }, { calls: ['prompt'], model: preset });
+  // Reconnect snapshot with modelKnown: false (e.g. after cycle_model) or modelKnown: true with no model clears stale model.
+  first.events.snapshot({ state: { id: 'work/lab-1', profile: 'work', role: 'connected', cwd: '/remote', status: 'idle', seq: 2 }, ui: [['status optchat.role', role('abc')]], records: [], dropped: 0, modelKnown: false });
+  assert.equal(first.state.model, undefined);
+  first.events.snapshot({ state: { id: 'work/lab-1', profile: 'work', role: 'connected', cwd: '/remote', status: 'idle', seq: 3, model: preset }, ui: [['status optchat.role', role('abc')]], records: [], dropped: 0, modelKnown: true });
+  assert.deepEqual(first.state.model, preset);
+  first.events.snapshot({ state: { id: 'work/lab-1', profile: 'work', role: 'connected', cwd: '/remote', status: 'idle', seq: 4 }, ui: [['status optchat.role', role('abc')]], records: [], dropped: 0, modelKnown: true });
+  assert.equal(first.state.model, undefined);
+  await first.windows.shutdown();
+
+  // Pick matching snapshot model: still 0 setup RPCs before prompt.
+  const samePick = await startWith({ snapshotModel: preset, modelKnown: true, pick: preset });
+  assert.deepEqual({ calls: samePick.calls, model: samePick.state.model }, { calls: ['prompt'], model: preset });
+  await samePick.windows.shutdown();
+
+  // Pick changing only thinking level: skips set_model.
+  const thinkingOnly = await startWith({ snapshotModel: preset, modelKnown: true, pick: { ...preset, thinking: 'high' } });
+  assert.deepEqual({ calls: thinkingOnly.calls, model: thinkingOnly.state.model }, { calls: ['set_thinking_level', 'get_state', 'prompt'], model: { ...preset, thinking: 'high' } });
+  await thinkingOnly.windows.shutdown();
+
+  // Older daemon omitting modelKnown: falls back to a single get_state (still skips the first redundant one).
+  const legacy = await startWith({});
+  assert.deepEqual({ calls: legacy.calls, model: legacy.state.model }, { calls: ['get_state', 'prompt'], model: preset });
+  await legacy.windows.shutdown();
+});
+
+test('WindowService invalidates cached model on cycle_model/cycle_thinking_level and clears it on model-less get_state', async t => {
+  const root = temporaryHome(), key = '0123456789abcdef', window = 'w-11111111-1111-1111-1111-111111111111';
+  const piScript = join(root, 'stub-pi');
+  writeFileSync(piScript, `#!${process.execPath}
+const readline = require('node:readline');
+let model = { provider: 'openai', id: 'gpt-6' }, thinkingLevel = 'medium';
+console.log(JSON.stringify({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'optchat.role', statusText: JSON.stringify({ profile: 'work', id: 'abc' }) }));
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const req = JSON.parse(line);
+  if (req.type === 'cycle_model') { model = { provider: 'anthropic', id: 'claude' }; }
+  else if (req.type === 'cycle_thinking_level') { thinkingLevel = 'high'; }
+  else if (req.type === 'clear_model') { model = undefined; }
+  const data = req.type === 'get_state' ? { ...(model ? { model } : {}), thinkingLevel } : {};
+  console.log(JSON.stringify({ type: 'response', id: req.id, command: req.type, success: true, data }));
+});
+`, { mode: 0o700 });
+  const service = new WindowService();
+  const attach = () => {
+    const snap = Promise.withResolvers<Extract<FromPi, { snapshot: unknown }>['snapshot']>();
+    const replies = new Map<number, PromiseWithResolvers<unknown>>();
+    const client = new WindowWire<FromPi, ToPi>(frame => {
+      if ('snapshot' in frame) snap.resolve(frame.snapshot);
+      else if ('id' in frame) {
+        const p = replies.get(frame.id); replies.delete(frame.id);
+        if (frame.error) p?.reject(new Error(frame.error)); else p?.resolve(frame.data);
+      }
+    });
+    const server = service.open(root, { kind: 'window', key, window, action: 'attach', profile: 'work', cwd: root, pi: piScript, prompt: 'test' }, () => {});
+    client.pipe(server).pipe(client);
+    let nextId = 1;
+    const req = (command: PiRecord) => {
+      const id = nextId++, p = Promise.withResolvers<unknown>();
+      replies.set(id, p);
+      client.send({ id, command });
+      return p.promise;
+    };
+    return { snap: snap.promise, req, close: () => { client.destroy(); server.destroy(); } };
+  };
+  t.after(() => { service.open(root, { kind: 'window', key, window, action: 'stop', grace: 500 }, () => {}); });
+
+  const c1 = attach();
+  const s1 = await c1.snap;
+  assert.equal(s1.modelKnown, true);
+  assert.deepEqual(s1.state.model, { provider: 'openai', model: 'gpt-6', thinking: 'medium' });
+
+  // cycle_model invalidates the cached model until get_state refreshes it.
+  await c1.req({ type: 'cycle_model' });
+  c1.close();
+  const c2 = attach();
+  const s2 = await c2.snap;
+  assert.equal(s2.modelKnown, false);
+  assert.equal(s2.state.model, undefined);
+
+  // get_state repopulates the cached model; cycle_thinking_level invalidates it again.
+  await c2.req({ type: 'get_state' });
+  c2.close();
+  const c3 = attach();
+  const s3 = await c3.snap;
+  assert.equal(s3.modelKnown, true);
+  assert.deepEqual(s3.state.model, { provider: 'anthropic', model: 'claude', thinking: 'medium' });
+  await c3.req({ type: 'cycle_thinking_level' });
+  c3.close();
+  const c4 = attach();
+  const s4 = await c4.snap;
+  assert.equal(s4.modelKnown, false);
+  assert.equal(s4.state.model, undefined);
+
+  // A model-less get_state marks modelKnown: true and clears state.model.
+  await c4.req({ type: 'clear_model' });
+  await c4.req({ type: 'get_state' });
+  c4.close();
+  const c5 = attach();
+  const s5 = await c5.snap;
+  assert.equal(s5.modelKnown, true);
+  assert.equal(s5.state.model, undefined);
+  c5.close();
 });

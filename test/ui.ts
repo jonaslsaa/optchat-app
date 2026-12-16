@@ -1330,11 +1330,15 @@ test('Esc in the panel beside the chat is the panel\'s: back from an agent to th
 test('an offline agent keeps its draft but takes no actions, and can be resumed after reconnect', async () => {
   const page = await open('remote-agent'), actions: string[] = [];
   const run: Agent = { id: 'abcdabcd', machine: 'lab', state: 'running', started: Date.now(), task: 'Check the build', model: 'm', doing: [] };
+  let agentReads = 0, chatReads = 0;
+  let pushConnections = (_state: 'disconnected' | 'offline' | 'online') => {};
   await page.routeWebSocket('**/*', socket => {
     const server = socket.connectToServer();
+    pushConnections = state => socket.send(JSON.stringify({ push: 'connections', connections: { lab: state } }));
     socket.onMessage(frame => {
       const { id, method }: { id: number; method: Method } = JSON.parse(String(frame));
-      if (method === 'agents') return socket.send(JSON.stringify({ id, result: { agents: [run], more: 0 } }));
+      if (method === 'agents') { agentReads++; return socket.send(JSON.stringify({ id, result: { agents: [run], more: 0 } })); }
+      if (method === 'agent') { chatReads++; return socket.send(JSON.stringify({ id, result: { total: 0, messages: [] } })); }
       if (method === 'tellAgent' || method === 'interruptAgent' || method === 'stopAgent') {
         actions.push(method);
         return socket.send(JSON.stringify({ id, result: { resumed: true } }));
@@ -1360,15 +1364,30 @@ test('an offline agent keeps its draft but takes no actions, and can be resumed 
   await settles(() => box.isEnabled(), 5000);
   assert.equal(await box.inputValue(), 'Run the tests too');
   assert.ok(await panel(page).getByRole('button', { name: 'Interrupt' }).isEnabled());
-  // No working agents remain to keep the list polling. A finished remote chat still needs to see reconnects.
-  run.state = 'completed'; run.ended = Date.now(); run.offline = true;
+  // Once finished, 2 s polling stops; sleep/disconnect refreshes only the list (never waking a sleeping transport via chat read),
+  // while an actual reconnect to online refreshes both list and chat and re-enables Resume.
+  run.state = 'completed'; run.ended = Date.now(); run.offline = false;
   await page.clock.fastForward(2100);
   const resume = panel(page).getByRole('button', { name: 'Send', exact: true });
   await resume.waitFor({ timeout: 5000 });
-  assert.ok(await resume.isDisabled());
+  assert.ok(await resume.isEnabled());
+  const readsWhenFinished = agentReads, chatsWhenFinished = chatReads;
+  await page.clock.fastForward(10_000);
+  assert.equal(agentReads, readsWhenFinished, 'finished remote agents do not poll every 2 s');
+  assert.equal(chatReads, chatsWhenFinished);
+  // Idle sleep (disconnected) and disconnect (offline) refresh the list only, not the chat.
+  pushConnections('disconnected');
+  await settles(async () => agentReads > readsWhenFinished, 5000);
+  assert.equal(chatReads, chatsWhenFinished, 'idle sleep must not refetch remote chat');
+  run.offline = true;
+  pushConnections('offline');
+  await settles(() => resume.isDisabled(), 5000);
+  assert.equal(chatReads, chatsWhenFinished, 'offline transition must not refetch remote chat');
+  // Actual reconnect to online refreshes both list and chat.
   run.offline = false;
-  await page.clock.fastForward(2100);
+  pushConnections('online');
   await settles(() => resume.isEnabled(), 5000);
+  await settles(async () => chatReads > chatsWhenFinished, 5000);
   assert.deepEqual(actions, []);
   await resume.click();
   await settles(async () => await box.inputValue() === '', 3000);

@@ -2,12 +2,13 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { generateWindowTitle } from 'pi-optchat/files';
 import type { PiRecord } from '../../protocol.ts';
-import { catalog } from '../models.ts';
+import { catalog, chosenFrom } from '../models.ts';
 import { Pi, reason } from '../pi.ts';
 import { opens, project, type Projection } from '../window-records.ts';
 import { WindowWire, type FromPi, type ToPi, type WindowChannel } from './window-wire.ts';
 
 type Wire = WindowWire<ToPi, FromPi>;
+const MODEL_COMMANDS = new Set(['set_model', 'set_thinking_level', 'cycle_model', 'cycle_thinking_level']);
 const path = (name: string) => resolve(homedir(), name === '~' ? '' : name.replace(/^~\//, ''));
 const command = (pi?: string) => pi?.includes('/') ? path(pi) : pi || 'pi';
 
@@ -44,6 +45,7 @@ class Hosted {
   readonly pi: Pi;
   private wire?: Wire;
   private ready = false;
+  private modelKnown = false;
   private readonly view: Projection;
   private readonly deadlines = new Map<string, number>();
   constructor(dir: string, { window, cwd, profile, pi, prompt }: Extract<WindowChannel, { action: 'attach' }>, exited: () => void) {
@@ -53,15 +55,21 @@ class Hosted {
       this.wire?.send({ exited: true, error: this.view.fault ?? error }); exited();
     });
     // A Pi that couldn't join must not sit accepting prompts without a profile.
-    void this.pi.request({ type: 'get_state' }).then(() => {
+    void this.pi.request({ type: 'get_state' }).then(state => {
       if (!opens(this.view)) {
         this.view.fault ??= 'Pi did not open the remote workspace.';
         void this.pi.stop(2000);
       } else {
+        this.applyState(state);
         this.ready = true;
         if (this.wire) this.snapshot(this.wire);
       }
     }, () => void this.pi.stop(2000));
+  }
+  private applyState(state: unknown) {
+    const model = chosenFrom(state);
+    if (model) this.view.state.model = model; else delete this.view.state.model;
+    this.modelKnown = true;
   }
   private record(record: PiRecord) {
     const { dialog } = project(this.view, record);
@@ -85,7 +93,7 @@ class Hosted {
       const deadline = this.deadlines.get(key);
       ui.push([key, deadline ? { ...record, timeout: Math.max(1, deadline - Date.now()) } : record]);
     }
-    wire.send({ snapshot: { ...this.view, ui } });
+    wire.send({ snapshot: { ...this.view, ui, modelKnown: this.modelKnown } });
   }
   receive(wire: Wire, { command, id }: ToPi) {
     if (this.wire !== wire) return;
@@ -99,7 +107,14 @@ class Hosted {
     }
     const complete = command.type === 'prompt' && typeof command.message === 'string' && command.message.trim() === '/complete';
     if (complete) this.view.state.completing = true;
-    void this.pi.request(command).then(data => wire.send({ id, data }), error => wire.send({ id, error: reason(error) })).finally(() => {
+    if (typeof command.type === 'string' && MODEL_COMMANDS.has(command.type)) {
+      this.modelKnown = false;
+      delete this.view.state.model;
+    }
+    void this.pi.request(command).then(data => {
+      if (command.type === 'get_state') this.applyState(data);
+      wire.send({ id, data });
+    }, error => wire.send({ id, error: reason(error) })).finally(() => {
       if (complete) { delete this.view.state.completing; this.wire?.send({ completing: false }); }
     });
   }

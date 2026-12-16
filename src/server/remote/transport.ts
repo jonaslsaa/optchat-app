@@ -165,7 +165,7 @@ class Connection {
     };
   }
   private sleep() {
-    if (this.done) this.idle = setTimeout(() => this.close(), this.options.idleMs ?? 120_000);
+    if (this.done) this.idle = setTimeout(() => this.close(), this.options.idleMs ?? 600_000);
   }
 
   private request(request: Request) {

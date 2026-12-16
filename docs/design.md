@@ -22,7 +22,7 @@ More in [ui.md](ui.md#run-it) and [desktop.md](desktop.md#run-it).
 ## Layout
 
 - **Top: profile tabs.** A profile is the thing you pick once and then stop thinking about. The tab bar is hidden while only one profile is open; opening a second profile shows two tabs.
-- **Left: windows.** The profile's main window sits on top, connected windows below it. "New window" opens a connected window. Each connected window has a **Complete** button that hands its work back to the main chat (this replaces T3 Code's Settle).
+- **Left: windows.** The profile's main window sits on top, connected windows below it. "New window" opens a connected window. The agent can open one for the user without moving focus. A connected window that opens another gives it a place beside itself under Main, never a nested owner. Each connected window has a **Complete** button that hands its work back to the main chat (this replaces T3 Code's Settle).
 - **Centre: the chat.** Composer at the bottom; you can always type, messages queue and steer mid-turn.
 - **Right: agents and GitHub.** The agents working for the selected window (the main window shows all of them), and the PRs and issues the chat has mentioned, with live status.
 

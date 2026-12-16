@@ -13,6 +13,7 @@ import { type PiRpc, reason } from './pi.ts';
 import { profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT, older } from './setup.ts';
 import { localHost, type LocalOptions, type Target, type Versions, type WindowHost, type WindowSession } from './window-host.ts';
+import { windowRequest, windowTool } from './window-tools.ts';
 import { opens, project, restore, type Projection } from './window-records.ts';
 
 export interface WindowsOptions extends LocalOptions {
@@ -661,6 +662,16 @@ export class Windows {
     this.changed(opened);
   }
   private record(opened: Opened, record: PiRecord, source: 'live' | 'replay') {
+    if (windowRequest(record)) {
+      // The daemon may replay a dialog after a disconnect. Never perform a side effect twice.
+      const pi = opened.pi;
+      if (source === 'live' && pi && !this.closing && !opened.closed) {
+        void windowTool(this, opened.state, record).catch(error => `Error: ${reason(error)}`).then(value => {
+          if (opened.pi === pi && pi.online) pi.send({ type: 'extension_ui_response', id: record.id, value });
+        });
+      }
+      return;
+    }
     const { state } = opened, change = project(opened, record);
     const { dialog, settled } = change;
     if (change.changed) opened.followUps.refresh(settled === 'stopped' ? 'Stopped.' : settled === 'failed' ? 'The last run failed.' : undefined);

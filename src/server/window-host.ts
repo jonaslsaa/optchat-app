@@ -63,7 +63,7 @@ export interface WindowHost {
  * reaches the agent of a window the app started, not the agents those start, and not a chat that runs in a terminal.
  * The GitHub list finds an issue or pull request by its address, and an agent left to itself writes "#12". A reply draws a picture
  * on this machine by its path (`safe.ts`), and an agent that is not told so describes it instead. */
-export const PROMPT = 'When you first mention a GitHub pull request or issue, give its full link. To show the user an image file (PNG, JPEG, GIF or WebP), write it as a Markdown image with its absolute path, like ![chart](/tmp/chart.png). If the path has spaces, wrap it in angle brackets: ![shot](</Users/me/Desktop/Screen Shot.png>). Images from the web show only as links.';
+export const PROMPT = 'OptChat desktop: window tools v1. When you first mention a GitHub pull request or issue, give its full link. To show the user an image file (PNG, JPEG, GIF or WebP), write it as a Markdown image with its absolute path, like ![chart](/tmp/chart.png). If the path has spaces, wrap it in angle brackets: ![shot](</Users/me/Desktop/Screen Shot.png>). Images from the web show only as links.';
 
 export function localHost(options: LocalOptions): WindowHost {
   return {

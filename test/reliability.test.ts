@@ -97,6 +97,19 @@ test('live and replayed role changes immediately surface destination mismatch in
   await windows.shutdown();
 });
 
+test('a malformed role cannot reopen a completed conversation for queued delivery', async () => {
+  const { windows, state, attach, actions } = await remoteFixture();
+  const events = await attach();
+  events.record(start);
+  await windows.prompt({ window: state.id, text: 'for-abc', whenBusy: 'followUp' });
+  events.record(role('abc', true));
+  events.record({ ...role('abc'), statusText: '{malformed' });
+
+  await assert.rejects(windows.queueAction({ window: state.id, action: 'send', id: state.queue!.items[0].id }), /conversation changed/);
+  assert.deepEqual(actions, []);
+  await windows.shutdown();
+});
+
 test('a snapshot after sleep publishes its queue destination and missed failure in one update', async () => {
   const { windows, state, attach, pushes } = await remoteFixture();
   const events = await attach();

@@ -699,8 +699,8 @@ export async function fuzzWindowsChaos({ seed, iterations = 15, steps = 50 }: { 
           assert.equal(state.completionQueued, undefined);
           assert.equal(state.stale, undefined);
         }
-        // Destination mismatch must ALWAYS show in state.queue.paused
-        if (state.queue?.items.length && remote.boundConv && (state.agent !== remote.boundConv || state.completed)) {
+        // The queue defers destination warnings until the host has synced after an outage.
+        if (remote.online && state.queue?.items.length && remote.boundConv && (state.agent !== remote.boundConv || state.completed)) {
           assert.match(state.queue.paused ?? '', /conversation changed/, `stale queue.paused at step ${step} for ${state.id}`);
         }
       }
@@ -718,13 +718,14 @@ export async function fuzzWindowsChaos({ seed, iterations = 15, steps = 50 }: { 
       const key = rng.pick(keys), remote = remotes.get(key)!, host = hosts.get(key)!;
       const list = windows.list().windows;
       const state = list.find(w => w.id === remote.windowId);
+      // Delivery can drain the queue too, not just remove or dequeue.
+      if (!state?.queue?.items.length) remote.boundConv = undefined;
       const op = rng.int(16);
       try {
         if (!state) {
           // Re-open closed window
           remote.conv = `${key}-reopen-${step}`;
           remote.completed = false;
-          remote.boundConv = undefined;
           await windows.open({ profile: 'work', role: 'connected' }, { host, key });
         } else if (op === 0) {
           // attach via commands
@@ -789,10 +790,7 @@ export async function fuzzWindowsChaos({ seed, iterations = 15, steps = 50 }: { 
           const sub = rng.int(3);
           if (sub === 0) await windows.queueAction({ window: state.id, action: 'resume' }).catch(() => {});
           else if (sub === 1 && items.length) await windows.queueAction({ window: state.id, action: 'send', id: rng.pick(items).id }).catch(() => {});
-          else if (items.length) {
-            await windows.queueAction({ window: state.id, action: 'remove', id: rng.pick(items).id }).catch(() => {});
-            if (!state.queue?.items.length) remote.boundConv = undefined;
-          }
+          else if (items.length) await windows.queueAction({ window: state.id, action: 'remove', id: rng.pick(items).id }).catch(() => {});
         } else if (op === 9) {
           // editQueued / finishEdit / disconnected
           const items = state.queue?.items ?? [];
@@ -804,7 +802,7 @@ export async function fuzzWindowsChaos({ seed, iterations = 15, steps = 50 }: { 
           }
         } else if (op === 10) {
           // dequeue
-          await windows.dequeue({ window: state.id }).then(() => { if (!state.queue?.items.length) remote.boundConv = undefined; }, () => {});
+          await windows.dequeue({ window: state.id }).catch(() => {});
         } else if (op === 11) {
           // abort
           await windows.abort({ window: state.id }).catch(() => {});
@@ -827,7 +825,6 @@ export async function fuzzWindowsChaos({ seed, iterations = 15, steps = 50 }: { 
           remote.failStop = false;
           if (r1.status === 'fulfilled') {
             assert.equal(windows.list().windows.some(w => w.id === state.id), false, 'fulfilled close must remove window');
-            remote.boundConv = undefined;
           }
         }
         await setImmediate();

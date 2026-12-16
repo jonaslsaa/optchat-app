@@ -50,7 +50,7 @@ export function writeMemory(directory: string, count: number, text = (i: number)
 }
 /** A subagent as pi-optchat keeps one: its record, and its chat in a Pi session file, a line a message. */
 export function writeRun(directory: string, run: Pick<RunInfo, 'id' | 'state' | 'started'> & Partial<RunInfo>, messages: object[] = []) {
-  const runs = join(directory, 'runs'), sessionFile = join(runs, `${run.id}.jsonl`);
+  const runs = join(directory, 'runs', run.machine ? 'remote' : ''), sessionFile = join(runs, `${run.id}.jsonl`);
   mkdirSync(runs, { recursive: true });
   writeFileSync(sessionFile, [{ type: 'session', version: 3, id: run.id }, ...messages.map(message => ({ type: 'message', message }))].map(line => JSON.stringify(line)).join('\n') + '\n');
   writeFileSync(join(runs, `${run.id}.optchat.json`), JSON.stringify({ task: 'Look into it.', cwd: '/tmp', model: 'anthropic/claude-haiku-5-5', thinking: 'off', parentSession: 'main', depth: 1, guidance: [], sessionFile, ...run } satisfies RunInfo));

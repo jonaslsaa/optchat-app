@@ -1,6 +1,6 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { isMime, type Mime } from 'pi-optchat/core';
-import { attachAgent, profileOwner, readRuns, resumeCutOff, type AttachedAgent, type RunInfo } from 'pi-optchat/files';
+import { attachAgent, placement, profileOwner, readRuns, resumeCutOff, type AttachedAgent, type RunInfo } from 'pi-optchat/files';
 import { working } from '../agent.ts';
 import type { Agent, Params, Result } from '../protocol.ts';
 import { hungUp, profileDirectory } from './profiles.ts';
@@ -9,10 +9,12 @@ import { MINIMUM_OPTCHAT } from './setup.ts';
 type Message = Record<string, unknown>;
 const SHOWN = 30, KEPT = 20;
 const isObject = (value: unknown): value is Message => typeof value === 'object' && value !== null;
+/** Only work in the local owner depends on it keeping the profile open. A machine's last reported state stands without it. */
+const workingHere = (run: RunInfo) => placement(run) === 'here' && working(run);
 /** A connected window whose handoff the main chat has not had yet (pi-optchat's `isHandingOff`): its conversation ended
  * (Complete, or its Pi went) and the main chat's Pi is writing the handoff, or will once it starts. Its record says so after a
  * restart too, when the app has nothing left of the window but its line in the chat. */
-const handingOff = (run: RunInfo) => run.connected === true && !working(run) && run.handoff !== undefined && !run.handoff.delivered;
+const handingOff = (run: RunInfo) => run.connected === true && placement(run) === 'here' && !working(run) && run.handoff !== undefined && !run.handoff.delivered;
 /** The runs that `under` started, and the runs those started, all the way down. */
 function below(runs: readonly RunInfo[], under: string): Set<string> {
   const ids = new Set([under]);
@@ -109,25 +111,25 @@ export class Agents {
   /** Work in the owner's Pi, excluding handoffs already counted by their live window. */
   async running(profile: string, completing: ReadonlySet<string>) {
     const count = readRuns(profileDirectory(this.home, profile)).filter(run => run.connected
-      ? handingOff(run) && !completing.has(run.id) : run.state === 'running').length;
+      ? handingOff(run) && !completing.has(run.id) : placement(run) === 'here' && run.state === 'running').length;
     return count > 0 && await this.owned(profile) ? count : 0;
   }
   /** Stopping the owner would also cut off agents that are paused or waiting. */
   atWork(profile: string) {
-    return readRuns(profileDirectory(this.home, profile)).some(run => run.connected ? handingOff(run) : working(run));
+    return readRuns(profileDirectory(this.home, profile)).some(run => run.connected ? handingOff(run) : workingHere(run));
   }
 
   async list({ profile, limit = SHOWN, under }: Params<'agents'>): Promise<Result<'agents'>> {
     // A connected window's list is its own agents and theirs. Its handoff is the main chat's to write, so the profile's list has those.
     const all = readRuns(profileDirectory(this.home, profile)), own = under === undefined ? undefined : below(all, under);
     const runs = all.filter(run => !run.connected && (own?.has(run.id) ?? true)).sort((a, b) => b.started - a.started), handing = own ? [] : all.filter(handingOff);
-    // A run saved as working is at work only if a Pi has the profile open, the app's or one in a terminal: a Pi that died
+    // A local run saved as working is at work only if a Pi has the profile open, the app's or one in a terminal: a Pi that died
     // corrects its runs' records only when the profile is next opened. A handoff, too, is only being written by a Pi that has it.
-    const owned = !runs.some(working) && !handing.length || await this.owned(profile);
+    const owned = !runs.some(workingHere) && !handing.length || await this.owned(profile);
     const agents = runs.map((run): Agent => {
-      const { id, title, task, model, started, ended, parentId, report } = run, state = working(run) && !owned ? 'interrupted' : run.state;
+      const { id, title, task, model, machine, started, ended, parentId, report } = run, state = !owned && workingHere(run) ? 'interrupted' : run.state;
       const headline = report?.split('\n').find(line => line.trim())?.trim().slice(0, 200);
-      return { id, ...title && { title }, task, model, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
+      return { id, ...title && { title }, task, model, ...machine && { machine }, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
         doing: working({ state }) ? pending(this.chat(profile, run)?.messages ?? []) : [], ...headline && { headline } };
     });
     const ended = agents.filter(agent => !working(agent));
@@ -155,7 +157,8 @@ export class Agents {
    * profile is opened again, so before that they are the ones saved as running or waiting, in a profile no Pi has open. Paused
    * and stopping ones were not working, and pi-optchat does not resume them. The agents of a cut-off agent go on through it. */
   async cutOff(profile: string): Promise<Result<'cutOff'>['profiles'][number]['agents']> {
-    const own = this.runs(profile).filter(run => run.parentId === undefined), left = (run: RunInfo) => run.state === 'running' || run.state === 'waiting';
+    const own = this.runs(profile).filter(run => placement(run) === 'here' && run.parentId === undefined);
+    const left = (run: RunInfo) => run.state === 'running' || run.state === 'waiting';
     const owned = !own.some(left) || await this.owned(profile);
     return own.filter(run => run.cutOff || !owned && left(run)).map(({ id, started }) => ({ id, started }));
   }

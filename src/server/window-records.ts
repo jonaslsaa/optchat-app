@@ -107,7 +107,9 @@ function shown(opened: Projection, record: PiRecord, change: Change) {
  * The cut and the id outlive the Pi that said them, since the page still shows that Pi's messages, and the main chat its
  * conversation; a Pi started later says none, and all it says is later than the cut there was. */
 function updateRole(opened: Projection, status: unknown, change: Change) {
-  const { state } = opened, { completed = false, after = state.since, id: agent = state.agent } = role(status) ?? {};
+  const next = role(status);
+  if (status !== undefined && !next) return; // A malformed update isn't a cleared status.
+  const { state } = opened, { completed = false, after = state.since, id: agent = state.agent } = next ?? {};
   if ((state.completed ?? false) === completed && state.since === after && state.agent === agent) return;
   if (completed) state.completed = true; else delete state.completed;
   if (after !== undefined) state.since = after;

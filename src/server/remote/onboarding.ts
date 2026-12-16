@@ -6,9 +6,9 @@ import { REMOTE_PROTOCOL } from 'pi-optchat/files';
 import type { Machine, MachineCheck, Params } from '../../protocol.ts';
 import { reason } from '../pi.ts';
 import { MINIMUM_PI, older, shown } from '../setup.ts';
-import { batch, destination, remotePath } from './bootstrap.ts';
+import { batch, destination, quote, remotePath } from './bootstrap.ts';
 import type { Check } from './probe.ts';
-import type { Transport } from './transport.ts';
+import { missingNode, type Transport } from './transport.ts';
 
 /** The sole step that cannot run through the helper. A private Node distribution with its own npm; no sudo,
  * changes to startup files, or pipe from a download into a shell. Only publish a complete, working install. */
@@ -66,7 +66,7 @@ export function signInCommand(machine: Machine, provider?: Params<'signInMachine
   const custom = node?.includes('/') ? `${remotePath(posix.dirname(node))}:` : '';
   const command = `/usr/bin/env PATH=${custom}"${prefix}$PATH:$HOME/.optchat-remote/pi/node_modules/.bin" ${pi ? remotePath(pi) : 'pi'} `
     + (provider ? `auth login ${provider} --no-browser` : '--no-session --no-extensions');
-  return shown({ command: 'ssh', args: ['-t', ...destination(machine), command] });
+  return shown({ command: 'ssh', args: ['-t', ...destination(machine), `/bin/sh -c ${quote(command)}`] });
 }
 
 const steps = {
@@ -84,7 +84,7 @@ export async function checkMachine(machine: Machine, transport: Transport, termi
   const spec: Check = { protocol: REMOTE_PROTOCOL, cwd: machine.cwd };
   try {
     const connection = await transport.connect().catch(async error => {
-      if (machine.node || !/needs Node\.js|node: (?:command )?not found/i.test(reason(error))) throw error;
+      if (machine.node || !missingNode.test(reason(error))) throw error;
       if (confirmed !== plan('node')) return;
       signal.throwIfAborted();
       await installNode(machine, signal, launch);

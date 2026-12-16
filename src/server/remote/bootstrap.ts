@@ -48,7 +48,7 @@ console.log('\n' + marker + ' ready');
 import(require('node:url').pathToFileURL(file).href);
 `;
 
-const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
+export const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
 export const remotePath = (path: string) => path.startsWith('~/') ? `"$HOME"/${quote(path.slice(2))}` : quote(path);
 export const destination = ({ host, user, port }: Target) => [...user ? ['-l', user] : [], ...port ? ['-p', String(port)] : [], '--', host];
 export function batch(target: Target, command: string) {

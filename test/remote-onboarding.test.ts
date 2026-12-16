@@ -84,7 +84,7 @@ test('uses existing Pi and never replaces a pinned plugin; upgrading an unpinned
   const pinned = await check(missing.plan);
   assert.equal(pinned.status, 'error');
   assert.match(pinned.message, /pinned/);
-  writeFileSync(join(home, 'source'), 'npm:pi-optchat\n');
+  writeFileSync(join(home, 'source'), 'npm:pi-optchat (filtered)\n');
   const update = await check(missing.plan);
   assert.match(update.message, /pi update/);
   assert.ok(update.plan && !existsSync(join(home, 'actions')));

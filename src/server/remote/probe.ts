@@ -33,7 +33,7 @@ export async function packages(piPath?: string) {
     if (!isAbsolute(folder)) continue;
     try {
       const pkg: { name?: unknown; version?: unknown } = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
-      if (pkg.name === 'pi-optchat' && typeof pkg.version === 'string') return { pi, optchat: { path: folder, version: pkg.version }, updatable: lines[i - 1] === 'npm:pi-optchat' };
+      if (pkg.name === 'pi-optchat' && typeof pkg.version === 'string') return { pi, optchat: { path: folder, version: pkg.version }, updatable: /^npm:pi-optchat( \(filtered\))?$/.test(lines[i - 1]) };
     } catch { /* Not an installed package. */ }
   }
   return { pi };

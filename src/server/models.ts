@@ -22,7 +22,7 @@ export async function offered(pi: PiRpc): Promise<Offered[]> {
     ...cost && { cost: { input: cost.input, output: cost.output, cacheRead: cost.cacheRead, cacheWrite: cost.cacheWrite } } }));
 }
 /** What a Pi runs on now, or nothing when it has no model: one with no provider logged in. */
-export async function chosen(pi: PiRpc): Promise<ModelChoice | undefined> {
+export async function chosen(pi: Pick<PiRpc, 'request'>): Promise<ModelChoice | undefined> {
   const state = await pi.request({ type: 'get_state' });
   return Value.Check(State, state) && state.model ? { provider: state.model.provider, model: state.model.id, thinking: state.thinkingLevel } : undefined;
 }

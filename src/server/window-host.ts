@@ -19,7 +19,8 @@ export interface LocalOptions {
   grace: number;
 }
 
-/** A session outlives a gap in its transport. Only an actual Pi exit calls `exited`. */
+/** A session outlives a gap in its transport. Only an actual Pi exit calls `exited`.
+ * Both stop and detach must settle promptly, respecting the server's shutdown grace period. */
 export interface WindowSession extends Pick<PiRpc, 'request' | 'send'> {
   readonly online: boolean;
   /** Explicit close. */
@@ -32,11 +33,18 @@ export interface WindowEvents {
   /** Missed records in order, before live ones. `conversation` identifies an existing conversation with user
    * messages, even if the retained records start later. A command lookup alone does not count. */
   replay(records: readonly PiRecord[], conversation?: string): void;
+  /** Once the link is online and all replay batches have been applied, even if nothing was missed. */
+  synced(): void;
   exited(error?: string): void;
 }
+/** An existing window on its host. The key survives a new conversation or server restart. */
+export interface Target { host: WindowHost; key: string }
+/** Keep the same host across transport reconnections. A failed attach does not mean its Pi stopped. */
 export interface WindowHost {
   /** Undefined only for the local host. */
   readonly machine: string | undefined;
+  /** For a host with independent Pis: confirm stop by key even without an attachment. Idempotent, bounded by grace. */
+  stop?(key: string, grace: number): Promise<void>;
   directory(cwd?: string, recovering?: boolean): string;
   catalog(): Promise<Result<'models'>>;
   title(profile: string, agent: string, options: WindowTitleOptions): Promise<string | undefined>;

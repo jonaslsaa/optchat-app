@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
+import type { PiRecord, Push } from '../src/protocol.ts';
 import type { WindowEvents, WindowHost } from '../src/server/window-host.ts';
 import { Windows } from '../src/server/windows.ts';
 import { createProfile, temporaryHome } from './support.ts';
@@ -9,15 +11,21 @@ const role = (id: string) => ({ type: 'extension_ui_request', method: 'setStatus
 const start = { type: 'agent_start' }, user = { type: 'message_end', message: { role: 'user' } }, settled = { type: 'agent_settled' };
 
 /** A session with a switchable link. The host keeps its Pi on detach and reports an exit only on stop. */
-async function attached() {
+async function hosted(replay: PiRecord[] = []) {
   const home = temporaryHome();
   createProfile(home, 'work');
-  const windows = new Windows({ home, app: home, grace: 0, cwd: () => home, versions: async () => ({}),
-    push() {}, pi: async () => assert.fail('local launch'), catalog: async () => assert.fail('local catalog') });
-  const actions: string[] = [], link = { online: true };
+  const pushes: Push[] = [], actions: string[] = [];
+  const windows = new Windows({ home, app: home, grace: 2000, cwd: () => home, versions: async () => ({}),
+    push: push => pushes.push(push), pi: async () => ({ command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] }),
+    catalog: async () => assert.fail('local catalog') });
+  const link = { online: true, failAttach: false, failDetach: false };
   let events: WindowEvents;
   const host: WindowHost = {
     machine: 'lab', directory: () => '/only-on-lab', catalog: async () => ({ models: [] }),
+    async stop(key) {
+      actions.push(`stop ${key}`);
+      if (!link.online) throw new Error('Offline');
+    },
     async title(_, agent, { mode }) { actions.push(`${mode} ${agent}`); return 'On the host'; },
     async prepare() {
       return { start(callbacks) {
@@ -27,24 +35,32 @@ async function attached() {
         return {
           get online() { return link.online; },
           async request(command) {
-            if (first) { first = false; events.replay([role('abc')]); }
-            if (command.type === 'get_state') return {};
+            if (first) {
+              first = false;
+              events.replay([role('abc'), ...replay]);
+              if (link.failAttach) throw new Error('Attach failed');
+            }
+            if (command.type === 'get_state') return { model: { provider: 'test', id: 'host-model' }, thinkingLevel: 'off' };
             if (command.type === 'get_commands') return { commands: [] };
             actions.push(String(command.message));
             return { disposition: 'started' };
           },
           send: () => assert.fail(),
           async stop() { actions.push('stop'); events.exited(); },
-          async detach() { actions.push('detach'); },
+          async detach() { actions.push('detach'); if (link.failDetach) throw new Error('Detach failed'); },
         };
       } };
     },
   };
-  const open = () => windows.open({ profile: 'work', role: 'connected' }, { host, key: 'lab-1' });
+  const open = (key = 'lab-1', target = host) => windows.open({ profile: 'work', role: 'connected' }, { host: target, key });
   const { window: state } = await open(), window = state.id;
   await windows.models({ window }); // The host catalog, before the window has a session.
-  await windows.commands({ window });
-  return { windows, open, state, window, events: events!, actions, link };
+  async function attach() { await windows.commands({ window }); return events; }
+  return { windows, open, state, window, attach, actions, link, pushes, host };
+}
+async function attached(replay?: PiRecord[]) {
+  const fixture = await hosted(replay);
+  return { ...fixture, events: await fixture.attach() };
 }
 
 test('a transport gap is not an exit, remote work does not hold the app open, and quitting detaches', async () => {
@@ -74,11 +90,12 @@ test('explicit close stops the host Pi; an unexpected exit instead leaves a stop
 });
 
 test('replayed settlements project status and records without naming, handing off or delivering a follow-up', async () => {
-  const { windows, events, window, actions, state, link } = await attached();
+  const { windows, events, window, actions, state, link, pushes } = await attached();
   events.record(start);
   await windows.complete({ window });
   events.replay([user, settled]);
   assert.equal(state.completionQueued, undefined);
+  assert.ok(pushes.some(p => p.push === 'window' && p.error?.includes('Queued Complete was cancelled')));
   events.record(start);
   await windows.prompt({ window, text: 'next', whenBusy: 'followUp' });
   events.replay([settled]);
@@ -95,7 +112,7 @@ test('replayed settlements project status and records without naming, handing of
   await setImmediate();
   assert.deepEqual(actions, []);
   link.online = true;
-  events.record(start); events.record(settled);
+  events.synced();
   await setImmediate();
   assert.deepEqual(actions, ['next']);
 });
@@ -110,4 +127,64 @@ test('a retained conversation can be renamed even when its first message predate
   assert.deepEqual(actions, ['regenerate abc']);
   events.record(role('def'));
   await assert.rejects(regenerate(), /no connected conversation/);
+});
+
+test('failed attach after replay resets even if detach throws; close confirms stop by host key', async () => {
+  const { windows, attach, window, state, link, actions } = await hosted([start]);
+  link.failAttach = link.failDetach = true;
+  await assert.rejects(attach(), /Attach failed/);
+  assert.partialDeepStrictEqual(state, { status: 'stopped', error: 'Attach failed' });
+  assert.deepEqual(windows.records({ window }).ui, []);
+  await assert.rejects(windows.command({ window, command: { type: 'get_state' } }), /no Pi running/);
+  await windows.close({ window });
+  assert.deepEqual(actions, ['detach', 'stop lab-1']);
+  assert.deepEqual(windows.list().windows, []);
+});
+
+test('an unattached window survives an unconfirmed stop and can still take messages', async () => {
+  const { windows, window, link, actions } = await hosted();
+  link.online = false;
+  await assert.rejects(windows.close({ window }), /Offline/);
+  assert.deepEqual(windows.list().windows.map(w => w.id), [window]);
+  link.online = true;
+  await windows.prompt({ window, text: 'still here' });
+  await windows.close({ window });
+  assert.deepEqual(actions, ['stop lab-1', 'still here', 'stop']);
+});
+
+test('a failing host detach cannot strand a local profile owner', async () => {
+  const { windows, link, actions } = await attached();
+  link.failDetach = true;
+  try {
+    await windows.owned('work');
+    assert.deepEqual(windows.activity().owners, ['work']);
+  } finally { await windows.shutdown(); }
+  assert.deepEqual(actions, ['detach']);
+  assert.deepEqual(windows.activity().owners, []);
+});
+
+test('attach pushes the model even if replay already put the session in a run', async () => {
+  const { pushes } = await attached([start]);
+  assert.partialDeepStrictEqual(pushes.at(-1), { push: 'window', window: { machine: 'lab', status: 'running', model: { model: 'host-model' } } });
+});
+
+test('host windows require distinct lowercase keys and the same host across connections', async () => {
+  const { open, host } = await hosted();
+  for (const key of ['MAIN', 'main', '1', 'a/b', '']) await assert.rejects(open(key), /distinct connected window key/);
+  await assert.rejects(open('valid', { ...host, machine: '' }), /distinct connected window key/);
+  await assert.rejects(open('lab-1', { ...host }), /different host/);
+});
+
+test('missed failures pause follow-ups through sync and a later live settlement; replayed dialogs expire', async () => {
+  const { windows, events, window, state, actions } = await attached();
+  events.record(start);
+  await windows.prompt({ window, text: 'next', whenBusy: 'followUp' });
+  events.replay([{ type: 'extension_ui_request', id: 'dialog', method: 'confirm', timeout: 1 },
+    { type: 'message_end', message: { role: 'assistant', stopReason: 'error' } }, settled]);
+  events.synced();
+  events.record(start); events.record(settled);
+  await sleep(10);
+  assert.equal(windows.records({ window }).ui.some(record => record.id === 'dialog'), false);
+  assert.match(state.queue?.paused ?? '', /failed/);
+  assert.deepEqual(actions, []);
 });

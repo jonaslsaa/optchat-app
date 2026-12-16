@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { hostname, homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
 
 const run = promisify(execFile);
@@ -13,8 +13,10 @@ async function ask(command: string, args: string[]) {
 }
 
 /** As in Setup, ask Pi where it loads its packages from. A global npm install isn't necessarily in this Pi. */
-async function packages(piPath?: string) {
-  const path = (piPath ? [piPath] : (process.env.PATH ?? '').split(':').filter(isAbsolute).map(dir => join(dir, 'pi'))).find(path => {
+export async function packages(piPath?: string) {
+  const command = piPath?.replace(/^~\//, homedir() + '/') ?? 'pi';
+  const candidates = command.includes('/') ? [resolve(command)] : (process.env.PATH ?? '').split(':').filter(isAbsolute).map(dir => join(dir, command));
+  const path = candidates.find(path => {
     try {
       if (!statSync(path).isFile()) return false;
       accessSync(path, constants.X_OK);
@@ -32,6 +34,21 @@ async function packages(piPath?: string) {
     } catch { /* Not an installed package. */ }
   }
   return { pi };
+}
+
+/** Probe in a fresh process: an upgrade can replace both files.js and the modules it re-exports while the
+ * daemon is still running. Resolve the installed package's own export, not the app's bundled pi-optchat. */
+export async function workerSocket(optchat: { path: string; version: string }, dir: string, protocol: number) {
+  const code = `import * as files from 'pi-optchat/files';
+    console.log(JSON.stringify({ protocol: files.REMOTE_PROTOCOL, socket: files.profileSocket?.(process.argv[1], 'remote') }));`;
+  const { stdout } = await run(process.execPath, ['--input-type=module', '-e', code, dir], { cwd: optchat.path, timeout: 10_000 })
+    .catch((error: { stderr?: string }) => {
+      const detail = error.stderr?.trim().split('\n').at(-1);
+      throw new Error(`Could not read remote pi-optchat ${optchat.version}'s protocol${detail ? `: ${detail}` : '.'}`);
+    });
+  const remote: { protocol?: number; socket?: string } = JSON.parse(stdout);
+  if (remote.protocol !== protocol || !remote.socket) throw new Error(`Remote pi-optchat ${optchat.version} uses protocol ${remote.protocol ?? 'unknown'}; Home needs ${protocol}. Update pi-optchat.`);
+  return remote.socket;
 }
 
 async function systemd() {

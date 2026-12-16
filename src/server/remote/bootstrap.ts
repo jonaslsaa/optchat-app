@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import type { Machine } from '../../protocol.ts';
 
-export interface Target { host: string; user?: string; port?: number; node?: string; pi?: string }
+export type Target = Pick<Machine, 'host' | 'user' | 'port' | 'node' | 'pi'>;
 
 declare const __BUILT_REMOTE__: string | undefined;
 let built: Promise<Buffer> | undefined;

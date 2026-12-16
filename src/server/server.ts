@@ -16,6 +16,7 @@ import { localWork } from './lifecycle.ts';
 import { mentions } from './mentions.ts';
 import { reason } from './pi.ts';
 import { profileDirectory, Profiles } from './profiles.ts';
+import { Remote } from './remote/remote.ts';
 import { Machines } from './remote/machines.ts';
 import { sshHosts } from './remote/ssh-config.ts';
 import { appHome, isDirectory, readSettings, readThemes, writeSettings } from './settings.ts';
@@ -88,11 +89,18 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   let closing = false;
   const send = (socket: WebSocket, message: ServerMessage) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
   const push = (push: Push) => { for (const socket of sockets.clients) send(socket, push); };
-  const machines = new Machines(app, home, machines => push({ push: 'machines', machines }));
+  const machines = new Machines(app, home, list => {
+    remote.configure(machines.homeId, list);
+    push({ push: 'machines', machines: list });
+  });
   let settings = readSettings(app), updating: Updating | undefined;
   const setup = new Setup({ app, cwd, pi, npm, opener, push: setup => push({ push: 'setup', setup }), installed: () => void everywhere(), latest, built });
+  const remote = new Remote({ home, owned: profile => windows.owned(profile), warn(profile, error) {
+    const window = windows.list().windows.find(w => w.profile === profile && w.role === 'main');
+    if (window) push({ push: 'window', window, error });
+  } });
   // A window runs in the folder the settings name, unless that folder is gone since it was kept.
-  const windows = new Windows({ home, app, grace, push, cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
+  const windows: Windows = new Windows({ home, app, grace, push, announce: profile => remote.announce(profile), cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
   const imports = new Imports({ home, histories, app, owned: profile => windows.owned(profile) });
   // A Pi of the app's on a pi-optchat older than the one installed now is started again while nothing is at work in its
   // profile (`Windows.current`): before what an older one may not know (resuming agents, regenerating a title), and once
@@ -245,6 +253,11 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   });
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   setup.watch(); // Only a server that is listening keeps Pi up to date: one whose port was taken is let go of.
+  // A bad machines file should not prevent a local chat (machines.list reports the error on the settings page).
+  try {
+    const list = machines.list().machines;
+    if (list.length) remote.configure(machines.homeId, list);
+  } catch (error) { console.warn('Remote machines:', error); }
   const address = server.address() as AddressInfo;
   return {
     port: address.port, url: `ws://127.0.0.1:${address.port}/ws?token=${token}`, page: `http://127.0.0.1:${address.port}/#${token}`,
@@ -256,6 +269,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     /** No request is taken from here on; one already under way ends with its Pi. */
     async close() {
       closing = true;
+      remote.close();
       setup.close();
       await windows.shutdown();
       for (const socket of sockets.clients) socket.close();

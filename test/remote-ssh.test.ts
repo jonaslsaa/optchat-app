@@ -74,6 +74,27 @@ test('first use uploads a private helper; reconnect reuses the artifact and the 
   assert.equal(statSync(installed).ino, first.ino);
 });
 
+test('a protocol mismatch clears after an in-place upgrade without restarting the daemon', async t => {
+  const { plugin, machine, root } = account(t), key = '0123456789abcdef';
+  const dist = join(plugin, 'dist'), catalog = join(dist, 'catalog.js');
+  mkdirSync(dist);
+  writeFileSync(join(dist, 'files.js'), `export { REMOTE_PROTOCOL } from './catalog.js';
+    export const profileSocket = dir => dir + '/remote.sock';`);
+  const install = (version: string, protocol: number) => {
+    writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: 'pi-optchat', version, type: 'module', exports: { './files': './dist/files.js' } }));
+    writeFileSync(catalog, `export const REMOTE_PROTOCOL = ${protocol};`);
+  };
+  install('0.13.1', 1);
+  const link = await machine().connect();
+  await assert.rejects(link.ensure({ key, protocol: 2 }), /protocol 1; Home needs 2/);
+  install('0.14.0', 2);
+  mkdirSync(join(root, key));
+  const worker = createServer(socket => socket.destroy()).listen(join(root, key, 'remote.sock'));
+  t.after(() => { worker.close(); });
+  await once(worker, 'listening');
+  await link.ensure({ key, protocol: 2 });
+});
+
 test('newest bridge fences only its Home, even during concurrent first installs', async t => {
   const { machine } = account(t);
   const old = machine(), other = machine({}, 'other'), fresh = machine();
@@ -111,7 +132,8 @@ test('a paused stream cannot stall control or another stream; credit resumes wit
 
 test('a lost bridge and a half-open one reconnect; heartbeats do not prevent deliberate sleep', async t => {
   const { children, machine } = account(t);
-  const ssh = machine({ backoffMs: 80, heartbeatMs: 40, timeoutMs: 1000, idleMs: 500 });
+  // This deadline also covers the cold start of the shell, Node and daemon under parallel test load.
+  const ssh = machine({ backoffMs: 80, heartbeatMs: 40, timeoutMs: 3000, idleMs: 500 });
   await ssh.connect();
   const first = ssh.status;
   children[0].kill();

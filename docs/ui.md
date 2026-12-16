@@ -47,7 +47,7 @@ npm run screenshots       # a PNG of every main state, in /tmp/optchat-app-shots
 | / | At the start of a message: the commands Pi knows. ↑ ↓ move, Tab or Enter takes one, Esc closes the list |
 | @ | At the start of a message or after a space: the files of the window's folder. ↑ ↓ move, Tab or Enter takes one, Esc closes the list |
 | Esc | In the chat: pressed twice, stop the run (the first only arms the stop, for three seconds). Elsewhere it is that part's ([Whose a key is](#whose-a-key-is)): the settings and the usage page close, an open menu closes, the panel goes back from an agent to its lists, a search of the memory ends |
-| ⌘⇧O | New window |
+| ⌘N (⇧⌘O in a browser) | New connected window |
 | ⌥1 … ⌥9 | Go to a window |
 | ⌘B | Show or hide the sidebar |
 | ⌥M | The main chat, or its memory view; from a connected window, the main chat's memory view |

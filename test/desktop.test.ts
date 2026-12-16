@@ -286,7 +286,7 @@ test('the menu bar names the app, asks the page for what the page does, and leav
   assert.deepEqual(menu.map(top => top.label ?? top.role), ['OptChat', 'File', 'editMenu', 'View', 'windowMenu', 'help']);
   // Electron's own entries would name the app by its package: every one that names it is written out.
   assert.deepEqual(shown('OptChat'), ['About OptChat', 'Check for Updates…', '-', 'Settings… [CmdOrCtrl+,]', '-', 'services', '-', 'Hide OptChat', 'hideOthers', 'unhide', '-', 'Quit OptChat']);
-  assert.deepEqual(shown('File'), ['New Connected Window [CmdOrCtrl+Shift+O]', 'New Profile…', 'Import History…', '-', 'close']);
+  assert.deepEqual(shown('File'), ['New Connected Window [CmdOrCtrl+N]', 'New Profile…', 'Import History…', '-', 'close']);
   assert.deepEqual(shown('View').slice(0, 6), ['Find in Chat [CmdOrCtrl+F]', 'Search Memory [CmdOrCtrl+Shift+F]', 'Chat or Memory', 'Usage', 'Show or Hide Sidebar [CmdOrCtrl+B]', '-']);
   assert.deepEqual(shown('help'), ['Report a Problem', 'OptChat on GitHub']);
   // A key without ⌘ would go to the menu before the page, and be taken from it: no entry has one.
@@ -313,7 +313,7 @@ test('the menu bar names the app, asks the page for what the page does, and leav
   // has Ctrl+W, which would close the window and with it the app.
   const linux = appMenu({ ...does, update: () => {} }, 'linux');
   assert.deepEqual(linux.map(top => top.label ?? top.role), ['File', 'editMenu', 'View', 'help']);
-  assert.deepEqual(shown('File', linux), ['New Connected Window [CmdOrCtrl+Shift+O]', 'New Profile…', 'Import History…', '-', 'Settings… [CmdOrCtrl+,]', 'Check for Updates…', '-', 'Quit OptChat']);
+  assert.deepEqual(shown('File', linux), ['New Connected Window [CmdOrCtrl+N]', 'New Profile…', 'Import History…', '-', 'Settings… [CmdOrCtrl+,]', 'Check for Updates…', '-', 'Quit OptChat']);
   assert.deepEqual(shown('help', linux), ['Report a Problem', 'OptChat on GitHub', '-', 'About OptChat']);
   assert.ok(!linux.flatMap(under).some(item => item.role === 'close' || item.role === 'windowMenu' || item.accelerator?.endsWith('+W')));
 });

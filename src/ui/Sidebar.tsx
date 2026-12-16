@@ -5,7 +5,7 @@ import type { Handing, WindowState } from '../protocol.ts';
 import { canComplete } from '../window.ts';
 import { dragRun } from './drop.ts';
 import { Art } from './Art.tsx';
-import { label, useHeld } from './keys.ts';
+import { label, NEW_WINDOW_SHORTCUT, useHeld } from './keys.ts';
 import { Rename } from './Rename.tsx';
 import { isObject } from './transcript.ts';
 import { app, called, shelf, shelved, title, UNTITLED, type Shelf, type State } from './store.ts';
@@ -76,7 +76,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
       <Art />
       <div className="window-bar window-start max-md:window-corner relative flex h-(--topbar-height) shrink-0 items-center justify-between ps-4.5 pe-2.5">
         <span className="text-sidebar-muted-foreground text-xs art:text-white/75"><b className="font-semibold text-sidebar-foreground art:text-white">Opt</b>Chat</span>
-        <Button variant="ghost-muted" size="icon-sm" aria-label="New window" title={`New window (${label('mod+shift+o')})`} onClick={() => { onPick(); void app.newWindow(profile); }}
+        <Button variant="ghost-muted" size="icon-sm" aria-label="New window" title={`New window (${label(NEW_WINDOW_SHORTCUT)})`} onClick={() => { onPick(); void app.newWindow(profile); }}
           className="art:text-white/80 art:hover:bg-white/15 art:hover:text-white"><SquarePenIcon /></Button>
       </div>
       <ul className="relative flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-2">

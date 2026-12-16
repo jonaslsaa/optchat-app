@@ -119,7 +119,11 @@ During a run, the server keeps follow-ups in order per window. A successful `age
 
 `window.queue` shows IDs, text, image counts and whether a message is being edited or sent. Edits hold delivery until Save or Cancel. Losing the editing page releases the edit and pauses the original. A stop or failed run holds the queue until Resume or a new prompt starts a turn. Complete and closing a connected window require sending or removing the waiting messages first.
 
-The server saves the original messages and attachments in its own `queues/` folder, grouped by a hash of `OPTCHAT_HOME`, with one file per window. A message stays there until Pi acknowledges it. Restart restores queues paused, not running. A connected conversation ends with its Pi, so the recovered queue is labeled separately and resuming it starts a new conversation. If delivery was interrupted, check the chat before resuming: Pi may already have received the message.
+The server saves the original messages and attachments in its own `queues/` folder, grouped by a hash of `OPTCHAT_HOME`, with one file per window. A message stays there until Pi acknowledges it. An edit holds the original on disk until Save or Cancel, so even a crash mid-edit leaves it paused. An in-flight send at restart or a failed send leaves delivery uncertain: check the chat before resuming, since Pi may already have received the message. Neither reconnect nor a new prompt releases that pause.
+
+`recovered(directory, home)` restores only local queues, always paused. A local connected conversation ends with its Pi, so its recovered queue is labeled separately and resuming it starts a new conversation. A remote host can request `remote` queues, or `all` for both. Remote prompts are bound to the machine, stable window ID, remote folder and conversation (`agent`) at the first enqueue. Never substitute a local folder. A completed or changed conversation allows take-back, not delivery.
+
+The host must keep that identity populated while offline. Call `pauseForReconnect()` on transport loss. After restoring the live window state, call `onReconnected()` and run the usual flush: only unsent, otherwise unpaused prompts are ready. At the final send the host must verify the expected conversation again, since the window can change while the message is in transit.
 
 ### What the app tells an agent
 

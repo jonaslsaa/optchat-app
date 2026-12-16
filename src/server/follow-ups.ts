@@ -7,8 +7,6 @@ import { FollowUp, type WindowState } from '../protocol.ts';
 import { command } from '../window.ts';
 import { profileDirectory } from './profiles.ts';
 
-export { command };
-
 const Item = Type.Object({ id: Type.String(), ...FollowUp.properties });
 const contents = {
   items: Type.Array(Item, { minItems: 1 }), sending: Type.Optional(Type.String()),
@@ -16,14 +14,13 @@ const contents = {
 };
 // A remote window has its own stable id, outside the local main/number namespace. Its conversation changes on Complete.
 const Remote = Type.Object({
-  window: Type.String({ pattern: '^[^/]+/(?!main$|[0-9]+$)[^/]+$' }), cwd: Type.String({ minLength: 1 }),
+  window: Type.String({ pattern: '^[^/]+/(?!main$|[0-9]+$)[a-z0-9._-]+$' }), cwd: Type.String({ minLength: 1 }),
   machine: Type.String({ minLength: 1 }), conversation: Type.String({ minLength: 1 }),
 });
 const LocalId = Type.String({ pattern: '^[^/]+/(main|[1-9][0-9]*)$' });
-const Saved = Type.Union([
-  Type.Object({ window: LocalId, cwd: Type.String(), ...contents }, { additionalProperties: false }),
-  Type.Object({ ...Remote.properties, ...contents }),
-]);
+const LocalQueue = Type.Object({ window: LocalId, cwd: Type.String(), ...contents }, { additionalProperties: false });
+const RemoteQueue = Type.Object({ ...Remote.properties, ...contents });
+const Saved = Type.Union([LocalQueue, RemoteQueue]);
 type QueueWindow = WindowState & { machine?: string };
 type Item = Static<typeof Item>;
 export type SavedQueue = Static<typeof Saved>;
@@ -35,6 +32,9 @@ export function queueDirectory(app: string, home: string) {
 const fileName = (id: string) => `${encodeURIComponent(id)}.json`;
 /** A bad file must not prevent other windows from opening. Leave its bytes alone for manual recovery.
  * Remote queues are opt-in: the local restorer would replace an unknown remote path with a local one. */
+export function recovered(directory: string, home: string, scope?: 'local'): Generator<Static<typeof LocalQueue>>;
+export function recovered(directory: string, home: string, scope: 'remote'): Generator<Static<typeof RemoteQueue>>;
+export function recovered(directory: string, home: string, scope: 'local' | 'remote' | 'all'): Generator<SavedQueue>;
 export function* recovered(directory: string, home: string, scope: 'local' | 'remote' | 'all' = 'local') {
   if (!existsSync(directory)) return;
   let names: string[];
@@ -99,21 +99,29 @@ export class FollowUps {
     }
   }
   private get blocked() { return this.offline ? 'Waiting for reconnect.' : this.wrongDestination; }
+  private get pauseReason() {
+    const wrong = !this.offline && this.wrongDestination;
+    if (!wrong) return this.paused?.reason ?? this.blocked;
+    return this.paused?.kind === 'uncertain' ? `${wrong} ${this.paused.reason}` : wrong;
+  }
   get pending() { return this.items.length > 0; }
   get active() { return !!this.sending || this.pending && !this.paused && !this.blocked; }
   get next() { return this.withdrawing || this.paused || this.blocked || this.sending || this.edit ? undefined : this.items[0]; }
   private show() {
     if (this.pending) this.state.queue = {
       items: this.items.map(({ id, text, images }) => ({ id, text, images: images?.length ?? 0 })),
-      editing: this.edit?.id, sending: this.sending, paused: this.paused?.reason ?? this.blocked,
+      editing: this.edit?.id, sending: this.sending, paused: this.pauseReason,
     };
     else { delete this.state.queue; this.paused = undefined; this.remote = undefined; }
     this.changed();
   }
-  private save(items: Item[], sending?: string) {
+  private save(items: Item[], { sending, remote = this.remote, editing = !!this.edit }: {
+    sending?: string; remote?: Static<typeof Remote>; editing?: boolean;
+  } = {}) {
     if (items.length) {
-      const to = this.remote ?? { window: this.state.id, cwd: this.state.cwd };
-      const paused = this.paused?.kind === 'prompt' ? 'manual' : this.paused?.kind;
+      const to = remote ?? { window: this.state.id, cwd: this.state.cwd };
+      // An editor cannot survive a restart. Keep the original paused without replacing a lost acknowledgement.
+      const paused = this.paused?.kind === 'uncertain' ? 'uncertain' : this.paused || editing ? 'manual' : undefined;
       mkdirSync(dirname(this.file), { recursive: true });
       const temp = `${this.file}.${process.pid}.new`;
       writeFileSync(temp, JSON.stringify({ ...to, items, sending, paused } satisfies SavedQueue), { mode: 0o600 });
@@ -121,25 +129,26 @@ export class FollowUps {
     } else rmSync(this.file, { force: true });
     this.items = items;
     this.sending = sending;
+    this.remote = remote;
   }
   add(message: FollowUp) {
     if (command(message.text)) throw new Error('Send commands directly instead of queuing them.');
     if (this.wrongDestination) throw new Error(this.wrongDestination);
+    let remote = this.remote;
     if (!this.pending) {
       const { id: window, cwd, machine, agent: conversation, completed } = this.state;
       if (machine !== undefined || !Value.Check(LocalId, window)) {
         const to = { window, cwd, machine, conversation };
         if (completed || !Value.Check(Remote, to)) throw new Error('Missing remote queue destination.');
-        this.remote = to;
+        remote = to;
       }
     }
-    this.save([...this.items, { ...message, id: randomUUID() }], this.sending);
+    this.save([...this.items, { ...message, id: randomUUID() }], { sending: this.sending, remote });
     this.show();
   }
   private setPause(pause?: typeof this.paused) {
     this.paused = pause;
-    // Only remote queues can start delivering automatically after restart.
-    if (this.remote) this.save(this.items, this.sending);
+    if (this.pending) this.save(this.items, { sending: this.sending });
     this.show();
   }
   pause(reason: string, resumeOnPrompt = false) {
@@ -153,7 +162,11 @@ export class FollowUps {
       if (pause?.kind === 'prompt' && this.paused === pause) this.setPause();
     };
   }
-  resume() { this.available(); this.setPause(); }
+  resume() {
+    this.available();
+    if (this.wrongDestination) throw new Error(this.wrongDestination);
+    this.setPause();
+  }
   private available() {
     if (this.edit) throw new Error('Finish editing the queued message first.');
     if (this.withdrawing) throw new Error('Taking messages back into the composer.');
@@ -167,6 +180,7 @@ export class FollowUps {
   }
   editQueued(id: string, client: object) {
     const { text, images } = this.find(id);
+    this.save(this.items, { editing: true });
     this.edit = { id, client }; this.show();
     return { text, images };
   }
@@ -175,13 +189,16 @@ export class FollowUps {
     if (message) {
       if (!message.text.trim() && !message.images?.length) throw new Error('A queued message cannot be empty.');
       if (command(message.text)) throw new Error('Send commands directly instead of queuing them.');
-      this.save(this.items.map(item => item.id === id ? { ...message, id } : item));
     }
+    const items = message ? this.items.map(item => item.id === id ? { ...message, id } : item) : this.items;
+    this.save(items, { editing: false });
     this.edit = undefined; this.show();
   }
   disconnected(client: object) {
     if (this.edit?.client !== client) return;
-    this.edit = undefined; this.pause('Editing interrupted.');
+    this.edit = undefined;
+    if (this.paused?.kind === 'uncertain') this.show();
+    else this.pause('Editing interrupted.');
   }
   remove(id: string) {
     this.find(id);
@@ -206,7 +223,7 @@ export class FollowUps {
     const item = this.find(id);
     if (this.blocked) throw new Error(this.blocked);
     try {
-      this.save(this.items, id); this.show();
+      this.save(this.items, { sending: id }); this.show();
       await send(item);
       this.save(this.items.filter(other => other.id !== id));
     } catch (error) {

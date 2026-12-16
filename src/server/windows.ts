@@ -13,6 +13,7 @@ import { type PiRpc, reason } from './pi.ts';
 import { profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT, older } from './setup.ts';
 import { localHost, type LocalOptions, type Target, type Versions, type WindowHost, type WindowSession } from './window-host.ts';
+import { windowRequest, windowTool } from './window-tools.ts';
 import { opens, project, restore, type Projection } from './window-records.ts';
 
 export interface WindowsOptions extends LocalOptions {
@@ -148,6 +149,13 @@ export class Windows {
     if (isMain(opened)) await this.look(opened);
     return { window: opened.state };
   }
+  /** Numeric app IDs are reusable after restart; a card must never open a different tab. */
+  linkEmpty(id: string) {
+    const opened = this.get(id);
+    opened.state.emptyRef = randomUUID();
+    this.changed(opened);
+    return opened.state.emptyRef;
+  }
   async prompt({ window, text, images, whenBusy = 'steer' }: Params<'prompt'>): Promise<Result<'prompt'>> {
     const opened = this.get(window);
     if (opened.closed) throw new Error('This window was closed.');
@@ -202,11 +210,12 @@ export class Windows {
     // the time it arrives, and a run that began meanwhile (a subagent's report) cannot make it fail.
     const send = () => {
       const { profile, machine } = opened.state;
-      if (opened.state.unused) { delete opened.state.unused; this.changed(opened); }
+      if (opened.state.unused) { delete opened.state.unused; delete opened.state.emptyRef; this.changed(opened); }
       if (machine && !command(text)) this.options.remote?.useMemory(profile, machine);
       return pi.request({ type: 'prompt', message: text, ...images?.length && { images }, streamingBehavior: whenBusy });
     };
     // pi-optchat's command, typed as a message, is Complete all the same.
+    if (text.trim() === '/complete') this.checkQueue(opened);
     return answered('prompt', methods.prompt.result, await (text.trim() === '/complete' ? this.handingOff(opened, send, { disposition: 'handled' }) : send()));
   }
   private async submit(opened: Opened, message: FollowUp, whenBusy: 'followUp' | 'steer'): Promise<Result<'prompt'>> {
@@ -284,22 +293,41 @@ export class Windows {
     delete opened.state.completionQueued;
     this.changed(opened);
   }
-  async complete({ window, action }: Params<'complete'>): Promise<Result<'complete'>> {
+  async complete(params: Params<'complete'>): Promise<Result<'complete'>> {
+    await this.requestCompletion(params, 'wait');
+    return {};
+  }
+  /** The tool acknowledges dispatch, not the outcome of a potentially minutes-long handoff. */
+  async requestCompletion({ window, action }: Params<'complete'>, mode: 'wait' | 'start') {
     const opened = this.get(window);
     if (opened.state.offline) throw offline();
-    if (action === 'cancel') { this.cancelCompletion(opened); return {}; }
+    if (action === 'cancel') { this.cancelCompletion(opened); return; }
+    // Waking an idle host can replay another run or even a different conversation. Decide
+    // whether to queue only after that replay; never force the run a tool could not see.
+    if (opened.pi?.wake && (action || opened.state.status === 'idle')) {
+      const { agent } = opened.state;
+      await opened.pi.wake();
+      if (opened.state.agent !== agent) throw new Error('The connected conversation changed. Check it before completing.');
+    }
     // Two pages asking to queue are not a force click. A stale force click after cancellation does nothing.
-    if (opened.state.completing || (action === 'force' && !opened.state.completionQueued)) return {};
+    if (opened.state.completing || (action === 'force' && !opened.state.completionQueued)) return;
     if (!canComplete(opened.state)) throw new Error('Complete hands a connected conversation to the main chat. This window has none to hand off.');
+    this.checkQueue(opened);
     if (!action && opened.state.status === 'running') {
-      this.checkQueue(opened);
       opened.state.completionQueued = true;
       this.changed(opened);
-      return {};
+      return 'queued';
     }
-    await opened.pi?.wake?.();
-    await this.handingOff(opened, () => this.running(window).request({ type: 'prompt', message: '/complete' }), undefined);
-    return {};
+    const pi = this.running(window);
+    const handoff = this.handingOff(opened, () => pi.request({ type: 'prompt', message: '/complete' }), undefined);
+    if (mode === 'wait') await handoff;
+    else this.watchHandoff(opened, handoff);
+    return 'started';
+  }
+  private watchHandoff({ state }: Opened, handoff: Promise<unknown>) {
+    void handoff.catch(error => {
+      if (!this.closing) this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
+    });
   }
   async close({ window, forget }: Params<'close'>, replacement?: string): Promise<Result<'close'>> {
     const opened = this.get(window);
@@ -462,7 +490,6 @@ export class Windows {
   /** Sends pi-optchat's `/complete`. Until Pi has answered it, the window takes no other message, and says it is `completing`.
    * One closed while it waited fails for that, which says nothing new: it answers `closed` instead. */
   private async handingOff<T, C>(opened: Opened, send: () => Promise<T>, closed: C) {
-    this.checkQueue(opened);
     delete opened.state.completionQueued;
     opened.state.completing = true; this.changed(opened);
     try { return await send(); } catch (error) { if (opened.closed) return closed; throw error; } finally { delete opened.state.completing; this.changed(opened); }
@@ -479,6 +506,7 @@ export class Windows {
     if (!opened) {
       opened = this.remember({ id, profile, role, cwd: host.directory(cwd), status: 'stopped', seq: 0, ...target && { machine: host.machine } }, host);
       if (role === 'connected') opened.state.unused = true;
+      if (previous?.emptyRef) opened.state.emptyRef = previous.emptyRef;
       if (previous?.name) opened.state.name = previous.name;
       if (previous?.model && previous.machine === host.machine) opened.pick = opened.state.model = previous.model;
       this.changed(opened);
@@ -661,6 +689,16 @@ export class Windows {
     this.changed(opened);
   }
   private record(opened: Opened, record: PiRecord, source: 'live' | 'replay') {
+    if (windowRequest(record)) {
+      // The daemon may replay a dialog after a disconnect. Never perform a side effect twice.
+      const pi = opened.pi;
+      if (source === 'live' && pi && !this.closing && !opened.closed) {
+        void windowTool(this, opened.state, record).catch(error => `Error: ${reason(error)}`).then(value => {
+          if (opened.pi === pi && pi.online) pi.send({ type: 'extension_ui_response', id: record.id, value });
+        });
+      }
+      return;
+    }
     const { state } = opened, change = project(opened, record);
     const { dialog, settled } = change;
     if (change.changed) opened.followUps.refresh(settled === 'stopped' ? 'Stopped.' : settled === 'failed' ? 'The last run failed.' : undefined);
@@ -675,9 +713,7 @@ export class Windows {
     if (change.title) void this.generate(opened, { mode: 'initial' }).catch(() => {});
     if (settled) opened.settled++;
     if (settled === 'complete' && !this.closing && !opened.closed) {
-      void this.complete({ window: state.id }).catch(error => {
-        if (!this.closing) this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
-      });
+      this.watchHandoff(opened, this.complete({ window: state.id }));
       return;
     }
     if (change.changed) this.changed(opened);

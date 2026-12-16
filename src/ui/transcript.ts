@@ -1,6 +1,6 @@
 import { said as recorded } from 'pi-optchat/core';
 import type { Message, PiRecord } from '../protocol.ts';
-import { asTyped, yours, type Cite, type Place, type Skill } from './cite.ts';
+import { asTyped, leadingSkills, yours, type Cite, type Place, type Skill } from './cite.ts';
 
 /** What the chat shows, and how it gets there. The chat is the profile's log: every item is a log entry, or what a message Pi
  * has not logged yet will be logged as, so a reply looks the same while it streams, after it is logged, and a year later.
@@ -281,19 +281,32 @@ export type Tool = Extract<Step, { type: 'tool' }>;
  * reply, which is its work and then its answer, or the handoff a connected window's agent wrote for the main chat (`body`, empty
  * until it is written). `items` is what the part was made from. Your message is what you typed, apart from what it `cites` and
  * the `skill` it runs; an answer's `said` is the messages it is, one for each of its blocks. */
+/** Who opened a connected window with an auto-sent first message (`window-tools.ts`). */
+export type Opener = { kind: 'main' } | { kind: 'window'; agent: string };
+const AGENT_OPENED = /^\[Opened by (?:(Main chat)|connected window ([0-9a-f]{8})) agent, not the user\]\n\n([\s\S]*)$/;
+/** Reads the server's prefix from an auto-sent opening prompt (after any expanded leading `<skill>` blocks), returning who opened it, the prompt body, and any skills loaded for it. */
+export function agentOpened(text: string): { by: Opener; text: string; skills: Skill[] } | undefined {
+  const { skills, text: rest } = leadingSkills(text);
+  const match = AGENT_OPENED.exec(rest);
+  if (!match) return;
+  const [, main, agent, body] = match;
+  return { by: main ? { kind: 'main' } : { kind: 'window', agent }, text: body, skills };
+}
+
 export type Part = { key: number; items: readonly Item[] } & (
   | { type: 'user'; date: string; text: string; cites: Cite[]; skills: Skill[]; /** Sent, and not in Pi's copy yet (`Line.pending`). */ pending?: boolean; /** Each by its name in the profile, or as an address where it is not kept there. */ images: string[] }
+  | { type: 'prompt'; date: string; by: Opener; text: string; skills: Skill[]; images: string[] }
   | { type: 'note'; text: string }
   | { type: 'work'; date: string; reports: Report[] }
   | { type: 'handoff'; date: string; body: string }
-  | { type: 'window'; date: string; agent: string; task: string; ended?: string }
+  | { type: 'window'; date: string; agent: string; task: string; by?: 'agent'; ended?: string }
   | { type: 'reply'; steps: Step[]; answer?: { text: string; said: readonly Item[]; streaming?: boolean }; from: string; to: string; stopped: boolean });
 
-/** What pi-optchat tells the main chat when you open a connected window (its `agents.ts`), in the app or in a terminal's Pi
- * ("…in a Pi window of its own."): written for the agent, which it tells not to do the work itself and how to reach the window. */
-const OPENED = /^\[([\w-]+)\] User started a connected conversation in .+?\. That agent is handling this request with the user directly; don't do it yourself\. Initial message: ([\s\S]*)\n\n(?:Use tell with this agent ID|It runs in another Pi process)[^\n]*$/;
+/** What pi-optchat tells the main chat when you or an agent opens a connected window (its `agents.ts`), in the app or in a
+ * terminal's Pi ("…in a Pi window of its own."): written for the agent, which it tells not to do the work itself and how to reach the window. */
+const OPENED = /^\[([\w-]+)\] (User|An agent) started a connected conversation in .+?\. That agent is handling this request with the user directly; don't do it yourself\. Initial message: ([\s\S]*)\n\n(?:Use tell with this agent ID|It runs in another Pi process)[^\n]*$/;
 /** How the handoff of a connected conversation begins, completed or cut off (pi-optchat's `deliverHandoff`). */
-const HANDED = /^Connected conversation (?:completed by user|interrupted \(([\w-]+)\))\. This describes the conversation ending, not proof that every task succeeded\.\n/;
+const HANDED = /^Connected conversation (?:completed(?: by user)?|interrupted \(([\w-]+)\))\. This describes the conversation ending, not proof that every task succeeded\.\n/;
 /** The window and any child runs pi-optchat lists after the summary. Only remove complete records at the very end. */
 const HANDOFF_SOURCES = /(?:\n\[[\w-]+\] \w+(?: · parent [\w-]+)?\n(?:Full transcript: .+|No transcript available\. Run metadata: .+|Full chat: zoom\("[\w-]+"\))(?:\nTranscript read failed: .+)?)+$/;
 
@@ -313,9 +326,12 @@ export function parts(items: readonly Item[], previous: readonly Part[] = []): P
     // A handoff is one part, from the request for it on, and no part of the reply before it.
     if (last && (item.handoff ? last[0].handoff && item.kind !== 'work' : inReply(item) && inReply(last[0]) && !last[0].handoff)) last.push(item); else groups.push([item]);
   }
+  const firstUser = items[0]?.key === 0 ? items.find(item => item.kind === 'user') : undefined;
   const made = groups.map(group => {
+    const opener = group[0] === firstUser && !group[0].pending ? agentOpened(group[0].text) : undefined;
     const old = before.get(group[0].key);
-    return old && old.items.length === group.length && old.items.every((item, at) => same(item, group[at])) ? old : part(group);
+    return old && old.items.length === group.length && old.items.every((item, at) => same(item, group[at]))
+      && (old.type === 'prompt') === !!opener ? old : part(group, opener);
   });
   // A report that does not say its agent's title is named by its number; the call that started the agent, where the chat
   // reaches back to it, has the title. A window that was opened ended with its handoff, where the chat has it.
@@ -329,6 +345,23 @@ export function parts(items: readonly Item[], previous: readonly Part[] = []): P
 }
 /** The agents a `spawn` call started, in the order of its tasks: pi-optchat answers `Started: <id>, <id>.`. */
 export const started = (step: Step): string[] => step.type === 'tool' && step.name === 'spawn' ? /^Started: ([^.]+)\./.exec(step.output ?? '')?.[1].split(', ') ?? [] : [];
+const OPENED_CONVERSATION = /^Opened conversation ([^\s.]+)\./;
+const OPENED_EMPTY = /^Opened empty tab \(app window reference: ([^)\s]+)\)\./;
+/** A connected window created by a successful `open_window` tool call: either a started conversation (`agent`, 8 hex) or an
+ * empty tab (`ref`, independent of its reusable app ID). `label` is the title or prompt it was asked for, as a fallback before the window is named. */
+export type OpenedWindow =
+  | { kind: 'agent'; agent: string; label?: string }
+  | { kind: 'empty'; ref: string; label?: string };
+export function openedWindow(step: Step): OpenedWindow | undefined {
+  if (step.type !== 'tool' || step.name !== 'open_window' || step.failed || !step.output) return;
+  const output = step.output.trim();
+  const label = typeof step.args.title === 'string' && step.args.title.trim() ? step.args.title.trim()
+    : typeof step.args.prompt === 'string' && step.args.prompt.trim() ? step.args.prompt.trim() : undefined;
+  const conversation = OPENED_CONVERSATION.exec(output);
+  if (conversation) return { kind: 'agent', agent: conversation[1], label };
+  const empty = OPENED_EMPTY.exec(output);
+  if (empty) return { kind: 'empty', ref: empty[1], label };
+}
 /** The agents a `spawn` call started, each with the title it was given. */
 function spawned(step: Step): [id: string, title: string][] {
   const tasks = step.type === 'tool' && step.name === 'spawn' && Array.isArray(step.args.tasks) ? step.args.tasks : [];
@@ -347,7 +380,7 @@ function pictured(text: string, live?: string[]) {
   const images = live ?? [...text.matchAll(IMAGE)].map(match => match[1]);
   return { images, text: images.length ? text.replace(IMAGE, '').trim() : text };
 }
-function part(items: readonly Item[]): Part {
+function part(items: readonly Item[], opener?: { by: Opener; text: string; skills: Skill[] }): Part {
   const [first] = items, last = items.at(-1)!, common = { key: first.key, items };
   if (first.handoff) {
     // The handoff is the text of the agent's last message, if that was text and no tool call, as pi-optchat reads it (its `handoffText`).
@@ -355,14 +388,18 @@ function part(items: readonly Item[]): Part {
     return { ...common, type: 'handoff', date: last.date, body: written ? text(closing(items)) : '' };
   }
   if (first.kind === 'user') {
+    if (opener) {
+      const { images, text: body } = pictured(opener.text, first.images);
+      return { ...common, type: 'prompt', date: first.date, by: opener.by, skills: opener.skills, text: body.trim(), images };
+    }
     // A picture is named under what was typed. One that is named in what the message cites is the cited message's.
     const { skills, cites, text } = yours(first.text), { images, text: typed } = pictured(text, first.images);
     return { ...common, type: 'user', date: first.date, skills, cites, text: typed.trim(), images, ...first.pending && { pending: true } };
   }
   if (first.kind === 'note') return { ...common, type: 'note', text: first.text };
   if (first.kind === 'work') {
-    const [, agent, task] = OPENED.exec(first.text) ?? [];
-    return agent ? { ...common, type: 'window', date: first.date, agent, task } : { ...common, type: 'work', date: first.date, reports: reported(first.text) };
+    const [, agent, who, task] = OPENED.exec(first.text) ?? [];
+    return agent ? { ...common, type: 'window', date: first.date, agent, task, ...who === 'An agent' && { by: 'agent' as const } } : { ...common, type: 'work', date: first.date, reports: reported(first.text) };
   }
   // What the agent was saying when it was stopped stays in view, as its answer does.
   const cut = last.kind === 'echo' && last.text.startsWith('Agent aborted'), answer = closing(cut ? items.slice(0, -1) : items);
@@ -469,8 +506,11 @@ export function worked({ from, to, stopped, steps }: Extract<Part, { type: 'repl
  * typed, with what it cites (`asTyped`). */
 export function recalled(chat: readonly Item[], text: string, back: boolean) {
   // A picture you sent is not text to send again: the log names it, and a message as Pi has it says only that there was one.
+  // An auto-sent first message from an agent is not something you typed.
+  const firstUser = chat[0]?.key === 0 ? chat.find(item => item.kind === 'user') : undefined;
   const said = chat.flatMap(item => {
-    const said = yours(item.kind === 'user' ? item.text : '');
+    if (item.kind !== 'user' || (item === firstUser && agentOpened(item.text))) return [];
+    const said = yours(item.text);
     return asTyped({ ...said, text: said.text.replace(/\[image(?: [0-9a-f]{16})?\]/g, '').trim() }).trim() || [];
   });
   // A draft that cites with nothing typed under it carries a trailing blank line in `citing`, while `past` is trimmed: match
@@ -490,6 +530,7 @@ const VERBS: Record<string, [doing: string, done: string]> = {
   bash: ['Running', 'Ran'], read: ['Reading', 'Read'], edit: ['Editing', 'Edited'], write: ['Writing', 'Wrote'],
   grep: ['Searching for', 'Searched for'], find: ['Finding', 'Found'], ls: ['Listing', 'Listed'],
   zoom: ['Looking back', 'Looked back'], search: ['Searching memory for', 'Searched memory for'], date: ['Checking the date of', 'Checked the date of'], tell: ['Telling', 'Told'],
+  open_window: ['Opening window', 'Opened window'], complete_window: ['Requesting handoff', 'Requested handoff'],
 };
 /** When the messages of a stretch of the log were said: its earliest and its latest. */
 export interface Span { from: string; to: string }
@@ -511,8 +552,8 @@ export interface Wanted { lines: readonly Place[]; runs: readonly string[] }
 export const NOTHING_WANTED: Wanted = { lines: [], runs: [] };
 /** What the app looks up for a call to say it in words: the line a zoom opened, the run it opened or that was told something. */
 export function wanted({ name, args }: Pick<Tool, 'name' | 'args'>): Wanted {
-  const opened = name === 'zoom' ? zoomed(args) : undefined, told = name === 'tell' && typeof args.id === 'string' ? args.id : undefined;
-  return { lines: opened && 'line' in opened ? [opened.line] : [], runs: opened && 'run' in opened ? [opened.run] : told ? [told] : [] };
+  const opened = name === 'zoom' ? zoomed(args) : undefined, run = (name === 'tell' || name === 'complete_window') && typeof args.id === 'string' ? args.id : undefined;
+  return { lines: opened && 'line' in opened ? [opened.line] : [], runs: opened && 'run' in opened ? [opened.run] : run ? [run] : [] };
 }
 /** An agent's title in a line that says what was done to it, set apart from the words around it. */
 const quoted = (title: string) => `“${title}”`;
@@ -621,6 +662,10 @@ export function act({ key: place, name, args, output, failed, date }: Tool, live
     said.push('id');
     subject = title ? quoted(title) : 'an agent';
     if (typeof message === 'string') detail = [{ text: message }];
+  } else if (name === 'complete_window' && typeof given.id === 'string') {
+    const title = names.run?.(given.id);
+    hint = given.id;
+    if (title) subject = quoted(title);
   }
   // Lookups open straight to the result. Keep the request in the tooltip only.
   if (opened) {

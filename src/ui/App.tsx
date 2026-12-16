@@ -130,7 +130,7 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
   // The connected windows whose handoff the main chat's Pi is writing, which are read for until it is done, as agents at work are,
   // and from a connected window too, whose sidebar has them: by what the owner says, whichever window is shown. Its status line
   // counts them; a Pi in a terminal says nothing, so then they are looked for.
-  const handing = own ? undefined : state.agents[profile]?.handing, owner = windows.find(({ id }) => id === mainOf(profile));
+  const handing = state.agents[profile]?.handing, owner = windows.find(({ id }) => id === mainOf(profile));
   const owns = owner?.status === 'stopped' ? undefined : owner && state.live[owner.id]?.status.optchat, outside = owner?.outside !== undefined;
   useAgents(profile, { closed: own || !panel, pulse: `${pulse} ${owns}`, busy: handingOff(owns, state.agents[profile]) || polled(own ? [] : agents ?? [], outside) || !own && agentsWork, connected: state.connection === 'open' });
   // A connected window's own chat says when its agents start and report, so only one of them at work has it read again and again.
@@ -191,7 +191,7 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
               </p>
               {window.unused && !window.completed && !window.offline && <WindowPicker state={state} profile={profile} window={window} onMachines={onMachines} />}
             </div>
-          ) : <Timeline ref={timeline} items={items} live={live} running={!window.offline && window.status === 'running'} starting={!window.offline && window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={own ? undefined : windows} handing={handing} onWindow={openWindow} footer={queue} />}
+          ) : <Timeline ref={timeline} items={items} live={live} running={!window.offline && window.status === 'running'} starting={!window.offline && window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={windows} handing={handing} onWindow={openWindow} footer={queue} />}
           {!panel && agentsWork && agents && (
             // The line goes when the panel opens: the focus goes first to the panel's button, where closing the panel brings it back.
             <AtWork agents={agents} under={parent} onOpen={() => { panelButton.current?.focus(); setPanel({}); }} />

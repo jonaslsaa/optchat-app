@@ -1,5 +1,6 @@
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
+import { windowRequest } from './window-tools.ts';
 import { dialogTimeout } from '../window.ts';
 import type { PiRecord, WindowState } from '../protocol.ts';
 
@@ -126,8 +127,8 @@ export function restore(opened: Projection, snapshot: Snapshot) {
   if (state.agent !== fresh.agent) { delete state.title; delete opened.generation; delete state.titling; }
   Object.assign(state, { status: fresh.status, cwd: fresh.cwd, agent: fresh.agent,
     since: fresh.since, completed: fresh.completed, completing: fresh.completing, seq: offset + fresh.seq });
-  opened.ui = new Map(snapshot.ui);
-  opened.records = snapshot.records.map(({ seq, record }) => ({ seq: offset + seq, record }));
+  opened.ui = new Map(snapshot.ui.filter(([, record]) => !windowRequest(record)));
+  opened.records = snapshot.records.filter(({ record }) => !windowRequest(record)).map(({ seq, record }) => ({ seq: offset + seq, record }));
   opened.dropped = offset + snapshot.dropped;
   opened.initialTitle = snapshot.initialTitle; opened.native = snapshot.native; opened.failed = snapshot.failed; opened.fault = snapshot.fault;
 }

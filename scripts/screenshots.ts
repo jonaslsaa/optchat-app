@@ -154,6 +154,14 @@ handing(handoff, NOW - 30_000);
 const interrupted = createProfile(home, 'interrupted');
 seed(interrupted, 1, NOW, [[...HANDING[0], ['work', '[9b2e4f17] Connected conversation interrupted (owner-stopped). This describes the conversation ending, not proof that every task succeeded.\nThe sidebar only knew about open windows. The handoff was still running after the restart, but its window was gone.\n[9b2e4f17] interrupted\nFull transcript: /tmp/runs/9b2e4f17.jsonl\n\nFull chat: zoom("9b2e4f17")']]]);
 writeRun(interrupted, { id: '9b2e4f17', title: 'Show handoffs after a restart', state: 'interrupted', started: NOW - 600_000, ended: NOW, connected: true, handoff: { reason: 'owner-stopped', delivered: true } });
+// An agent-opened connected window and the clickable card left in the chat that opened it.
+const openedByAgent = createProfile(home, 'agent-opened');
+seed(openedByAgent, 1, NOW, [[
+  ['user', 'Spin off a connected window to check the nightly canary alert.'],
+  ['tool', `open_window ${JSON.stringify({ title: 'Nightly canary', prompt: 'Check why the nightly canary alert fires at 02:00 UTC.' })}`],
+  ['echo', 'open_window: Opened conversation w1. Opening message started.'],
+  ['talk', 'I opened a connected window to investigate the 02:00 UTC canary alert.'],
+]]);
 // A chat with agents of its own, and the agents a connected window of it starts.
 const delegating = createProfile(home, 'delegating');
 seed(delegating, TEAM.length, NOW, TEAM);
@@ -1828,6 +1836,23 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('button', { name: 'Show handoffs after a restart' }).waitFor();
     await shot(page, '339-window-interrupted');
     await page.context().close();
+  }
+  // An agent-opened connected window: the clickable card with right arrow in the originating chat, and the attributed prompt card
+  // in the connected window it opened.
+  {
+    const opened = (await control.request('open', { profile: 'agent-opened', role: 'connected' })).window;
+    await control.request('rename', { window: opened.id, name: 'Nightly canary' });
+    await control.request('prompt', { window: opened.id, text: '[Opened by Main chat agent, not the user]\n\nCheck why the nightly canary alert fires at 02:00 UTC.' });
+    for (const dark of [false, true]) {
+      const page = await open(['agent-opened'], { dark: dark || allDark });
+      const card = page.getByRole('main').getByRole('button', { name: /Connected window.*Nightly canary/ });
+      await card.waitFor();
+      await shot(page, dark ? '341-agent-opened-card-dark' : '340-agent-opened-card');
+      await card.click();
+      await page.getByText('Opened by Main chat agent', { exact: false }).waitFor();
+      await shot(page, dark ? '343-agent-opened-prompt-dark' : '342-agent-opened-prompt');
+      await page.context().close();
+    }
   }
   // A connected window's own agents: under the call that started them and over the composer, its panel with their list (none of
   // the main chat's, and no GitHub), one of them opened, and the list in the dark.

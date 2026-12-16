@@ -5,6 +5,7 @@ import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import type { PiRecord, Push } from '../src/protocol.ts';
 import type { WindowEvents, WindowHost } from '../src/server/window-host.ts';
 import { Pi } from '../src/server/pi.ts';
+import { windowTool } from '../src/server/window-tools.ts';
 import { Windows } from '../src/server/windows.ts';
 import { createProfile, temporaryHome } from './support.ts';
 
@@ -20,7 +21,7 @@ async function hosted(replay: PiRecord[] = []) {
     push: push => pushes.push(push), pi: async () => ({ command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] }),
     catalog: async () => assert.fail('local catalog') });
   const link = { online: true, failAttach: false, failDetach: false,
-    async attaching(_events: WindowEvents) {}, async detaching() {} };
+    async attaching(_events: WindowEvents) {}, async detaching() {}, handoff: Promise.resolve() };
   let events: WindowEvents;
   const host: WindowHost = {
     machine: 'lab', directory: () => '/only-on-lab', catalog: async () => ({ models: [] }),
@@ -46,6 +47,7 @@ async function hosted(replay: PiRecord[] = []) {
             if (command.type === 'get_state') return { model: { provider: 'test', id: 'host-model' }, thinkingLevel: 'off' };
             if (command.type === 'get_commands') return { commands: [] };
             actions.push(String(command.message));
+            if (command.message === '/complete') await link.handoff;
             return { disposition: 'started' };
           },
           send: () => assert.fail(),
@@ -65,6 +67,33 @@ async function attached(replay?: PiRecord[]) {
   const fixture = await hosted(replay);
   return { ...fixture, events: await fixture.attach() };
 }
+
+test('two servers reusing work/1 never share an empty-tab card target', async () => {
+  const open = async () => {
+    const { windows, state } = await attached();
+    await windowTool(windows, state, { type: 'extension_ui_request', placeholder: JSON.stringify({ action: 'open', machine: '@local' }) });
+    const tab = windows.list().windows.find(w => w.id === 'work/1');
+    assert.ok(tab?.emptyRef);
+    await windows.shutdown();
+    return tab.emptyRef;
+  };
+  assert.notEqual(await open(), await open());
+});
+
+test('a window tool acknowledges handoff start without waiting for the summary and reports later failure', { timeout: 5000 }, async () => {
+  const { windows, link, state, actions, pushes } = await attached([start, user, settled]);
+  const held = Promise.withResolvers<void>();
+  link.handoff = held.promise;
+  const main = (await windows.open({ profile: 'work' })).window;
+  const reply = await windowTool(windows, main, { type: 'extension_ui_request', placeholder: JSON.stringify({ action: 'complete', id: state.agent }) });
+  assert.equal(reply, 'Handoff started.');
+  assert.ok(state.completing);
+  assert.deepEqual(actions, ['/complete']);
+  held.reject(new Error('Link lost'));
+  await setImmediate();
+  assert.ok(pushes.some(p => p.push === 'window' && p.error === 'Could not hand off: Link lost'));
+  await windows.shutdown();
+});
 
 test('a transport gap is not an exit, remote work does not hold the app open, and quitting detaches', async () => {
   const { windows, open, state, window, actions, events, link } = await attached();
@@ -96,7 +125,8 @@ test('replayed settlements project status and records without naming, handing of
   const { windows, events, window, actions, state, link, pushes } = await attached();
   events.record(start);
   await windows.complete({ window });
-  events.replay([user, settled]);
+  events.replay([user, { type: 'extension_ui_request', method: 'input', title: 'optchat.window', placeholder: '{"action":"open","machine":"@local"}' }, settled]);
+  assert.equal(windows.list().windows.length, 1, 'a replayed tool cannot open another window');
   assert.equal(state.completionQueued, undefined);
   assert.ok(pushes.some(p => p.push === 'window' && p.error?.includes('Queued Complete was cancelled')));
   events.record(start);

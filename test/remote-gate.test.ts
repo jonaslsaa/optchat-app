@@ -81,7 +81,7 @@ function accountFor(t: TestContext, home: string, idleMs = 300) {
       }
       const messages = [];
       require('node:readline').createInterface({input:process.stdin}).on('line', line => {
-        const {type, message, id, provider, modelId, level} = JSON.parse(line);
+        const {type, message, id, provider, modelId, level, value} = JSON.parse(line);
         const answer = data => send({type:'response',success:true,id,data});
         if (type === 'set_model') { model = {provider, id:modelId}; answer(); }
         if (type === 'set_thinking_level') { thinkingLevel = level; answer(); }
@@ -95,11 +95,12 @@ function accountFor(t: TestContext, home: string, idleMs = 300) {
           messages.push(message); send({type:'agent_start'});
           send({type:'message_update', text:'streamed'});
           if (message === 'hold') {const done = setInterval(() => {if (fs.existsSync(path.join(process.env.HOME,'finish'))) {clearInterval(done); send({type:'agent_settled'});}}, 20);}
+          else if (message.startsWith('window:')) send({type:'extension_ui_request',method:'input',id:'tool',title:'optchat.window',placeholder:message.slice(7)});
           else if (message === 'dialog') send({type:'extension_ui_request',method:'confirm',id:'question'});
           else send({type:'agent_settled'});
           answer({disposition:'started'});
         }
-        if (type === 'extension_ui_response') { messages.push(id);send({type:'agent_settled'}); }
+        if (type === 'extension_ui_response') { messages.push(value ?? id);send({type:'agent_settled'}); }
       }).on('close', () => process.exit());
       return;
     }
@@ -482,6 +483,33 @@ test('changing an unused destination replaces its binding, not an active convers
   assert.deepEqual(windows.list().windows.map(w => w.id), [window]);
   assert.partialDeepStrictEqual((await windows.command({ window, command: { type: 'get_messages' } })).data,
     { cwd: join(account, 'project'), messages: ['first'] });
+});
+
+test('a remote window opens a sibling on the same machine and queues its own handoff', async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work');
+  const { remote, lab, account } = accountFor(t, home);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: first } = await windows.open({ profile: 'work', role: 'connected', machine: 'lab' });
+  const send = (args: object) => windows.prompt({ window: first.id, text: `window:${JSON.stringify(args)}` });
+  await send({ action: 'open', title: 'Remote sibling', model: 'fixture/other', thinking: 'high', prompt: 'A separate discussion' });
+  await until(() => first.status === 'idle');
+  const sibling = windows.list().windows.find(w => w.name === 'Remote sibling');
+  assert.ok(sibling);
+  assert.partialDeepStrictEqual(sibling, { machine: 'lab', profile: 'work', cwd: join(account, 'project'),
+    model: { provider: 'fixture', model: 'other', thinking: 'high' } });
+  const messages = async (window: string) => (await windows.command({ window, command: { type: 'get_messages' } })).data;
+  assert.partialDeepStrictEqual(await messages(sibling.id), { messages: ['[Opened by connected window first agent, not the user]\n\nA separate discussion'] });
+  await send({ action: 'open', machine: '@local', title: 'Local tab' });
+  await until(() => first.status === 'idle');
+  const local = windows.list().windows.find(w => w.name === 'Local tab');
+  assert.ok(local && !local.machine && !local.model, 'let the other machine choose its own default');
+  await send({ action: 'complete' });
+  await until(() => first.completed === true);
+  assert.match(JSON.stringify(await messages(first.id)), /Complete queued/);
+  assert.ok(!sibling.completed);
+  assert.ok(!JSON.stringify(windows.records({ window: first.id })).includes('optchat.window'));
 });
 
 test('remote windows wait for Home, survive bridge and app restarts, retain dialogs and reuse Pi across Complete', async t => {

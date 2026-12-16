@@ -267,6 +267,7 @@ function handoff() {
 }
 const commands: Record<string, (command: Record<string, unknown>) => unknown> = {
   get_state: () => ({ model, thinkingLevel, isStreaming: running, pid: process.pid, args: process.argv.slice(2), home: process.env.OPTCHAT_HOME, cwd: process.cwd() }),
+  open_empty_tab: ({ title }) => write({ type: 'extension_ui_request', method: 'input', id: 'open-tab', title: 'optchat.window', placeholder: JSON.stringify({ action: 'open', title }) }),
   get_messages: () => ({ messages }),
   get_available_models: () => ({ models }),
   // As Pi lists them: what extensions add (pi-optchat's three, and Pi's own `mcp`), a prompt template, and skills.

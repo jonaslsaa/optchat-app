@@ -104,15 +104,23 @@ export function skillNames(text: string) {
 const RESIZED = /\n*^\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+\.\d+ to map to original image\.\]$/gm;
 /** Your message as the chat shows it: the skills it runs, what it cites, and what was typed, which may name skills in it. */
 export interface Yours { skills: Skill[]; cites: Cite[]; text: string }
+/** Leading `<skill>` blocks Pi or pi-optchat put in front of a message, and the text that follows them. */
+export function leadingSkills(message: string): { skills: Skill[]; text: string } {
+  // Sticky, the blocks are those the message begins with, one right after another.
+  const blocks = [...message.matchAll(SKILL)];
+  if (!blocks.length) return { skills: [], text: message };
+  return {
+    skills: blocks.map(([, name, path, body]) => ({ name, path, body })),
+    text: message.slice(blocks.reduce((end, [block]) => end + block.length, 0)),
+  };
+}
 /** Your message, read as Pi sent it or as it was typed: the skills Pi sent in front of it (the one it begins with, as Pi sends
  * it, or those pi-optchat found in it), then what it cites (`cited`) and what was typed under that. As typed, it runs none:
  * only Pi knows which of the names in it are skills, until it has sent them. */
 export function yours(said: string): Yours {
-  // Sticky, the blocks are those the message begins with, one right after another.
-  const message = said.replace(RESIZED, ''), blocks = [...message.matchAll(SKILL)];
-  if (!blocks.length) return { skills: [], ...cited(message) };
-  const { cites, text } = cited(message.slice(blocks.reduce((end, [block]) => end + block.length, 0)));
-  return { skills: blocks.map(([, name, path, body]) => ({ name, path, body })), cites, text: text.trim() };
+  const { skills, text: rest } = leadingSkills(said.replace(RESIZED, ''));
+  const { cites, text } = cited(rest);
+  return { skills, cites, text: skills.length ? text.trim() : text };
 }
 /** Your message as Pi will send it, while it has not yet (the row shown the moment it is sent): the skills named in it that
  * the window's Pi lists (`known`), by their names. As pi-optchat leaves it to Pi, a message that begins with the one skill it

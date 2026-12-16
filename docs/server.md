@@ -110,7 +110,7 @@ A run's finished messages are in `history` as soon as pi-optchat has logged them
 
 ## Windows
 
-`Windows` manages conversations; a `WindowHost` (`src/server/window-host.ts`) supplies the working directory, Pi session, model catalog and title service. The server currently opens only local windows. They keep their existing IDs (`profile/main`, `profile/1`, …). A host can supply a stable key for a connected window (lowercase letters, digits and `._-`; starts with a letter or digit, never `main` or all digits); its conversation ID changes on Complete, but its window ID does not.
+`Windows` manages conversations; a `WindowHost` (`src/server/window-host.ts`) supplies the working directory, Pi session, model catalog and title service. Local windows keep their existing IDs (`profile/main`, `profile/1`, …). A host can supply a stable key for a connected window (lowercase letters, digits and `._-`; starts with a letter or digit, never `main` or all digits); its conversation ID changes on Complete, but its window ID does not.
 
 Closing a window asks its session to **stop**. If a host owns the Pi independently, it must confirm a stop by key even when there is no session attached; a failed stop leaves the window available to retry. Quitting asks it to **detach**: for our local child process that also means stopping it, but a host can keep its own Pi running. Only local work counts towards quit, keep-awake and restart decisions. Losing the connection to a session is not a Pi exit: its `online` flag is independent of the last known run status.
 
@@ -256,3 +256,12 @@ An `@` in the composer lists files to name in the message (`mentions`, `src/serv
 ## From T3 Code
 
 The Pi handling follows [T3 Code](https://github.com/pingdotgg/t3code)'s Pi adapter in what it does, with none of its code: each Pi in its own process group, records split on line feeds only, prompts always sent with a queueing behaviour so one that lands as a run starts is queued instead of failing, `clear_queue` before `abort` when Pi has waiting user messages, and numbered records for catching up.
+
+
+### Agent window requests
+
+The startup addendum advertises `OptChat desktop: window tools v1.` to pi-optchat, including on the existing remote host protocol. The extension uses Pi RPC's request/response channel (`input` with title `optchat.window`, JSON in the placeholder); the server answers directly, never the page. Only live requests act. A replay after a disconnect must neither open a second window nor offer a stale dialog to the user.
+
+The source pipe determines the profile and the default machine, directory, model and thinking. Switching machines without an explicit model or level leaves the model choice to Pi on the destination. `open_window` uses ordinary Open, Rename, model choice and Prompt, including the normal per-profile SSH opt-in. It returns the conversation ID when started, or a unique `emptyRef` before a conversation exists. The reference follows an unused tab across destination changes and expires on its first prompt. `complete_window` checks the target against the source: Main names a connected conversation in this profile by its current `agent`, never by the reusable app window ID; a window can only hand itself back. The ordinary Complete queue, including its cancellation on stop or new input, applies. An idle target acknowledges the start of its handoff without holding up the caller while it writes the summary; later errors go to the page just like a queued Complete. If the profile is owned by Pi in a terminal, that Main can complete its own terminal conversations but not a desktop window attached to it. Use the app window’s Complete button or ask that window itself to wrap up.
+
+Run `PI_OPTCHAT=<pi-optchat checkout> node --test test/window-tools.ts` with both projects' dependencies installed to exercise this path through real Pi processes and a local fixture provider.

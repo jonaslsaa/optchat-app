@@ -66,6 +66,8 @@ If the agent is still working, **Complete** waits for it to finish. Click the cl
 
 In a remote window, `@` lists files on that machine. A chart or screenshot the agent shows you comes from there too. Paste or drop an image from your computer to send it along. If a machine is gone for good, click the × beside its offline window to forget it without stopping Pi on that machine.
 
+You can also ask Main or a connected window to open a separate conversation for you, here or on another machine. It opens in the background. If the agent starts it with a message, you can see who sent it. Ask the window to wrap up, or ask Main to hand it back.
+
 Connected windows get a short title from your first message. Double-click to rename one, or right-click it in the sidebar and choose **Regenerate title** to use the conversation so far.
 
 <p align="center">

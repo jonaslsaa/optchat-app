@@ -41,13 +41,20 @@ function machineDetails(text: string) {
 }
 
 /** Use only the SSH destination, path overrides and versions. No sign-in commands, install plan or profile list. */
-export function machineDiagnostic(machine: Machine, check: MachineCheck, signInError?: string) {
+export function machineDiagnostic(machine: Machine, check: MachineCheck) {
   const { cwd, node, pi } = machine;
   const versions = [check.node && `Node ${check.node}`, check.pi && `Pi ${check.pi}`, check.optchat && `pi-optchat ${check.optchat}`];
   const details = [
-    `${signInError ? 'Sign-in' : 'Setup'} failed: ${machine.name ?? machine.host}`, `SSH: ${address(machine)}`,
+    `Setup failed: ${machine.name ?? machine.host}`, `SSH: ${address(machine)}`,
     cwd && `Folder: ${cwd}`, node && `Node path: ${node}`, pi && `Pi path: ${pi}`,
-    versions.filter(Boolean).join(' · '), signInError ?? check.message,
+    versions.filter(Boolean).join(' · '), check.message,
   ];
   return diagnostic('this failed remote machine setup in OptChat', machineDetails(details.filter(Boolean).join('\n')));
+}
+
+/** Deliberately build from fixed labels, never from provider output, a URL, a command or a code. */
+export function loginDiagnostic(provider: string, machine: Machine | undefined, problem: string) {
+  const snapshot = cite([`Sign-in failed: ${provider}`, machine ? machineDetails(`SSH: ${address(machine)}`) : 'This computer', problem].join('\n'));
+  const prompt = 'Diagnose this Pi sign-in problem without changing anything or accessing credentials, sign-in links or codes. Explain the cause, then ask “Do you want me to just fix it?” and wait for my approval before making any changes. Leave all sign-in steps and approvals to me.';
+  return { text: snapshot.text, draft: citing([snapshot], prompt) };
 }

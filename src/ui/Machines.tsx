@@ -1,13 +1,13 @@
 import { CheckIcon, ChevronsUpDownIcon, CircleMinusIcon, DownloadIcon, EllipsisIcon, PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon, TriangleAlertIcon, WifiOffIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { Machine, MachineCheck, Params, Result } from '../protocol.ts';
+import type { Machine, MachineCheck, Result } from '../protocol.ts';
 import { Diagnostics } from './Diagnostics.tsx';
 import { machineDiagnostic } from './diagnostics.ts';
 import { escapes, MACHINE, useOverlay, walk } from './keys.ts';
 import { MachineForm } from './MachineForm.tsx';
 import { address } from './machines.ts';
 import { ProfileBadge } from './Profiles.tsx';
-import { ACCOUNTS, useSignInFocus } from './Setup.tsx';
+import { ConnectedProvider, ProviderLogin } from './ProviderLogin.tsx';
 import { app, byName, profileName, type State } from './store.ts';
 import { Button, CopyButton, ROW, Spinner } from './ui.tsx';
 
@@ -70,6 +70,7 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
         <Button variant="ghost-muted" size="xs" disabled={pending} aria-label={`Edit ${name}`} onClick={edit}>Edit</Button>
       </div>
     </div>
+    {state.connectedProvider?.machine === id && <div className="mb-2 px-9"><ConnectedProvider state={state} machine={id} /></div>}
     {pending && <div role="status" className={PANEL}>
       <p className="flex items-center gap-2 font-medium"><Spinner />{check === 'checking' ? `Checking ${name}…` : `Installing on ${name}…`}</p>
       <p className="mt-1 text-muted-foreground">{check === 'checking' ? 'Connecting over SSH and looking for Pi.' : 'You can close Settings while this runs.'}</p>
@@ -79,6 +80,7 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
       consent ? <Consent state={state} machine={machine} choices={choices} cancel={cancel} /> :
       !pending && <div className="ps-9 pe-3 empty:hidden">
         {profiles.map(profile => <Memory key={profile} id={id} profile={profile} name={labelOf(state, profile)} visible={visible} choose={show} />)}
+        {visible && !setup && (ready || profiles.length > 0) && <div className="mb-2"><ProviderLogin ready machine={machine} onOpen={onOpen} /></div>}
         {offer && <Button variant="ghost-muted" size="xs" className="-ms-2 mb-2" onClick={() => {
           show('allow'); if (!ready) void app.checkMachine(id);
         }}><PlusIcon />{profiles.length ? 'Allow another profile…' : 'Allow a profile…'}</Button>}
@@ -87,42 +89,24 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
 }
 
 function SetupStep({ machine, check, start, cancel, onOpen }: { machine: Machine; check: MachineCheck; start: (plan?: string) => void; cancel: () => void; onOpen: () => void }) {
-  const { id, name = machine.host } = machine;
-  const { status, signIns, terminal, plan } = check, login = status === 'login', install = status === 'install';
-  const [problem, setProblem] = useState<string>(), [launched, setLaunched] = useState(false);
-  const [account, select] = useState<Params<'signInMachine'>['provider']>('anthropic');
-  const command = account && signIns ? signIns[account] : check.command;
-  useSignInFocus(launched || (login && !terminal), () => void app.checkMachine(id));
-  const signIn = async (provider?: Params<'signInMachine'>['provider']) => {
-    if (!terminal) return select(provider);
-    const issue = await app.signInMachine({ id, provider });
-    setProblem(issue);
-    setLaunched(!issue);
-  };
-  const option = (provider?: Params<'signInMachine'>['provider']) => {
-    const pressed = terminal ? undefined : account === provider;
-    return <Button key={provider ?? 'other'} variant={pressed ? 'default' : 'outline'} aria-pressed={pressed} onClick={() => void signIn(provider)}>
-      {provider ? ACCOUNTS[provider] : 'Other…'}
-    </Button>;
-  };
-  const instructions = !terminal ? 'Run the command in a terminal. For Other, use /login in Pi. OptChat will check when you return.' :
-    launched ? 'Finish signing in at the terminal. For Other, use /login in Pi. OptChat will check when you return.' : 'Choose a provider to open a terminal. For Other, use /login in Pi.';
+  const name = machine.name ?? machine.host;
+  const { status, command, plan } = check, install = status === 'install';
+  if (status === 'login') return <div className={PANEL} onKeyDown={event => escapes(event, cancel)}>
+    <p className="font-medium">Sign in to Pi on {name}</p>
+    <ProviderLogin machine={machine} onOpen={onOpen} />
+    <Button variant="ghost-muted" className="mt-2 -ms-2" onClick={() => start()}><RefreshCwIcon />Check again</Button>
+  </div>;
   return <div className={PANEL} onKeyDown={event => escapes(event, cancel)}>
-    <p className="font-medium">{install ? `Set up ${name}?` : login ? `Sign in to Pi on ${name}` : <><TriangleAlertIcon className="me-1.5 inline size-4 text-warning-foreground" />Couldn’t set up {name}</>}</p>
-    <p className="mt-1 text-muted-foreground">{login ? instructions : check.message}</p>
-    {login && (terminal || signIns) && <div className="mt-3 flex flex-wrap gap-2">
-      {(Object.keys(ACCOUNTS) as (keyof typeof ACCOUNTS)[]).map(option)}
-      {option()}
-    </div>}
-    {problem && <p role="alert" className="mt-2 text-error-foreground text-xs">{problem}</p>}
-    {command && !terminal && <code className="mt-2 block rounded-md border bg-muted/50 p-2 text-xs wrap-anywhere">{command}</code>}
+    <p className="font-medium">{install ? `Set up ${name}?` : <><TriangleAlertIcon className="me-1.5 inline size-4 text-warning-foreground" />Couldn’t set up {name}</>}</p>
+    <p className="mt-1 text-muted-foreground">{check.message}</p>
+    {command && <code className="mt-2 block rounded-md border bg-muted/50 p-2 text-xs wrap-anywhere">{command}</code>}
     <div className={ACTIONS}>
-      {(status === 'error' || problem) && <div className="me-auto -mt-1.5"><Diagnostics snapshot={machineDiagnostic(machine, check, problem)} onOpen={onOpen} /></div>}
+      {status === 'error' && <div className="me-auto -mt-1.5"><Diagnostics snapshot={machineDiagnostic(machine, check)} onOpen={onOpen} /></div>}
       {command && <div className="first:me-auto"><CopyButton key={command} label="Copy command" text={command}>Copy command</CopyButton></div>}
       {install && plan ? <>
         <Button variant="ghost-muted" onClick={cancel}>Not now</Button>
         <Button className="max-w-full" onClick={() => start(plan)}><DownloadIcon /><span className="truncate">Install on {name}</span></Button>
-      </> : <Button onClick={() => start()}><RefreshCwIcon />{login ? 'Check again' : 'Retry'}</Button>}
+      </> : <Button onClick={() => start()}><RefreshCwIcon />Retry</Button>}
     </div>
   </div>;
 }

@@ -98,10 +98,11 @@ const word = (text: string) => /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.r
 /** A command as a line for a terminal. */
 export const shown = ({ command, args }: Launch, more: readonly string[] = []) => [command, ...args, ...more].map(word).join(' ');
 
+export function localSignIn(pi: Launch, provider?: Params<'signIn'>['provider'], folder?: string) {
+  return (folder ? `PI_CODING_AGENT_DIR=${word(folder)} ` : '') + shown(pi, provider ? ['auth', 'login', provider] : ['--no-session', '--no-extensions']);
+}
 export function missingLogin(pi: Launch, terminal: boolean): State['login'] {
-  const instructions = terminal ? 'Log in with your account here, or in a terminal (anthropic, openai-codex, github-copilot or another), then check again:'
-    : 'Run this in a terminal, replacing anthropic with your provider if needed. OptChat will check when you return.';
-  return { state: 'missing', providers: [], terminal, message: `No model provider is logged in. ${instructions}`, command: shown(pi, ['auth', 'login', 'anthropic']) };
+  return { state: 'missing', providers: [], terminal, message: 'No model provider is logged in.', command: localSignIn(pi, 'anthropic') };
 }
 
 /** Why Pi cannot be installed here, if it cannot: there is no npm, or the Node.js on the PATH is older than Pi runs on (`node`,
@@ -184,8 +185,9 @@ export class Setup {
     return version;
   }
   /** What is there, as last checked; `fresh` checks again. */
-  async state({ fresh = false }: Params<'setup'> = {}): Promise<State> {
+  async state({ fresh = false, providers }: Params<'setup'> = {}): Promise<State> {
     if (fresh) await Promise.all([this.learn(), this.look(true)]);
+    else if (providers) await this.look(true);
     const { state } = await this.current();
     if (!this.job) return state;
     // A terminal might have fixed a failed install. Judge it by the version asked for, not the newest one today.
@@ -296,7 +298,7 @@ export class Setup {
   async signIn(params: Params<'signIn'>) {
     if (!Value.Check(methods.signIn.params, params)) throw new Error('Not a provider the app signs in to.');
     const folder = process.env.PI_CODING_AGENT_DIR;
-    return this.openTerminal(params.provider, shown(await this.launch(), ['auth', 'login', params.provider]), folder);
+    return this.openTerminal(params.provider ?? 'pi', localSignIn(await this.launch(), params.provider), folder);
   }
   /** Open a fixed sign-in command assembled on the server. Only a local Pi inherits our Pi folder. */
   async openTerminal(name: string, command: string, folder?: string) {

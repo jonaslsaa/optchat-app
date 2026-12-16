@@ -1,8 +1,9 @@
-import { CheckIcon, CircleAlertIcon, CircleDashedIcon, CopyIcon, LogInIcon, RefreshCwIcon } from 'lucide-react';
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { CheckIcon, CircleAlertIcon, CircleDashedIcon, CopyIcon, RefreshCwIcon } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import type { Params, Setup as SetupState } from '../protocol.ts';
 import { Diagnostics } from './Diagnostics.tsx';
 import { setupDiagnostic } from './diagnostics.ts';
+import { ConnectedProvider, ProviderLogin } from './ProviderLogin.tsx';
 import { NewProfile } from './Profiles.tsx';
 import { app, profileName, type State } from './store.ts';
 import { Button, cn, Spinner } from './ui.tsx';
@@ -13,9 +14,6 @@ import { Button, cn, Spinner } from './ui.tsx';
 
 type Need = Pick<SetupState['optchat'], 'state' | 'message' | 'command' | 'installable'>;
 type What = Exclude<Params<'install'>['what'], 'all'>;
-type Provider = Params<'signIn'>['provider'];
-/** The accounts Pi signs in to in the browser, by what people call them. */
-export const ACCOUNTS = { anthropic: 'Claude', 'openai-codex': 'ChatGPT', 'github-copilot': 'GitHub Copilot' } satisfies Record<Provider, string>;
 const NEEDS = [['pi', 'Pi'], ['optchat', 'pi-optchat'], ['login', 'A logged-in model']] as const;
 /** What stands between you and a chat, if anything does: the first thing that is missing or too old, said in a notice
  * wherever you are. */
@@ -57,32 +55,6 @@ function Step({ name, need, found, action, children }: { name: string; need?: Ne
   );
 }
 
-/** Logging in with an account: a button for each, which opens a terminal where Pi does the sign-in in your browser. The page
- * only waits for Pi to say it is done. */
-function SignIn({ signingIn }: { signingIn?: Provider }) {
-  if (signingIn) return (
-    <p role="status" className="mt-2 flex flex-wrap items-center gap-2 text-muted-foreground">
-      <Spinner className="size-3 shrink-0" />Finish signing in to {ACCOUNTS[signingIn]} in the terminal window that opened.
-      <Button variant="ghost-muted" size="xs" onClick={() => app.cancelSignIn()}>Cancel</Button>
-    </p>
-  );
-  return (
-    <p className="mt-2 flex flex-wrap items-center gap-2">
-      {(Object.keys(ACCOUNTS) as Provider[]).map(provider => <Button key={provider} variant="outline" onClick={() => void app.signIn(provider)}><LogInIcon />{ACCOUNTS[provider]}</Button>)}
-    </p>
-  );
-}
-
-/** The user signs in outside OptChat. Only recheck a sign-in step that is still on screen. */
-export function useSignInFocus(active: boolean, check: () => void) {
-  const back = useEffectEvent(() => { if (!document.hidden) check(); });
-  useEffect(() => {
-    if (!active) return;
-    window.addEventListener('focus', back);
-    return () => window.removeEventListener('focus', back);
-  }, [active]);
-}
-
 export function Setup({ state, onMade, onOpen, visible = true }: { state: State; visible?: boolean; onOpen?: () => void; onMade?: (profile: string) => void }) {
   const { setup } = state, job = setup?.job, busy = job?.state === 'running';
   const [checking, setChecking] = useState(false);
@@ -97,8 +69,6 @@ export function Setup({ state, onMade, onOpen, visible = true }: { state: State;
     </div>
   );
   const pi = setup?.pi, optchat = setup?.optchat, login = setup?.login;
-  const manual = login?.state === 'missing' && !login.terminal;
-  useSignInFocus(visible && manual && !checking && !busy, check);
   const again = <Button variant="ghost-muted" className="mt-1" disabled={checking || busy} onClick={check}>{checking ? <Spinner /> : <RefreshCwIcon />}Check again</Button>;
   return (
     <section aria-label="Setup">
@@ -110,16 +80,16 @@ export function Setup({ state, onMade, onOpen, visible = true }: { state: State;
         <Step name="pi-optchat" need={optchat} found={optchat?.version && `${optchat.version} · ${optchat.path}`} action={install('optchat', optchat)}>
           {progress('optchat')}
         </Step>
-        <Step name="A model" need={login} found={login?.providers.length ? `logged in: ${login.providers.join(', ')}` : undefined}>
-          {manual && again}
-          {login?.terminal && login.state === 'missing' && <SignIn signingIn={state.signingIn} />}
+        <Step name="A model" need={login && { ...login, command: undefined }} found={login?.providers.length ? `logged in: ${login.providers.join(', ')}` : undefined}>
+          <ConnectedProvider state={state} />
+          {visible && login && login.state !== 'unknown' && <ProviderLogin ready={login.state === 'ok'} onOpen={onOpen} />}
         </Step>
         <Step name="A profile" need={state.profiles.length ? { state: 'ok' } : { state: 'missing', message: 'Each profile is an ongoing chat with its own memory and instructions.' }}
           found={state.profiles.length ? state.profiles.map(profile => profileName(state, profile)).join(', ') : undefined}>
           {!state.profiles.length && <NewProfile onMade={onMade} />}
         </Step>
       </ul>
-      {!manual && again}
+      {again}
     </section>
   );
 }

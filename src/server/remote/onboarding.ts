@@ -59,13 +59,16 @@ async function installNode(machine: Machine, signal: AbortSignal, launch: Launch
 }
 
 /** Same Node and Pi lookup as non-interactive SSH. The provider and destination come from validated server data,
- * never an arbitrary line sent back from a renderer. Only Pi and the user's terminal see the interaction. */
-export function signInCommand(machine: Machine, provider?: Params<'signInMachine'>['provider']) {
+ * never an arbitrary line sent back from a renderer. */
+export function remotePi(machine: Machine) {
   const { node, pi } = machine;
   const prefix = !node ? '$HOME/.optchat-remote/node/bin:' : '';
   const custom = node?.includes('/') ? `${remotePath(posix.dirname(node))}:` : '';
-  const command = `/usr/bin/env PATH=${custom}"${prefix}$PATH:$HOME/.optchat-remote/pi/node_modules/.bin" ${pi ? remotePath(pi) : 'pi'} `
-    + (provider ? `auth login ${provider} --no-browser` : '--no-session --no-extensions');
+  return `/usr/bin/env PATH=${custom}"${prefix}$PATH:$HOME/.optchat-remote/pi/node_modules/.bin" ${pi ? remotePath(pi) : 'pi'}`;
+}
+
+export function signInCommand(machine: Machine, provider?: Params<'signInMachine'>['provider']) {
+  const command = remotePi(machine) + ' ' + (provider ? `auth login ${provider} --no-browser` : '--no-session --no-extensions');
   return shown({ command: 'ssh', args: ['-t', ...destination(machine), `/bin/sh -c ${quote(command)}`] });
 }
 

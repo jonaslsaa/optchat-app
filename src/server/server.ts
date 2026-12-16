@@ -15,6 +15,7 @@ import { Imports } from './imports.ts';
 import { localWork } from './lifecycle.ts';
 import { reason } from './pi.ts';
 import { profileDirectory, Profiles } from './profiles.ts';
+import { ProviderLogin } from './provider-login.ts';
 import { Remote } from './remote/remote.ts';
 import { signInCommand } from './remote/onboarding.ts';
 import { Machines } from './remote/machines.ts';
@@ -131,6 +132,14 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       message: `Remote work needs pi-optchat ${MINIMUM_REMOTE} or newer on this computer. Update it in Settings → General, then try again.` };
     return remote.check(machine(id), !!opener, plan);
   };
+  // A replacement must wait for Pi to release its browser callback port. The newest attempt also
+  // owns the wait for its predecessor, so shutdown can drain the same map.
+  const logins = new Map<WebSocket, { login: ProviderLogin; stopped: Promise<void> }>();
+  function stopLogin(client: WebSocket) {
+    const active = logins.get(client);
+    active?.login.reply();
+    return active?.stopped;
+  }
   const handlers: { [M in Method]: (params: Params<M>, client: WebSocket) => Result<M> | Promise<Result<M>> } = {
     agents: params => agents.list(params), agent: params => agents.one(params), github: params => github.list(params),
     remoteFolders: files.folders, mentions: files.mentions,
@@ -194,7 +203,29 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       return {};
     },
     setup: async params => { const state = await setup.state(params); if (params.fresh) await everywhere(); return state; }, install: async params => { const { ended } = await setup.install(params); return params.wait ? { done: await ended } : {}; },
-    signIn: async params => { await setup.signIn(params); return {}; }, signedIn: params => setup.signedIn(params),
+    providerLogin: async ({ attempt, machine: id, provider }, client) => {
+      const previous = stopLogin(client);
+      const login = new ProviderLogin(attempt), stopped = Promise.withResolvers<void>();
+      logins.set(client, { login, stopped: stopped.promise });
+      try {
+        await previous;
+        const target = id ? machine(id) : await setup.launch();
+        return { terminal: !!opener, ...await login.run(provider, target, cwd, challenge => send(client, challenge)) };
+      } catch { throw new Error('Could not start sign-in. Check Pi setup and try again.'); }
+      finally {
+        stopped.resolve();
+        if (logins.get(client)?.login === login) logins.delete(client);
+      }
+    },
+    providerReply: async ({ attempt, code }, client) => {
+      const active = logins.get(client);
+      if (active?.login.attempt === attempt) {
+        active.login.reply(code);
+        if (code === undefined) await active.stopped;
+      }
+      return {};
+    },
+    signIn: async (params, client) => { await stopLogin(client); await setup.signIn(params); return {}; }, signedIn: params => setup.signedIn(params),
   };
   const isMethod = (method: string): method is Method => Object.hasOwn(handlers, method);
   const call = <M extends Method>(method: M, params: unknown, client: WebSocket) => {
@@ -211,7 +242,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     return loopback(`http://${host}`) && (origin === undefined || origin === `http://127.0.0.1:${port}` || origins.includes(origin));
   };
   sockets.on('connection', socket => {
-    socket.on('close', () => windows.disconnected(socket));
+    socket.on('close', () => { void stopLogin(socket); windows.disconnected(socket); });
     socket.on('error', () => socket.terminate()); // A broken frame or a dropped connection ends that client, not the server.
     socket.on('message', async data => {
       let request: unknown;
@@ -290,7 +321,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       closing = true;
       remote.close();
       setup.close();
-      await windows.shutdown();
+      await Promise.all([windows.shutdown(), ...Array.from(logins.keys(), stopLogin)]);
       for (const socket of sockets.clients) socket.close();
       await new Promise(resolve => server.close(resolve));
     },

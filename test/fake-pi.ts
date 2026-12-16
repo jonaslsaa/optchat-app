@@ -104,6 +104,20 @@ if ((verb === 'install' || verb === 'update') && folder && kept) {
 
 const profile = process.argv[process.argv.indexOf('--optchat-profile') + 1], joins = process.argv[process.argv.indexOf('--optchat-connect') + 1] === 'join';
 const write = (record: object) => process.stdout.write(`${JSON.stringify(record)}\n`);
+// The isolated sign-in process, never a window. Only a fake code completes this fixture.
+if (process.argv.includes('-ne') && process.argv.includes('-e')) {
+  const path = process.argv[process.argv.indexOf('-e') + 1], extension = readFileSync(path, 'utf8');
+  if (folder) writeFileSync(join(folder, 'latest-login'), path);
+  const message = (message: string) => write({ type: 'extension_ui_request', method: 'notify', message });
+  if (extension.includes("const provider = 'github-copilot'")) message(JSON.stringify(['https://github.com/login/device', 'TEST-CODE']));
+  else if (extension.includes("const provider = 'openai-codex'")) { console.error('private login error'); process.exit(1); }
+  else write({ type: 'extension_ui_request', method: 'input', id: 'approval', title: 'https://claude.ai/oauth/authorize?state=test' });
+  for await (const text of process.stdin) {
+    const answer = JSON.parse(String(text));
+    message(answer.id === 'approval' && answer.value === 'test-only' ? 'signed-in' : 'failed');
+  }
+  process.exit(0);
+}
 let noticed = 0;
 const status = (statusKey: string, statusText: string) => write({ type: 'extension_ui_request', id: statusKey, method: 'setStatus', statusKey, statusText });
 /** pi-optchat's role. `after`: when the conversation before this one was handed off, which it says from the next message on.

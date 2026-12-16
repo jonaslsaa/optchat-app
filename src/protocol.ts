@@ -526,7 +526,7 @@ export const methods = {
    * found in the update button alone, as Check for updates does. Refused where there is no updater. */
   updateNow: method(Type.Object({ look: Type.Optional(Type.Boolean()) }), none),
   /** What the app needs and whether it is there, as last checked; `fresh` checks again now. */
-  setup: method(Type.Object({ fresh: Type.Optional(Type.Boolean()) }), Setup),
+  setup: method(Type.Object({ fresh: Type.Optional(Type.Boolean()), providers: Type.Optional(Type.Boolean()) }), Setup),
   /** Installs what is missing, or updates what is too old or has a newer one out, where the setup says `installable`: Pi into
    * the app's own folder (or a Pi of yours with `pi update self`), pi-optchat with Pi's `pi install` or `pi update`. `all`:
    * each that is installable, Pi first, stopping at one that fails. Answers once it has started, or with `wait` once all of it
@@ -534,7 +534,12 @@ export const methods = {
   install: method(Type.Object({ what: Type.Union([Installed, Type.Literal('all')]), wait: Type.Optional(Type.Boolean()) }), Type.Object({ done: Type.Optional(Type.Boolean()) })),
   /** Opens a terminal in which Pi signs you in to a provider with your account, in your browser (`pi auth login`). The sign-in
    * is between you, Pi and the provider: the app starts it, and sees nothing of it. */
-  signIn: method(Type.Object({ provider: Account }), none),
+  signIn: method(Type.Object({ provider: Type.Optional(Account) }), none),
+  /** A one-shot sign-in. Omit provider for the interactive terminal command. A challenge belongs only to
+   * this caller; reply without a code to cancel. No session, challenge or reply is replayed. */
+  providerLogin: method(Type.Object({ attempt: Type.String(), machine: Type.Optional(MachineId), provider: Type.Optional(Account) }),
+    Type.Object({ status: Type.Enum(['done', 'cancelled', 'failed', 'timeout', 'terminal']), command: Type.String(), terminal: Type.Boolean() })),
+  providerReply: method(Type.Object({ attempt: Type.String(), code: Type.Optional(Type.String({ maxLength: 8192 })) }), none),
   /** Whether Pi can use a provider now, in Pi's own word (`pi auth check`): asked while a sign-in is under way. Refused, with
    * the command that shows it, when Pi cannot tell (its `invalid`: it cannot read its own logins). */
   signedIn: method(Type.Object({ provider: Account }), Type.Object({ status: Type.Enum(['ready', 'not_ready']) })),
@@ -549,9 +554,10 @@ export const Envelope = Type.Object({ id, method: Type.String(), params: Type.Un
 export const REFUSED = 4001;
 export type Response<M extends Method = Method> = { id: number; result: Result<M> } | { id: number; error: string };
 
-/** What the server sends unasked, to every client: a window that changed, each record a window's Pi writes, and the settings,
- * the machines, the setup and what the updater is doing when they change. */
+/** A sign-in challenge goes only to the socket that started the attempt. Window records, settings, machines,
+ * setup and updater changes go to every client. */
 export const Push = Type.Union([
+  Type.Object({ push: Type.Literal('challenge'), attempt: Type.String(), url: Type.String(), code: Type.Optional(Type.String()) }),
   Type.Object({ push: Type.Literal('window'), window: WindowState, replacement: Type.Optional(Type.String()), error: Type.Optional(Type.String()) }),
   Type.Object({ push: Type.Literal('record'), window: Type.String(), seq: id, record: PiRecord }),
   Type.Object({ push: Type.Literal('settings'), settings: Settings }),

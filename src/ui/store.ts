@@ -78,6 +78,7 @@ export interface State {
   update?: Updating;
   /** The provider you are signing in to in a terminal, while the page waits for Pi to say it is done. */
   signingIn?: Provider;
+  connectedProvider?: { provider: Provider; machine?: string };
   /** The profiles whose agents a close or crash of their Pi cut off, as the server last found them, and for each profile the
    * latest start among those you dismissed: only an agent started after it brings the profile's line back. */
   cutOff: Result<'cutOff'>['profiles'];
@@ -88,7 +89,8 @@ export interface State {
   sidebar: boolean;
   sidebarWidth: number;
 }
-type Provider = Params<'signIn'>['provider'];
+type Provider = Params<'signedIn'>['provider'];
+export type Challenge = Extract<Push, { push: 'challenge' }>;
 export interface Refs { lines: Record<string, Span | null>; runs: Record<string, string | null> }
 /** What the page knows of what a profile's rows name by number (`Names`): a run is called by its connected window's name
  * or title, its title in the agents' list, or else what the server read out of its record; a line's dates are the server's. */
@@ -363,8 +365,45 @@ export class App {
     catch (error) { result = { status: 'error', message: reason(error) }; }
     if (this.state.machineChecks?.[id] === pending) this.set({ machineChecks: { ...this.state.machineChecks, [id]: result } });
   }
-  async signInMachine(params: Params<'signInMachine'>) {
-    try { await this.request('signInMachine', params); } catch (error) { return reason(error); }
+  /** Challenges go directly to the open sign-in panel. Never put one in State or a window's records. */
+  private login?: { attempt: string; show: (challenge: Challenge) => void };
+  async providerLogin(params: Params<'providerLogin'>, show: (challenge: Challenge) => void) {
+    if (this.state.connectedProvider) this.set({ connectedProvider: undefined });
+    this.login = { attempt: params.attempt, show };
+    try {
+      const result = await this.request('providerLogin', params);
+      if (result.status === 'done' && params.provider) {
+        await this.refreshProviders(params.machine);
+        const connectedProvider = { provider: params.provider, machine: params.machine };
+        this.set({ connectedProvider });
+        setTimeout(() => { if (this.state.connectedProvider === connectedProvider) this.set({ connectedProvider: undefined }); }, 6000);
+      }
+      return result;
+    } catch { return { status: 'failed', terminal: false, command: '' } as const; }
+    finally { if (this.login?.attempt === params.attempt) this.login = undefined; }
+  }
+  providerReply(attempt: string, code?: string) {
+    if (this.login?.attempt !== attempt) return;
+    if (!code) this.login = undefined;
+    void this.client?.request('providerReply', { attempt, code }).catch(() => {});
+  }
+  async refreshProviders(machine?: string) {
+    if (machine) await this.checkMachine(machine);
+    else {
+      const setup = await this.ask('setup', { providers: true });
+      if (setup) this.set({ setup });
+    }
+    for (const window of this.state.windows) {
+      if (window.machine === machine && !window.offline && this.state.models[window.id]) void this.readModels(window.id);
+    }
+  }
+  async terminalLogin(machine?: string, provider?: Provider) {
+    try {
+      if (machine) await this.request('signInMachine', { id: machine, provider });
+      else if (provider) return this.signIn(provider);
+      else await this.request('signIn', {});
+      return 'open' as const;
+    } catch { return 'failed' as const; }
   }
   async machineMemory(method: 'machineMemory' | 'deleteMachineMemory', params: Params<'machineMemory'>): Promise<Result<'machineMemory'>> {
     try { return await this.request(method, params); }
@@ -465,16 +504,22 @@ export class App {
   async signIn(provider: Provider) {
     const mine = ++this.waiting, over = () => this.closed || mine !== this.waiting;
     this.set({ signingIn: provider });
-    let done = !await this.ask('signIn', { provider });
-    for (let asked = 0; !done && !over() && asked < SIGN_IN_ASKS; asked++) {
-      await new Promise(resolve => setTimeout(resolve, this.poll));
-      if (over()) return;
-      const answer = await this.ask('signedIn', { provider });
-      if (over()) return;
-      if (answer?.status === 'ready') await this.checkSetup(true);
-      done = answer?.status !== 'not_ready';
-    }
-    if (!over()) this.set({ signingIn: undefined });
+    try {
+      try { await this.request('signIn', { provider }); }
+      catch { return 'failed' as const; }
+      for (let asked = 0; !over() && asked < SIGN_IN_ASKS; asked++) {
+        await new Promise(resolve => setTimeout(resolve, this.poll));
+        if (over()) return;
+        const answer = await this.ask('signedIn', { provider });
+        if (over()) return;
+        if (!answer) return 'unchecked' as const;
+        if (answer.status === 'ready') {
+          await this.refreshProviders();
+          return 'done' as const;
+        }
+      }
+      if (!over()) return 'timeout' as const;
+    } finally { if (!over()) this.set({ signingIn: undefined }); }
   }
   cancelSignIn() { this.waiting++; this.set({ signingIn: undefined }); }
   /** Installs or updates Pi or pi-optchat, or `all` that can be; how it goes is pushed as the setup. `wait`: the answer comes
@@ -535,6 +580,7 @@ export class App {
   /** What the server pushes: the settings or the setup when they change, a window that changed, or one of Pi's records. Records are numbered; when one is missing, the
    * window's run is asked for again. */
   receive(push: Push) {
+    if (push.push === 'challenge') { if (this.login?.attempt === push.attempt) this.login.show(push); return; }
     if (push.push === 'settings') { this.set({ settings: push.settings }); return; }
     if (push.push === 'setup') { this.set({ setup: push.setup }); return; }
     if (push.push === 'connections') { this.set({ connections: push.connections }); return; }

@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core';
 import type { MachineCheck, PiPackage, Result, Setup } from '../src/protocol.ts';
 import { missingLogin } from '../src/server/setup.ts';
-import { machineLogin } from '../src/server/remote/onboarding.ts';
+import { machineLogin, signInCommand } from '../src/server/remote/onboarding.ts';
 
 /** The throwaway server keeps the real list and opt-ins. Stand in for the remote end and Terminal:
  * an install offer, a login and finally a machine a profile may use. Never start SSH in browser tests. */
@@ -11,7 +11,7 @@ export async function machinePage(page: Page, manual = false) {
   const remote = [pkg('pi-optchat', '0.14.1')];
   const local = [...remote, pkg('pi-web-access', '0.48.0'), pkg('@penumbral-labs/pi-copy-code', '0.4.0'),
     { ...pkg('pi-copy-button', '0.1.1'), kind: 'folder' as const, source: undefined }, { ...pkg('pi-quiet-tool-calls', '0.3.0'), filtered: true }];
-  const fixture: { calls: { method: string; params: unknown }[]; check: MachineCheck; setup?: Setup; deleteError?: string } = {
+  const fixture: { calls: { method: string; params: unknown }[]; check: MachineCheck; setup?: Setup; deleteError?: string; failLogin?: boolean; finishLogin?: () => void } = {
     calls: [],
     check: { status: 'install', plan: 'install-lab', message: 'Install Node.js 24 in ~/.optchat-remote, plus Pi and pi-optchat if missing. Pi uses this SSH account’s settings.' },
   };
@@ -23,14 +23,33 @@ export async function machinePage(page: Page, manual = false) {
       login: missingLogin({ command: 'pi', args: [] }, false),
     };
   }
+  await page.addInitScript(() => { window.open = () => null; });
   await page.routeWebSocket('**/*', socket => {
+    let cancel: (() => void) | undefined;
     const server = socket.connectToServer();
     socket.onMessage(data => {
       const { id, method, params } = JSON.parse(String(data));
       const send = (result: Result<'checkMachine' | 'machineMemory' | 'signInMachine' | 'packages'>) => socket.send(JSON.stringify({ id, result }));
       if (method === 'setup' && fixture.setup) {
-        if (params.fresh) fixture.calls.push({ method, params });
+        if (params.fresh || params.providers) fixture.calls.push({ method, params });
         return socket.send(JSON.stringify({ id, result: fixture.setup }));
+      }
+      if (method === 'providerLogin') {
+        const { attempt, provider, machine } = params;
+        const command = machine ? signInCommand({ id: 'lab', host: 'lab', profiles: [] }, provider) : `pi auth login ${provider}`;
+        const result = (status: string) => socket.send(JSON.stringify({ id, result: { status, command, terminal: !manual } }));
+        if (!provider) return result('terminal');
+        if (fixture.failLogin) return result('failed');
+        fixture.finishLogin = () => result('done');
+        cancel = () => result('cancelled');
+        const approval = provider === 'anthropic' ? { url: 'https://claude.ai/oauth/authorize?state=test' }
+          : { url: provider === 'github-copilot' ? 'https://github.com/login/device' : 'https://auth.openai.com/codex/device', code: 'TEST-CODE' };
+        return socket.send(JSON.stringify({ push: 'challenge', attempt, ...approval }));
+      }
+      if (method === 'providerReply') {
+        if (!params.code) cancel?.();
+        else if (params.code === 'test-only') fixture.finishLogin?.();
+        return send({});
       }
       if (method.endsWith('Machine') || method.endsWith('Memory')) fixture.calls.push({ method, params });
       switch (method) {

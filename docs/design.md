@@ -28,6 +28,7 @@ More in [ui.md](ui.md#run-it) and [desktop.md](desktop.md#run-it).
 
 ## Decisions so far
 
+- **Pi owns provider sign-in.** Run one disposable Pi on the destination, not an OAuth client in the app, a copy of local credentials, or a terminal whose output the page has to parse. No sign-in state in the SSH daemon or chat ([setup.md](setup.md#logging-in)).
 - **Profiles open lazily.** History is read from disk, so a main window shows at once with no Pi process running. Pi starts the first time you type in that profile.
 - **Draw the tail of a chat first.** Mount earlier rows as the reader approaches them, but don’t recycle rows already visited: open tools, native text selections and Find’s highlight ranges belong to those DOM nodes.
 - **The GitHub list is rebuilt from the chat log**, so it survives a restart without its own storage. Only status (open, merged, CI) is fetched, through `gh`: once for each item, and again only for those not merged or closed.

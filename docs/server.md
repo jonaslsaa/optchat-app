@@ -83,9 +83,10 @@ The client sends `{ id, method, params }` and gets `{ id, result }` or `{ id, er
 | `themes`, `openThemes` | Your own themes: the `.json` files in the `themes` folder beside `settings.json`, each as its text (one over 64 KB is not read), which the page reads and checks itself; and that folder opened in the Finder, made first. |
 | `editors`, `openInstructions { profile }` | The editors on this machine and the one a file opens in now, and opening a profile's AGENTS.md in it: the server finds the file, the page names only the profile. |
 | `update`, `updateNow` | What the desktop app's updater is doing (`update`, absent where there is none), and a click on the update button, which takes nothing: the shell looks, asks or opens the release's page ([desktop.md](desktop.md#updates)). Refused where there is no updater. |
-| `setup { fresh? }` | What a chat needs and whether it is there: Pi, pi-optchat in it, a model that is logged in. `fresh` looks again. |
+| `setup { fresh?, providers? }` | What a chat needs and whether it is there: Pi, pi-optchat in it, a model that is logged in. `fresh` looks again. `providers` rechecks after sign-in without checking updates or restarting a Pi. |
 | `install { what }` | Installs or updates `pi` or `optchat` where the setup says `installable`: only the app's own Pi, and a pi-optchat from npm. Answers once it has started; the rest is pushed. |
-| `signIn { provider }`, `signedIn { provider }` | Opens a terminal where Pi signs you in to `anthropic`, `openai-codex` or `github-copilot`; and whether Pi can use that provider now (`ready` or `not_ready`; refused when Pi cannot tell). The app sees nothing of the sign-in ([setup.md](setup.md)). |
+| `providerLogin { attempt, machine?, provider? }`, `providerReply { attempt, code? }` | One attempt per socket. The caller alone gets the `challenge` push (attempt, URL, optional device code). Reply with a code or redirect when prompted, or without a code to cancel. Login returns a fixed status and terminal fallback. Omit `provider` for the interactive terminal command only. See [setup.md](setup.md#logging-in). |
+| `signIn { provider? }`, `signedIn { provider }` | Launch the terminal fallback; ask whether Pi can use the provider (`ready` or `not_ready`). |
 
 The server pushes these changes to every client:
 

@@ -44,7 +44,7 @@ export function appMenu(does: MenuDoes, platform: NodeJS.Platform = 'darwin'): M
       separator, quit,
     ] } satisfies MenuItemConstructorOptions] : [],
     { label: 'File', submenu: [
-      page('New Connected Window', 'newWindow', 'CmdOrCtrl+Shift+O'), page('New Profile…', 'newProfile'), page('Import History…', 'import'),
+      page('New Connected Window', 'newWindow', 'CmdOrCtrl+N'), page('New Profile…', 'newProfile'), page('Import History…', 'import'),
       ...mac ? [separator, { role: 'close' } satisfies MenuItemConstructorOptions] : [separator, settings, updates, separator, quit],
     ] },
     { role: 'editMenu' },

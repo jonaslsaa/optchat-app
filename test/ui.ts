@@ -3470,6 +3470,15 @@ test('the desktop app\'s menu bar asks the page for what its keys run: each is d
     await page.keyboard.press('ControlOrMeta+b');
     await once('⌘B', () => beside.isVisible());
 
+    // With the desktop preload, ⌘N opens one connected window even with the keys in the composer.
+    await page.addInitScript(() => { globalThis.optchat = { pathOf: file => file.name }; });
+    await page.reload();
+    await box.click();
+    const before = await connected();
+    await page.keyboard.press('ControlOrMeta+n');
+    await once('⌘N in the composer', async () => await connected() === before + 1);
+    await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+
     // The panel as a sheet lies over the chat and has the keys: ⇧⌘F does nothing there, and the menu closes it to search.
     const narrow = await open('bar', NARROW);
     await narrow.getByRole('button', { name: 'Agents and GitHub' }).click();

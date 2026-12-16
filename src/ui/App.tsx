@@ -9,7 +9,7 @@ import type { CiteAnchor } from './Cite.tsx';
 import { Composer, Queued } from './Composer.tsx';
 import { CutOff, Stale } from './CutOff.tsx';
 import type { MenuAction } from '../menu.ts';
-import { keysOf, label, useMenu, useOverlay, useShortcuts } from './keys.ts';
+import { keysOf, label, NEW_WINDOW_SHORTCUT, useMenu, useOverlay, useShortcuts } from './keys.ts';
 import { InWindow } from './Markdown.tsx';
 import { MemoryView } from './Memory.tsx';
 import { NO_TREE } from './memory.ts';
@@ -100,7 +100,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const newWindow = () => { setOver(false); void app.newWindow(profile); }, remember = () => { main(); setMemory(shown => own || !shown); };
   useShortcuts(() => ({ 'mod+f': find, 'mod+shift+f': () => search() }), [profile, own, memory], 'chat', 'memory');
   useShortcuts(() => ({
-    'mod+shift+o': newWindow,
+    [NEW_WINDOW_SHORTCUT]: newWindow,
     'mod+b': toggle,
     'alt+m': remember,
     ...Object.fromEntries(ids.split(' ').slice(0, 9).map((id, index) => [`alt+${index + 1}`, () => { setOver(false); app.select(id); }])),

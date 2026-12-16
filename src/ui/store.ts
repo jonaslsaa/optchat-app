@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
-import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Machine, type MachineCheck, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
+import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Machine, type MachineCheck, type Message, type Method, type ModelChoice, type Params, type PiRecord, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
 import { command, current, dialogTimeout } from '../window.ts';
 import { needsCheck } from './machines.ts';
 import type { Image } from './images.ts';
@@ -9,7 +9,7 @@ import type { MachineScans, Scans, Source } from './imports.ts';
 import { parseTheme, type Theme, type Unread } from './themes.ts';
 import { updates } from './updates.ts';
 import { calling, key, NO_TREE, path, read, toggled, type Tree } from './memory.ts';
-import { agentOpened, apply, idle, isMessage, isObject, merged, quiet, replay, stopped, without, words, type Live, type Names, type PiMessage, type Span, type Wanted } from './transcript.ts';
+import { agentOpened, appended, apply, idle, isMessage, isObject, merged, quiet, replay, stopped, without, words, type Live, type Names, type PiMessage, type Span, type Wanted } from './transcript.ts';
 import { named } from './agents.ts';
 
 /** Everything the page knows, kept outside React: the connection to the server, and what it said. Components read it with
@@ -180,6 +180,26 @@ export function called(text: string) {
   return (asTyped({ ...said, cites: [] }) || said.cites[0]?.comment || said.cites[0]?.text || '').split('\n')[0];
 }
 
+/** Records that rewrite or inject into Pi's projected conversation so `live.messages` is no longer strictly append-only. */
+function mutatesSession(record: PiRecord): boolean {
+  switch (record.type) {
+    case 'compaction_start':
+    case 'compaction_end':
+    case 'auto_retry_start':
+    case 'auto_retry_end':
+    case 'context_edit':
+      return true;
+    case 'agent_end':
+      return record.willRetry === true;
+    case 'entry_appended': {
+      const kind = isObject(record.entry) ? record.entry.type : undefined;
+      return kind === 'context_edit' || kind === 'compaction' || kind === 'branch_summary' || kind === 'custom_message';
+    }
+    default:
+      return false;
+  }
+}
+
 /** What went wrong, in the words it was said in. */
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -190,6 +210,8 @@ export class App {
   private closed = false;
   private readonly listeners = new Set<() => void>();
   private readonly loading = new Map<string, { seq: number }>();
+  private readonly staleSessions = new Set<string>();
+  private readonly sessionRequests = new Map<string, number>();
   private readonly deadlines = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly storage: () => Pick<Storage, 'getItem' | 'setItem'>;
   private readonly retry: number;
@@ -270,8 +292,16 @@ export class App {
     for (const name of SHELVES) { const was = open[name]; if (typeof was === 'boolean') shelves[name] = was; }
     const sidebar = isObject(saved) && typeof saved.sidebar === 'boolean' ? saved.sidebar : this.state.sidebar;
     const sidebarWidth = isObject(saved) && typeof saved.sidebarWidth === 'number' ? saved.sidebarWidth : this.state.sidebarWidth;
+    for (const id of this.staleSessions) if (!here(id)) this.staleSessions.delete(id);
+    for (const id of this.sessionRequests.keys()) if (!here(id)) this.sessionRequests.delete(id);
+    const sessions = kept(this.state.sessions);
+    for (const window of windows.windows) {
+      if (window.role !== 'connected') continue;
+      if (window.seq > 0) this.invalidateSession(window.id);
+      else { sessions[window.id] ??= []; this.staleSessions.delete(window.id); }
+    }
     this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, sidebarWidth, windows: ordered(windows.windows),
-      live: kept(this.state.live), sessions: kept(this.state.sessions), models: kept(this.state.models), commands: kept(this.state.commands), attached: typed(this.state.attached), error: undefined });
+      live: kept(this.state.live), sessions, models: kept(this.state.models), commands: kept(this.state.commands), attached: typed(this.state.attached), error: undefined });
     // None is waited for: looking for Pi takes a moment, and the chat does not need it to show.
     void this.ask('machines', {}).then(result => result && this.set({ ...result, history: undefined }));
     void this.ask('settings', {}).then(settings => settings && this.set({ settings }));
@@ -297,7 +327,14 @@ export class App {
       const { profile, agent, title } = window, known = this.state.refs[profile];
       const refs = agent && title && title !== was?.title && known
         ? { ...this.state.refs, [profile]: { ...known, runs: { ...known.runs, [agent]: title } } } : this.state.refs;
-      this.set({ windows: ordered([...others, window]), selected, refs }); return;
+      let sessions = this.state.sessions;
+      if (!was && window.role === 'connected' && window.seq === 0 && !sessions[window.id]) {
+        sessions = { ...sessions, [window.id]: [] };
+        this.staleSessions.delete(window.id);
+      } else if (was?.role === 'connected' && was.status === 'stopped' && window.status !== 'stopped' && sessions[window.id]?.length) {
+        this.invalidateSession(window.id);
+      }
+      this.set({ windows: ordered([...others, window]), selected, refs, sessions }); return;
     }
     // A changed destination gets a new window ID. Move the unsent message before mounting its composer.
     const { [window.id]: draft, ...drafts } = this.drafts(), { [window.id]: images, ...attached } = this.state.attached;
@@ -305,6 +342,8 @@ export class App {
     if (replacement && images) attached[replacement] = images;
     this.keepAll(drafts);
     const { [window.id]: _run, ...live } = this.state.live, { [window.id]: _conversation, ...sessions } = this.state.sessions;
+    this.staleSessions.delete(window.id);
+    this.sessionRequests.delete(window.id);
     for (const [key, deadline] of this.deadlines) if (key.startsWith(`${window.id} `)) { clearTimeout(deadline); this.deadlines.delete(key); }
     this.set({ windows: others, selected, live, sessions, attached });
   }
@@ -546,6 +585,12 @@ export class App {
     }
   }
   private window(id: string) { return this.state.windows.find(window => window.id === id); }
+  /** Mark a connected window's cached session stale and invalidate any in-flight `get_messages` so an older response
+   * cannot overwrite newer state or clear a newer invalidation. */
+  private invalidateSession(id: string) {
+    this.staleSessions.add(id);
+    this.sessionRequests.set(id, (this.sessionRequests.get(id) ?? 0) + 1);
+  }
   /** Replay the latest run, catching up to any pushes that overtook the snapshot. Even a push covered by the
    * snapshot may have ended a turn since we read the log. */
   private async replayed(id: string, missed = 0) {
@@ -560,6 +605,7 @@ export class App {
         if (kept.seq < latest.seq) continue;
         // A Pi that died in its run never said the run was over.
         const live = replay(kept, kept.seq);
+        if (window.role === 'connected' && (live.running || kept.seq > 0)) this.invalidateSession(id);
         this.live(id, () => window.status === 'stopped' ? stopped(live) : live);
         break;
       }
@@ -574,9 +620,17 @@ export class App {
   private async session(id: string) {
     const window = this.window(id);
     if (window?.role !== 'connected' || window.offline || window.status === 'stopped') return;
+    const token = (this.sessionRequests.get(id) ?? 0) + 1;
+    this.sessionRequests.set(id, token);
     const answer = await this.client?.request('command', { window: id, command: { type: 'get_messages' } }).catch(() => undefined);
+    if (this.sessionRequests.get(id) !== token) return;
     const messages = isObject(answer?.data) && Array.isArray(answer.data.messages) ? answer.data.messages.filter(isMessage) : undefined;
-    if (messages && this.window(id)) this.set({ sessions: { ...this.state.sessions, [id]: messages } });
+    const current = this.window(id);
+    if (!messages || !current) return;
+    // A snapshot fetched mid-run is authoritative only up to that point; keep the window stale until it settles so
+    // the end of the turn still fetches once at the idle boundary instead of stitching onto a mid-run snapshot.
+    if (!this.state.live[id]?.running && current.status !== 'stopped') this.staleSessions.delete(id);
+    this.set({ sessions: { ...this.state.sessions, [id]: messages } });
   }
   /** What the server pushes: the settings or the setup when they change, a window that changed, or one of Pi's records. Records are numbered; when one is missing, the
    * window's run is asked for again. */
@@ -592,7 +646,10 @@ export class App {
       this.put(window, push.replacement);
       if (push.error) this.set({ error: push.error });
       // The remote Pi may have finished whole turns without this page seeing a record.
-      if (was?.offline && !window.offline && window.status !== 'closed') void this.replayed(window.id, window.seq);
+      if (was?.offline && !window.offline && window.status !== 'closed') {
+        if (window.role === 'connected') this.invalidateSession(window.id);
+        void this.replayed(window.id, window.seq);
+      }
       // A Pi outside the app had the chat and let it go: what it wrote meanwhile is in the log.
       if (outside && !window.outside) void this.read(window.profile);
       // A Pi that died in a run never says the run is over; what it had logged by then is in the log.
@@ -607,9 +664,24 @@ export class App {
     if (loading) { loading.seq = Math.max(loading.seq, seq); return; }
     if (seq <= last) return;
     // Records were missed, a run's end perhaps among them: the run is read again, and what it said.
-    if (seq !== last + 1) { void this.replayed(window, seq); return; }
-    this.live(window, live => apply(live, record, seq));
-    if (record.type === 'agent_settled') void this.said(window);
+    if (seq !== last + 1) {
+      if (this.window(window)?.role === 'connected') this.invalidateSession(window);
+      void this.replayed(window, seq);
+      return;
+    }
+    const before = this.state.live[window], next = apply(before ?? idle(), record, seq);
+    if (this.window(window)?.role === 'connected' && mutatesSession(record)) this.invalidateSession(window);
+    if (record.type === 'agent_settled') {
+      const target = this.window(window), existing = target?.role === 'connected' ? this.state.sessions[window] : undefined;
+      if (target?.role === 'connected' && before?.running && existing !== undefined && !this.staleSessions.has(window)) {
+        this.set({ live: { ...this.state.live, [window]: next }, sessions: { ...this.state.sessions, [window]: appended(existing, next.messages) } });
+        return;
+      }
+      this.live(window, () => next);
+      void this.said(window);
+      return;
+    }
+    this.live(window, () => next);
   }
 
   async openProfile(profile: string) {

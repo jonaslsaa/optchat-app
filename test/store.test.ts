@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, wri
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
-import type { Push, WindowState } from '../src/protocol.ts';
+import type { PiRecord, Push, WindowState } from '../src/protocol.ts';
 import { Windows } from '../src/server/windows.ts';
 import { startServer } from '../src/server/server.ts';
 import { transcript } from '../src/ui/agents.ts';
@@ -718,4 +718,220 @@ test('a machine added on one page is on every page, and one the server refuses s
   assert.deepEqual((await other.until(state => state.machines?.length === 1)).machines, [lab]);
   assert.match(await one.app.editMachine('addMachine', lab) ?? '', /already exists/);
   assert.deepEqual(one.app.state.machines, [lab]);
+});
+
+test('connected windows append settled turns locally instead of refetching get_messages, while still fetching on open, gaps and compaction', async t => {
+  const home = temporaryHome();
+  createProfile(home, 'work');
+  const server = await startServer({ home, cwd: home, pi });
+  t.after(() => server.close());
+  let fetches = 0;
+  const command = Windows.prototype.command;
+  t.mock.method(Windows.prototype, 'command', function(this: Windows, params: Parameters<typeof command>[0]) {
+    if (params.command.type === 'get_messages') fetches++;
+    return command.call(this, params);
+  });
+
+  const one = page(t);
+  await one.app.start(server.url);
+  const win = (await one.app.newWindow('work'))!;
+  const settled = (p: ReturnType<typeof page>, count: number) => p.until(s =>
+    s.windows.find(w => w.id === win.id)?.status === 'idle'
+    && s.live[win.id]?.running === false
+    && (s.sessions[win.id]?.length ?? 0) >= count);
+
+  const img = [{ type: 'image' as const, data: Buffer.from('png').toString('base64'), mimeType: 'image/png' }];
+  await one.app.send(win.id, 'first turn with image', false, img);
+  await settled(one, 2);
+  await one.app.send(win.id, 'second turn /skill:sol-loop');
+  await settled(one, 4);
+  assert.equal(fetches, 0, 'normal settled turns append from live.messages without get_messages');
+  assert.equal(one.app.state.sessions[win.id]?.length, 4);
+
+  // A second page opening an existing connected window fetches get_messages once on initial sync, then skips on later turns.
+  const two = page(t);
+  await two.app.start(server.url);
+  await settled(two, 4);
+  assert.equal(fetches, 1);
+  assert.deepEqual(two.app.state.sessions[win.id], one.app.state.sessions[win.id]);
+
+  await one.app.send(win.id, 'third turn');
+  await Promise.all([settled(one, 6), settled(two, 6)]);
+  assert.equal(fetches, 1, 'neither page refetches get_messages after a clean turn');
+  assert.deepEqual(two.app.state.sessions[win.id], one.app.state.sessions[win.id]);
+
+  // A missed record gap or compaction still falls back to get_messages.
+  const seq = two.app.state.live[win.id].seq;
+  two.app.receive({ push: 'record', window: win.id, seq: seq + 1, record: { type: 'compaction_end' } });
+  two.app.receive({ push: 'record', window: win.id, seq: seq + 2, record: { type: 'agent_start' } });
+  two.app.receive({ push: 'record', window: win.id, seq: seq + 3, record: { type: 'agent_settled' } });
+  await two.until(() => fetches >= 2);
+  assert.equal(fetches, 2);
+});
+
+test('in-flight get_messages never clears newer invalidations or appends stale run messages on status updates', async t => {
+  const home = temporaryHome();
+  createProfile(home, 'work');
+  const server = await startServer({ home, cwd: home, pi });
+  t.after(() => server.close());
+
+  const responses: Array<ReturnType<typeof Promise.withResolvers<unknown>>> = [];
+  let notify: (() => void) | undefined;
+  const asked = (count: number) => new Promise<void>(resolve => {
+    if (responses.length >= count) return resolve();
+    notify = () => { if (responses.length >= count) { notify = undefined; resolve(); } };
+  });
+  const command = Windows.prototype.command;
+  t.mock.method(Windows.prototype, 'command', function(this: Windows, params: Parameters<typeof command>[0]) {
+    if (params.command.type === 'get_messages') {
+      const deferred = Promise.withResolvers<unknown>();
+      responses.push(deferred);
+      notify?.();
+      return deferred.promise;
+    }
+    return command.call(this, params);
+  });
+
+  const store = page(t);
+  await store.app.start(server.url);
+  const win = (await store.app.newWindow('work'))!;
+  await store.app.send(win.id, 'seed');
+  await store.until(s => s.windows.find(w => w.id === win.id)?.status === 'idle' && s.live[win.id]?.running === false && (s.sessions[win.id]?.length ?? 0) === 2);
+  assert.equal(responses.length, 0);
+
+  let seq = store.app.state.live[win.id].seq;
+  const push = (record: PiRecord) => store.app.receive({ push: 'record', window: win.id, seq: ++seq, record });
+  const msg = (role: string, timestamp: number, text: string) => ({ role, timestamp, content: [{ type: 'text', text }] });
+
+  // 1. Status update arriving while post-compaction get_messages is in flight must not append the last run onto the compacted snapshot.
+  const oldMsg = msg('user', 100, 'old'), keepMsg = msg('assistant', 200, 'keep');
+  push({ type: 'agent_start' });
+  push({ type: 'message_end', message: oldMsg });
+  push({ type: 'message_end', message: keepMsg });
+  push({ type: 'compaction_end' });
+  push({ type: 'agent_settled' });
+  await asked(1);
+  // Advance seq with an ordinary status update before the deferred get_messages arrives.
+  push({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'optchat', statusText: 'OptChat: work · connected window' });
+  responses[0].resolve({ data: { messages: [keepMsg] } });
+  await store.until(s => s.sessions[win.id]?.length === 1 && s.sessions[win.id][0].timestamp === 200);
+  assert.deepEqual(store.app.state.sessions[win.id], [keepMsg]);
+
+  // 2. A newer invalidation (second compaction) while get_messages #2 is in flight must invalidate token #2 and still refresh on settlement.
+  const staleMsg = msg('assistant', 300, 'stale'), freshMsg = msg('assistant', 400, 'fresh');
+  push({ type: 'agent_start' });
+  push({ type: 'compaction_end' });
+  push({ type: 'agent_settled' });
+  await asked(2);
+  // Second compaction invalidates the in-flight response before it resolves.
+  push({ type: 'agent_start' });
+  push({ type: 'compaction_end' });
+  responses[1].resolve({ data: { messages: [staleMsg] } });
+  await sleep(20);
+  assert.deepEqual(store.app.state.sessions[win.id], [keepMsg], 'superseded get_messages must be discarded');
+  push({ type: 'agent_settled' });
+  await asked(3);
+  responses[2].resolve({ data: { messages: [freshMsg] } });
+  await store.until(s => s.sessions[win.id]?.[0]?.timestamp === 400);
+  assert.deepEqual(store.app.state.sessions[win.id], [freshMsg]);
+});
+
+test('auto-retry, context_edit and mid-run replay with drifted custom report timestamps trigger authoritative get_messages', async t => {
+  const home = temporaryHome();
+  createProfile(home, 'work');
+  const server = await startServer({ home, cwd: home, pi });
+  t.after(() => server.close());
+
+  const msg = (role: string, timestamp: number, text: string, extra: Record<string, unknown> = {}) => ({ role, timestamp, content: [{ type: 'text', text }], ...extra });
+  const queue: unknown[] = [];
+  let fetches = 0;
+  const command = Windows.prototype.command;
+  t.mock.method(Windows.prototype, 'command', function(this: Windows, params: Parameters<typeof command>[0]) {
+    if (params.command.type === 'get_messages') {
+      fetches++;
+      if (queue.length) return Promise.resolve({ data: { messages: queue.shift() } });
+    }
+    return command.call(this, params);
+  });
+
+  const store = page(t);
+  await store.app.start(server.url);
+  const win = (await store.app.newWindow('work'))!;
+  await store.app.send(win.id, 'seed');
+  await store.until(s => s.windows.find(w => w.id === win.id)?.status === 'idle' && s.live[win.id]?.running === false && (s.sessions[win.id]?.length ?? 0) === 2);
+  assert.equal(fetches, 0);
+
+  let seq = store.app.state.live[win.id].seq;
+  const push = (record: PiRecord) => store.app.receive({ push: 'record', window: win.id, seq: ++seq, record });
+
+  // 1. Auto-retry removes the failed attempt via context_edit: settlement must refresh instead of retaining the failed attempt.
+  const u1 = msg('user', 1000, 'try'), failed = msg('assistant', 1010, 'partial', { stopReason: 'error' }), good = msg('assistant', 1020, 'ok');
+  const base = store.app.state.sessions[win.id]!;
+  queue.push([...base, u1, good]);
+  push({ type: 'agent_start' });
+  push({ type: 'message_end', message: u1 });
+  push({ type: 'message_end', message: failed });
+  push({ type: 'auto_retry_start', attempt: 1, maxAttempts: 3, errorMessage: 'overloaded' });
+  push({ type: 'entry_appended', entry: { type: 'context_edit' } });
+  push({ type: 'auto_retry_end', success: true, attempt: 1 });
+  push({ type: 'message_end', message: good });
+  push({ type: 'agent_settled' });
+  await store.until(s => s.sessions[win.id]?.length === base.length + 2);
+  assert.equal(fetches, 1);
+  assert.deepEqual(store.app.state.sessions[win.id], [...base, u1, good]);
+
+  // 2. Standalone context_edit without auto_retry also forces an authoritative refresh.
+  const u2 = msg('user', 2000, 'edit'), edited = msg('assistant', 2010, 'edited');
+  queue.push([u2, edited]);
+  push({ type: 'agent_start' });
+  push({ type: 'message_end', message: u2 });
+  push({ type: 'entry_appended', entry: { type: 'context_edit' } });
+  push({ type: 'message_end', message: edited });
+  push({ type: 'agent_settled' });
+  await store.until(s => s.sessions[win.id]?.length === 2 && s.sessions[win.id][0].timestamp === 2000);
+  assert.equal(fetches, 2);
+
+  // 3. Mid-run replay where a steered custom report's persisted timestamp differs from its live timestamp:
+  // mid-run snapshot must keep the session stale until settlement, fetching authoritatively without duplicating the prefix.
+  const u3 = msg('user', 3000, 'go');
+  const reportLive = msg('custom', 3048, '[sub] done', { customType: 'optchat-report', display: true });
+  const reportPersisted = msg('custom', 3050, '[sub] done', { customType: 'optchat-report', display: true });
+  const a3 = msg('assistant', 4000, 'wrapped');
+  const records = Windows.prototype.records;
+  t.mock.method(Windows.prototype, 'records', function(this: Windows, params: Parameters<typeof records>[0]) {
+    if (params.window === win.id) {
+      return {
+        seq: seq + 5,
+        complete: true,
+        ui: [],
+        records: [
+          { seq: seq + 3, record: { type: 'agent_start' } },
+          { seq: seq + 4, record: { type: 'message_end', message: u3 } },
+          { seq: seq + 5, record: { type: 'message_end', message: reportLive } },
+        ],
+      };
+    }
+    return records.call(this, params);
+  }, { times: 1 });
+  queue.push([u3, reportPersisted], [u3, reportPersisted, a3]);
+  // Trigger a sequence gap to force a mid-run replay.
+  store.app.receive({ push: 'record', window: win.id, seq: seq + 5, record: { type: 'message_end', message: reportLive } });
+  await store.until(s => s.live[win.id]?.running === true && s.sessions[win.id]?.[0]?.timestamp === 3000);
+  assert.equal(fetches, 3);
+  seq += 5;
+  push({ type: 'message_end', message: a3 });
+  push({ type: 'agent_settled' });
+  await store.until(s => s.live[win.id]?.running === false && s.sessions[win.id]?.length === 3);
+  assert.equal(fetches, 4, 'mid-run replay settles via authoritative get_messages instead of duplicating prefix');
+  assert.deepEqual(store.app.state.sessions[win.id], [u3, reportPersisted, a3]);
+
+  // 4. Subsequent clean turn from the authoritative idle boundary takes the fast path with zero get_messages calls.
+  const u4 = msg('user', 5000, 'next'), a4 = msg('assistant', 5010, 'fast');
+  push({ type: 'agent_start' });
+  push({ type: 'message_end', message: u4 });
+  push({ type: 'message_end', message: a4 });
+  push({ type: 'agent_settled' });
+  await store.until(s => s.sessions[win.id]?.length === 5);
+  assert.equal(fetches, 4);
+  assert.deepEqual(store.app.state.sessions[win.id], [u3, reportPersisted, a3, u4, a4]);
 });

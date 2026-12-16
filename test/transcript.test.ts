@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { cite, citing, whole } from '../src/ui/cite.ts';
 import type { Message, PiRecord } from '../src/protocol.ts';
-import { act, agentOpened, apply, chat, closed, copied, failure, idle, logged, lookedBack, merged, news, openedWindow, paced, parts, plainly, quiet, quoting, recalled, reported, replay, spoken, stopped, thinking, thoughtLine, took, wanted, without, worked, LAG, type Item, type Names, type PiMessage, type Tool } from '../src/ui/transcript.ts';
+import { act, agentOpened, appended, apply, chat, closed, copied, failure, idle, logged, lookedBack, merged, news, openedWindow, paced, parts, plainly, quiet, quoting, recalled, reported, replay, spoken, stopped, thinking, thoughtLine, took, wanted, without, worked, LAG, type Item, type Names, type PiMessage, type Tool } from '../src/ui/transcript.ts';
 
 const T = Date.UTC(2026, 0, 1), at = (seconds: number) => new Date(T + seconds * 1000).toISOString();
 const user = (seconds: number, text: string): PiMessage => ({ role: 'user', timestamp: T + seconds * 1000, content: [{ type: 'text', text }] });
@@ -664,4 +664,18 @@ test('agent-opened window notices, completed handoffs without "by user", and win
   assert.deepEqual(openedWindow(call('open_window', { title: 'Scratchpad' }, 'Opened empty tab (app window reference: scratch-123). No conversation to complete yet.')), { kind: 'empty', ref: 'scratch-123', label: 'Scratchpad' });
   assert.equal(openedWindow(call('open_window', { title: 'Canary' })), undefined);
   assert.equal(openedWindow({ ...call('open_window', { title: 'Canary' }, 'Opened a tab (app window reference: scratch-123), but could not confirm the first message: failed'), failed: true }), undefined);
+});
+
+test('appended merges settled connected-window turns without duplicating mid-run overlaps or dropping same-ms messages', () => {
+  const u1 = user(1, 'first'), a1 = reply(2, text('one'));
+  const u2 = user(3, 'second'), a2 = reply(4, bash('c1', 'a'), bash('c2', 'b'));
+  const r1 = result(5, 'out-1'), r2 = result(5, 'out-2'); // Same timestamp, distinct outputs.
+  const a3 = reply(6, text('done'));
+
+  assert.deepEqual(appended([], [u1, a1]), [u1, a1]);
+  assert.deepEqual(appended([u1, a1], [u2, a2]), [u1, a1, u2, a2]);
+  // Mid-run get_messages returned through r1; settlement arrives with the whole run including r2 at the same ms.
+  assert.deepEqual(appended([u1, a1, u2, a2, r1], [u2, a2, r1, r2, a3]), [u1, a1, u2, a2, r1, r2, a3]);
+  // Full overlap adds nothing.
+  assert.deepEqual(appended([u1, a1, u2, a2], [u2, a2]), [u1, a1, u2, a2]);
 });

@@ -1,5 +1,4 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { StringDecoder } from 'node:string_decoder';
 import { Value } from 'typebox/value';
 import { PiRecord } from '../protocol.ts';
 
@@ -28,13 +27,15 @@ export class Pi {
     // order, and a kill takes the tools Pi started with it.
     const child = this.child = spawn(command, [...args, '--mode', 'rpc'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     // Records end at a line feed and nowhere else: U+2028 and U+2029 are legal inside JSON strings, so no readline.
-    const decoder = new StringDecoder('utf8');
-    let buffer = '';
+    const parts: Buffer[] = [];
     child.stdout?.on('data', (chunk: Buffer) => {
-      buffer += decoder.write(chunk);
-      for (let end: number; (end = buffer.indexOf('\n')) >= 0; buffer = buffer.slice(end + 1)) {
+      let from = 0;
+      for (let end = chunk.indexOf(10); end >= 0; from = end + 1, end = chunk.indexOf(10, from)) {
+        const slice = chunk.subarray(from, end);
+        const line = parts.length ? (parts.push(slice), Buffer.concat(parts).toString('utf8')) : slice.toString('utf8');
+        parts.length = 0;
         let record: unknown;
-        try { record = JSON.parse(buffer.slice(0, end)); } catch { continue; }
+        try { record = JSON.parse(line); } catch { continue; }
         if (!Value.Check(PiRecord, record)) continue;
         const waiting = record.type === 'response' && typeof record.id === 'string' ? this.pending.get(record.id) : undefined;
         if (!waiting) { onRecord(record); continue; }
@@ -42,6 +43,7 @@ export class Pi {
         if (record.success === true) waiting.resolve(record.data);
         else waiting.reject(new Error(typeof record.error === 'string' ? record.error : 'Pi refused the command.'));
       }
+      if (from < chunk.length) parts.push(from ? chunk.subarray(from) : chunk);
     });
     child.stderr?.on('data', (chunk: Buffer) => { this.stderr = (this.stderr + chunk.toString()).slice(-STDERR); });
     child.stdin?.on('error', () => {}); // Writing to a Pi that just exited: its exit says what happened.
@@ -50,6 +52,7 @@ export class Pi {
       const done = (error?: string) => {
         if (over) return;
         over = true;
+        parts.length = 0;
         for (const { reject } of this.pending.values()) reject(new Error(error ?? 'Pi exited.'));
         this.pending.clear();
         onExit(error); resolve();

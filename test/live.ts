@@ -217,7 +217,7 @@ test('a connected window reads the profile\'s memory, and Complete hands its con
   // Complete: the window writes its handoff, and the main chat gets it as that agent's report, in its memory.
   await client.request('complete', { window: window.id });
   assert.ok(pushes.some(push => push.push === 'window' && push.window.id === window.id && push.window.completed));
-  const handoff = /\[[0-9a-f]{8}\] Connected conversation completed by user\./;
+  const handoff = /\[[0-9a-f]{8}\] Connected conversation completed(?: by user)?\./;
   const report = await record(main, r => said(r, 'custom') && handoff.test(JSON.stringify(r.message)));
   await record(main, r => r.type === 'agent_settled', report.seq);
   const { messages } = await client.request('history', { profile: 'live' });

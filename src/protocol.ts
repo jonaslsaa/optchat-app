@@ -146,10 +146,13 @@ const MachineProfile = Type.Object({ id: MachineId, profile: Type.String() });
 const MachineMemory = Type.Object({ state: Type.Enum(['idle', 'syncing', 'complete', 'offline', 'failed', 'deleted']), error: Type.Optional(Type.String()) });
 const Machines = Type.Object({ machines: Type.Array(Machine) });
 const Connections = Type.Record(Type.String(), Type.Enum(['disconnected', 'connecting', 'online', 'offline']));
+/** The providers the app starts a sign-in for, by Pi's name for them: the ones Pi signs in to with an account, in the browser.
+ * A sign-in is only ever started for one of these. */
+const Account = Type.Enum(['anthropic', 'openai-codex', 'github-copilot']);
 /** A setup check is a snapshot, not a connection indicator. Only an explicit install may echo the plan. */
 const MachineCheck = Type.Object({
   status: Type.Enum(['ready', 'install', 'login', 'error']), message: Type.String(), plan: Type.Optional(Type.String()),
-  command: Type.Optional(Type.String()), terminal: Type.Optional(Type.Boolean()),
+  command: Type.Optional(Type.String()), terminal: Type.Optional(Type.Boolean()), signIns: Type.Optional(Type.Record(Account, Type.String())),
   node: Type.Optional(Type.String()), pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()),
 });
 export type MachineCheck = Static<typeof MachineCheck>;
@@ -167,9 +170,6 @@ const Need = Type.Object({
 });
 /** What the app can install. */
 const Installed = Type.Enum(['pi', 'optchat']);
-/** The providers the app starts a sign-in for, by Pi's name for them: the ones Pi signs in to with an account, in the browser.
- * A sign-in is only ever started for one of these. */
-const Account = Type.Enum(['anthropic', 'openai-codex', 'github-copilot']);
 /** What the app needs, and whether it is there: Pi (`shell`: for the Pi the app installed
  * into its own folder, the line that puts it on your PATH), pi-optchat in that Pi, and a model provider that is logged in
  * (`providers`: those that are; `terminal`: the app can open a terminal here for Pi's sign-in, `signIn`). `job` is an install in progress or its result (a failure goes away once the requested version is installed). `line` is the latest line it

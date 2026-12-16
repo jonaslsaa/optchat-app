@@ -4341,6 +4341,42 @@ test('a Pi at work on an older pi-optchat has its line only in its own profile: 
   await control.request('restart', { profile: 'back' });
 });
 
+test('manual sign-in checks only the visible setup step on return and copies a provider command for SSH', async t => {
+  const at = join(home, 'manual-login'), sshConfig = join(at, 'ssh-config');
+  createProfile(at, 'work');
+  writeFileSync(sshConfig, 'Host lab\n');
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, sshConfig });
+  t.after(() => own.close());
+  const context = await browser.newContext({ viewport: WIDE, permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await context.newPage(), fixture = await machinePage(page, true);
+  const back = () => page.evaluate(() => dispatchEvent(new Event('focus')));
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.goto(own.page);
+  await button('Settings').click();
+  const model = page.getByRole('listitem').filter({ hasText: 'pi auth login anthropic' });
+  await model.getByRole('button', { name: 'Check again' }).waitFor();
+  await tab('Machines');
+  await button('Check lab from your SSH config').click();
+  await button('ChatGPT').click();
+  await button('Copy command').click();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /ssh -t .*lab .*auth login openai-codex --no-browser/);
+  await button('Other…').click();
+  await page.getByText(/--no-session --no-extensions/).waitFor();
+  await tab('Appearance');
+  await back();
+  fixture.setup!.login = { state: 'ok', providers: ['anthropic'] };
+  fixture.check = { status: 'ready', message: 'Connected.' };
+  await tab('General');
+  await back();
+  await page.getByText('logged in: anthropic').waitFor();
+  await tab('Machines');
+  await button('Check again').waitFor();
+  await back();
+  await button('Allow work on lab').waitFor();
+  assert.deepEqual(fixture.calls.map(call => call.method), ['addMachine', 'checkMachine', 'setup', 'checkMachine']);
+});
+
 test('checking and installing on an SSH alias never grants access; explicit consent, removing the copy and a change of address', async () => {
   const at = join(home, 'machines'), sshConfig = join(at, 'ssh-config');
   createProfile(at, 'work');
@@ -4374,10 +4410,11 @@ test('checking and installing on an SSH alias never grants access; explicit cons
     await page.getByRole('tab', { name: 'Machines' }).click();
     await button('ChatGPT').click();
     await launched.waitFor();
-    fixture.check = { status: 'login', message: 'Sign in on lab.', command: 'ssh -t lab pi' };
+    fixture.check = { status: 'login', message: 'Sign in on lab.', command: 'ssh -t lab pi', terminal: true };
     // Returning too early checks once, not on every focus. The manual check still works.
     await page.evaluate(() => dispatchEvent(new Event('focus')));
-    await page.getByText('ssh -t lab pi').waitFor();
+    await launched.waitFor({ state: 'detached' });
+    await button('ChatGPT').waitFor();
     await page.evaluate(() => dispatchEvent(new Event('focus')));
     fixture.check = { status: 'ready', message: 'Connected.' };
     await button('Check again').click();

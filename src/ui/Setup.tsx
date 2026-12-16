@@ -1,5 +1,5 @@
 import { CheckIcon, CircleAlertIcon, CircleDashedIcon, CopyIcon, LogInIcon, RefreshCwIcon } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import type { Params, Setup as SetupState } from '../protocol.ts';
 import { Diagnostics } from './Diagnostics.tsx';
 import { setupDiagnostic } from './diagnostics.ts';
@@ -73,7 +73,17 @@ function SignIn({ signingIn }: { signingIn?: Provider }) {
   );
 }
 
-export function Setup({ state, onMade, onOpen }: { state: State; onOpen?: () => void; onMade?: (profile: string) => void }) {
+/** The user signs in outside OptChat. Only recheck a sign-in step that is still on screen. */
+export function useSignInFocus(active: boolean, check: () => void) {
+  const back = useEffectEvent(() => { if (!document.hidden) check(); });
+  useEffect(() => {
+    if (!active) return;
+    window.addEventListener('focus', back);
+    return () => window.removeEventListener('focus', back);
+  }, [active]);
+}
+
+export function Setup({ state, onMade, onOpen, visible = true }: { state: State; visible?: boolean; onOpen?: () => void; onMade?: (profile: string) => void }) {
   const { setup } = state, job = setup?.job, busy = job?.state === 'running';
   const [checking, setChecking] = useState(false);
   const check = () => { setChecking(true); void Promise.all([app.checkSetup(true), app.findProfiles()]).finally(() => setChecking(false)); };
@@ -87,6 +97,9 @@ export function Setup({ state, onMade, onOpen }: { state: State; onOpen?: () => 
     </div>
   );
   const pi = setup?.pi, optchat = setup?.optchat, login = setup?.login;
+  const manual = login?.state === 'missing' && !login.terminal;
+  useSignInFocus(visible && manual && !checking && !busy, check);
+  const again = <Button variant="ghost-muted" className="mt-1" disabled={checking || busy} onClick={check}>{checking ? <Spinner /> : <RefreshCwIcon />}Check again</Button>;
   return (
     <section aria-label="Setup">
       <ul className="divide-y">
@@ -98,6 +111,7 @@ export function Setup({ state, onMade, onOpen }: { state: State; onOpen?: () => 
           {progress('optchat')}
         </Step>
         <Step name="A model" need={login} found={login?.providers.length ? `logged in: ${login.providers.join(', ')}` : undefined}>
+          {manual && again}
           {login?.terminal && login.state === 'missing' && <SignIn signingIn={state.signingIn} />}
         </Step>
         <Step name="A profile" need={state.profiles.length ? { state: 'ok' } : { state: 'missing', message: 'Each profile is an ongoing chat with its own memory and instructions.' }}
@@ -105,7 +119,7 @@ export function Setup({ state, onMade, onOpen }: { state: State; onOpen?: () => 
           {!state.profiles.length && <NewProfile onMade={onMade} />}
         </Step>
       </ul>
-      <Button variant="ghost-muted" className="mt-1" disabled={checking || busy} onClick={check}>{checking ? <Spinner /> : <RefreshCwIcon />}Check again</Button>
+      {!manual && again}
     </section>
   );
 }

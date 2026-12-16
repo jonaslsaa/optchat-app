@@ -1593,6 +1593,17 @@ async function pictures(browser: Browser, control: Client) {
     await alias.click();
     await button('Install on lab').waitFor();
     await shot(first, '344-machines-install');
+    const linux = await open(['work'], { at: remote.page, linux: true });
+    await machinePage(linux, true);
+    await linux.reload();
+    await linux.getByRole('button', { name: 'Settings' }).click();
+    await linux.getByText('pi auth login anthropic').waitFor();
+    await shot(linux, '366-manual-sign-in');
+    await linux.getByRole('tab', { name: 'Machines' }).click();
+    await linux.getByRole('button', { name: 'Check lab' }).click();
+    await linux.getByRole('button', { name: 'ChatGPT' }).click();
+    await shot(linux, '367-machine-manual-sign-in');
+    await linux.context().close();
     await button('Install on lab').click();
     await button('Check again').waitFor();
     await shot(first, '344-machines-login');

@@ -99,6 +99,12 @@ const word = (text: string) => /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.r
 /** A command as a line for a terminal. */
 export const shown = ({ command, args }: Launch, more: readonly string[] = []) => [command, ...args, ...more].map(word).join(' ');
 
+export function missingLogin(pi: Launch, terminal: boolean): State['login'] {
+  const instructions = terminal ? 'Log in with your account here, or in a terminal (anthropic, openai-codex, github-copilot or another), then check again:'
+    : 'Run this in a terminal, replacing anthropic with your provider if needed. OptChat will check when you return.';
+  return { state: 'missing', providers: [], terminal, message: `No model provider is logged in. ${instructions}`, command: shown(pi, ['auth', 'login', 'anthropic']) };
+}
+
 /** Runs a command to its end, without a terminal: in its own session it cannot ask one a question, and is killed with what it
  * started when its time is up, or when `signal` says so. `missing`: there is no such command. `output` is everything it
  * printed, or with `tail` only that much of its end, for a command that may print without end. `onLine` gets each line as it
@@ -413,7 +419,7 @@ export class Setup {
     const providers = [...new Set(offered?.map(model => model.provider))].sort();
     const login: State['login'] = !offered ? { state: 'unknown', providers, message: 'Pi did not say which models it can use.' }
       : providers.length ? { state: 'ok', providers, terminal }
-      : { state: 'missing', providers, terminal, message: `No model provider is logged in. Log in ${terminal ? 'with your account here, or ' : 'to one '}in a terminal (anthropic, openai-codex, github-copilot or another), then check again:`, command: shown(named, ['auth', 'login', 'anthropic']) };
+      : missingLogin(named, terminal);
     return { found, source, state: { pi, optchat, login } };
   }
   /** pi-optchat as this Pi has it: `pi list` prints each package's source and under it the folder it is in. A package from npm

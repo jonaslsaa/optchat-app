@@ -111,7 +111,7 @@ export function Settings({ state, initial, onClose, onMade }: { state: State; in
     document.getElementById(`${id}-${next}`)?.focus();
   };
   const pages: Record<Tab, ReactNode> = {
-    general: <>{state.settings && <Choices settings={state.settings} />}<Needs state={state} onMade={onMade} onOpen={onClose} /></>,
+    general: <>{state.settings && <Choices settings={state.settings} />}<Needs visible={tab === 'general'} state={state} onMade={onMade} onOpen={onClose} /></>,
     appearance: state.settings && <Appearance state={state} settings={state.settings} onOpen={onClose} />,
     // Read when the tab is first shown, not with the page: most never look at it.
     machines: tab === 'machines' || state.sshHosts ? (

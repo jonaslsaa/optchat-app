@@ -5,7 +5,7 @@ import { escapes, MACHINE, useOverlay, walk } from './keys.ts';
 import { MachineForm } from './MachineForm.tsx';
 import { address } from './machines.ts';
 import { ProfileBadge } from './Profiles.tsx';
-import { ACCOUNTS } from './Setup.tsx';
+import { ACCOUNTS, useSignInFocus } from './Setup.tsx';
 import { app, byName, profileName, type State } from './store.ts';
 import { Button, CopyButton, ROW, Spinner } from './ui.tsx';
 
@@ -85,32 +85,36 @@ function MachineCard({ state, machine, visible, edit }: { state: State; machine:
 }
 
 function SetupStep({ id, name, check, start, cancel }: { id: string; name: string; check: MachineCheck; start: (plan?: string) => void; cancel: () => void }) {
-  const { status, command, terminal, plan } = check, login = status === 'login', install = status === 'install';
+  const { status, signIns, terminal, plan } = check, login = status === 'login', install = status === 'install';
   const [problem, setProblem] = useState<string>(), [launched, setLaunched] = useState(false);
-  useEffect(() => {
-    if (!launched) return;
-    const back = () => { if (!document.hidden) void app.checkMachine(id); };
-    addEventListener('focus', back, { once: true });
-    return () => removeEventListener('focus', back);
-  }, [launched, id]);
+  const [account, select] = useState<Params<'signInMachine'>['provider']>('anthropic');
+  const command = account && signIns ? signIns[account] : check.command;
+  useSignInFocus(launched || (login && !terminal), () => void app.checkMachine(id));
   const signIn = async (provider?: Params<'signInMachine'>['provider']) => {
+    if (!terminal) return select(provider);
     const issue = await app.signInMachine({ id, provider });
     setProblem(issue);
     setLaunched(!issue);
   };
-  const instructions = !terminal ? 'Run the command in a terminal and use /login in Pi. When you finish there, check again here.' :
+  const option = (provider?: Params<'signInMachine'>['provider']) => {
+    const pressed = terminal ? undefined : account === provider;
+    return <Button key={provider ?? 'other'} variant={pressed ? 'default' : 'outline'} aria-pressed={pressed} onClick={() => void signIn(provider)}>
+      {provider ? ACCOUNTS[provider] : 'Other…'}
+    </Button>;
+  };
+  const instructions = !terminal ? 'Run the command in a terminal. For Other, use /login in Pi. OptChat will check when you return.' :
     launched ? 'Finish signing in at the terminal. For Other, use /login in Pi. OptChat will check when you return.' : 'Choose a provider to open a terminal. For Other, use /login in Pi.';
   return <div className={PANEL} onKeyDown={event => escapes(event, cancel)}>
     <p className="font-medium">{install ? `Set up ${name}?` : login ? `Sign in to Pi on ${name}` : <><TriangleAlertIcon className="me-1.5 inline size-4 text-warning-foreground" />Couldn’t set up {name}</>}</p>
     <p className="mt-1 text-muted-foreground">{login ? instructions : check.message}</p>
-    {login && terminal && <div className="mt-3 flex flex-wrap gap-2">
-      {(Object.keys(ACCOUNTS) as (keyof typeof ACCOUNTS)[]).map(provider => <Button key={provider} variant="outline" onClick={() => void signIn(provider)}>{ACCOUNTS[provider]}</Button>)}
-      <Button variant="outline" onClick={() => void signIn()}>Other…</Button>
+    {login && (terminal || signIns) && <div className="mt-3 flex flex-wrap gap-2">
+      {(Object.keys(ACCOUNTS) as (keyof typeof ACCOUNTS)[]).map(option)}
+      {option()}
     </div>}
     {problem && <p role="alert" className="mt-2 text-error-foreground text-xs">{problem}</p>}
-    {command && !terminal && <code className="mt-2 block rounded-md border bg-muted/50 p-2 text-xs break-all">{command}</code>}
+    {command && !terminal && <code className="mt-2 block rounded-md border bg-muted/50 p-2 text-xs wrap-anywhere">{command}</code>}
     <div className={ACTIONS}>
-      {command && <div className="me-auto"><CopyButton label="Copy command" text={command}>Copy command</CopyButton></div>}
+      {command && <div className="me-auto"><CopyButton key={command} label="Copy command" text={command}>Copy command</CopyButton></div>}
       {install && plan ? <>
         <Button variant="ghost-muted" onClick={cancel}>Not now</Button>
         <Button className="max-w-full" onClick={() => start(plan)}><DownloadIcon /><span className="truncate">Install on {name}</span></Button>

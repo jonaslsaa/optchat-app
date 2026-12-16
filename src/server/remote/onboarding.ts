@@ -69,6 +69,16 @@ export function signInCommand(machine: Machine, provider?: Params<'signInMachine
   return shown({ command: 'ssh', args: ['-t', ...destination(machine), `/bin/sh -c ${quote(command)}`] });
 }
 
+/** Without a terminal launcher, offer the same commands for copying. Other providers use interactive Pi. */
+export function machineLogin(machine: Machine, terminal: boolean): MachineCheck {
+  const signIns = terminal ? undefined : {
+    anthropic: signInCommand(machine, 'anthropic'),
+    'openai-codex': signInCommand(machine, 'openai-codex'),
+    'github-copilot': signInCommand(machine, 'github-copilot'),
+  };
+  return { status: 'login', terminal, command: signInCommand(machine), signIns, message: 'Sign in to Pi on the machine.' };
+}
+
 const steps = {
   node: 'Install Node.js 24 in ~/.optchat-remote, plus Pi and pi-optchat if missing. Pi uses this SSH account’s settings.',
   all: 'Install Pi in ~/.optchat-remote and add pi-optchat to this SSH account’s Pi settings if missing.',
@@ -99,7 +109,7 @@ export async function checkMachine(machine: Machine, transport: Transport, termi
     if (versions.pi && older(versions.pi, MINIMUM_PI)) return { ...versions, status: 'error', message: `Pi ${versions.pi} is too old. Run pi update self on the machine, then check again.` };
     if (need && confirmed === plan(need)) throw new Error('Pi still cannot use pi-optchat. Check pi list and the installed versions on the machine.');
     if (need) return { ...versions, ...offer(need) };
-    if (login) return { ...versions, status: 'login', terminal, command: signInCommand(machine), message: 'Sign in to Pi on the machine. In an interactive Pi session, use /login. Then check again.' };
+    if (login) return { ...versions, ...machineLogin(machine, terminal) };
     return { ...versions, status: 'ready', message: 'Connected. Pi is ready.' };
   } catch (error) {
     const message = reason(error).replace(/^Error: /, '');

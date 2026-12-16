@@ -6,7 +6,6 @@ import { test, type TestContext } from 'node:test';
 import { REMOTE_PROTOCOL } from 'pi-optchat/files';
 import { connect } from '../src/client.ts';
 import type { Machine } from '../src/protocol.ts';
-import { signInCommand } from '../src/server/remote/onboarding.ts';
 import { Remote } from '../src/server/remote/remote.ts';
 import { startServer } from '../src/server/server.ts';
 import { temporaryHome } from './support.ts';
@@ -43,7 +42,7 @@ esac`);
   const launch = (args: string[]) => spawn(join(bin, 'ssh'), args, { cwd: home, env });
   const remote = new Remote({ home, owned: async () => assert.fail(), warn: assert.fail, transport: { launch } });
   t.after(() => remote.close());
-  return { home, root, bin, env, check: (plan?: string, target = lab) => remote.check(target, true, plan) };
+  return { home, root, bin, env, check: (plan?: string, target = lab, terminal = true) => remote.check(target, terminal, plan) };
 }
 
 test('bare machine: consent covers only this destination, private Node and Pi survive reconnect, login stays in Terminal', async t => {
@@ -64,7 +63,10 @@ test('bare machine: consent covers only this destination, private Node and Pi su
   const installed = await check(offer.plan);
   assert.equal(installed.status, 'login', installed.message);
   assert.equal(installed.terminal, true);
-  execFileSync('/bin/sh', ['-c', signInCommand(lab, 'github-copilot')], { cwd: home, env });
+  const manual = await check(undefined, lab, false);
+  assert.ok(manual.signIns);
+  assert.match(manual.command ?? '', /--no-session --no-extensions/);
+  execFileSync('/bin/sh', ['-c', manual.signIns['github-copilot']], { cwd: home, env });
   assert.equal(readFileSync(join(home, 'signed-in'), 'utf8'), 'auth login github-copilot --no-browser\n');
   assert.deepEqual(await check(offer.plan), { status: 'ready', message: 'Connected. Pi is ready.', node: process.versions.node, pi: '1.10.0', optchat: '0.14.1' });
   assert.equal(readFileSync(join(home, 'actions'), 'utf8'), 'npm\ninstall npm:pi-optchat\n');

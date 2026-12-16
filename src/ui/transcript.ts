@@ -265,8 +265,7 @@ const sameMessage = (a: PiMessage, b: PiMessage) =>
   a === b || a.timestamp === b.timestamp && a.role === b.role && a.toolName === b.toolName && a.customType === b.customType
   && a.stopReason === b.stopReason && a.errorMessage === b.errorMessage && a.display === b.display
   && (a.content === b.content || JSON.stringify(a.content) === JSON.stringify(b.content));
-/** A connected window's conversation with a settled run's messages appended, skipping any prefix already present from an
- * earlier `get_messages` fetch (e.g. a mid-run replay). */
+/** A connected window's conversation with a cleanly settled turn's messages appended from an authoritative idle boundary. */
 export function appended(session: readonly PiMessage[], messages: readonly PiMessage[]): PiMessage[] {
   if (!messages.length) return [...session];
   if (!session.length) return [...messages];

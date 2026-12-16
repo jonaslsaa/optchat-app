@@ -4,7 +4,8 @@ import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
-import { duplexPair, PassThrough } from 'node:stream';
+import { Duplex, duplexPair, PassThrough } from 'node:stream';
+import { text } from 'node:stream/consumers';
 import { setTimeout as wait } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { Mux, VERSION } from '../src/server/remote/mux.ts';
@@ -18,7 +19,7 @@ const until = async (ready: () => boolean) => {
 };
 
 /** Fake ssh executes just its final argument (OpenSSH's remote shell command), with an isolated account and fake Pi. */
-function account(t: TestContext) {
+function account(t: TestContext, shell = (command: string) => command) {
   const home = temporaryHome(), root = join(home, '.optchat-remote'), bin = join(home, 'bin'), plugin = join(home, 'π-🌍');
   mkdirSync(bin);
   mkdirSync(plugin);
@@ -28,7 +29,7 @@ function account(t: TestContext) {
   const children: ChildProcessWithoutNullStreams[] = [], attempts: string[][] = [];
   const launch = (args: string[]) => {
     attempts.push(args);
-    const child = spawn('/bin/sh', ['-c', "printf 'shell startup noise 😃'; " + args.at(-1)], { cwd: home, env: {
+    const child = spawn('/bin/sh', ['-c', "printf 'shell startup noise 😃'; " + shell(args.at(-1)!)], { cwd: home, env: {
       HOME: home, OPTCHAT_HOME: join(home, 'profiles'), OPTCHAT_APP_HOME: join(home, 'app'), PATH: bin,
       PI_CODING_AGENT_DIR: join(home, 'pi'), OPTCHAT_DAEMON_IDLE_MS: '1500',
     } });
@@ -130,6 +131,17 @@ test('a lost bridge and a half-open one reconnect; heartbeats do not prevent del
   assert.equal(children.length, 4);
 });
 
+test('shell startup noise and the exit code cannot prevent retries after going online', async t => {
+  const { children, machine } = account(t, command => `echo 'bash: pyenv: command not found' >&2; (${command}); exit 127`);
+  const ssh = machine({ backoffMs: 10 });
+  await ssh.connect();
+  children[0].stdin.end();
+  await once(children[0], 'close');
+  assert.equal(ssh.status.status, 'offline');
+  assert.equal(ssh.status.retry, true);
+  await until(() => children.length === 2 && ssh.status.status === 'online');
+});
+
 test('SSH and bootstrap failures that require attention stop retries and keep the diagnostic', async t => {
   const { home, machine } = account(t);
   for (const message of ['Permission denied (publickey).', 'Host key verification failed.', 'zsh: command not found: node',
@@ -183,19 +195,58 @@ test('a control call already waiting on a full wire goes before the next bulk ch
   mux.close();
 });
 
-test('a delayed EOF closes both ends even when the receiver is paused', async () => {
-  const [wire, peer] = duplexPair(), [source, sender] = duplexPair(), [sink, paused] = duplexPair({ highWaterMark: 1 });
+function route(source: Duplex, sink: Duplex) {
+  const [wire, peer] = duplexPair();
   const out = new Mux(wire, wire, () => assert.fail(), assert.fail);
   const incoming = new Mux(peer, peer, frame => {
     assert.equal(frame.type, 'open');
     incoming.attach(frame.ch, sink);
   }, assert.fail);
   out.open(source, 'echo');
-  sender.write('message');
+}
+
+test('a delayed EOF closes both ends once a paused receiver resumes', async () => {
+  const [source, sender] = duplexPair(), [sink, paused] = duplexPair({ highWaterMark: 1 });
+  sender.resume();
+  route(source, sink);
+  const message = 'x'.repeat(60_000);
+  sender.write(message);
   await once(paused, 'readable');
   sender.end();
   await wait(0);
-  assert.ok(source.destroyed && sink.destroyed);
+  assert.ok(sink.writableEnded);
+  const received = await text(paused);
+  assert.equal(received.length, message.length);
+  assert.equal(received, message);
+  assert.ok(paused.readableEnded);
+});
+
+test('a graceful channel close flushes both chunks even when the second write is queued', async () => {
+  const source = new PassThrough(), received: Buffer[] = [];
+  const sink = new Duplex({
+    read() {},
+    write(chunk: Buffer, _encoding, done) {
+      received.push(chunk);
+      setImmediate(done);
+    },
+  });
+  route(source, sink);
+  const body = Buffer.concat([Buffer.alloc(48 * 1024, 1), Buffer.alloc(48 * 1024, 2)]);
+  source.end(body);
+  await once(sink, 'close');
+  const delivered = Buffer.concat(received);
+  assert.equal(delivered.length, body.length);
+  assert.deepEqual(delivered, body);
+});
+
+test('cancelling a channel does not wait for a paused receiver', async () => {
+  const source = new PassThrough(), [sink, paused] = duplexPair({ highWaterMark: 1 });
+  route(source, sink);
+  source.write('message');
+  await once(paused, 'readable');
+  source.destroy();
+  await once(sink, 'close');
+  assert.equal(sink.writableFinished, false);
 });
 
 test('when the last write fills the wire, drain still sends the pending EOF', async () => {

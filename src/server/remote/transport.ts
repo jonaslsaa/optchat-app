@@ -18,7 +18,7 @@ interface Options {
 
 // A slow earlier ssh must not take the wire back after its replacement has reached the daemon.
 let generation = 0;
-const attention = /permission denied|host key verification failed|remote host identification has changed|too many authentication failures|needs Node\.js|node: not found|command not found|unknown command|home path is too long/i;
+const attention = /permission denied|host key verification failed|remote host identification has changed|too many authentication failures|needs Node\.js|node: (?:command )?not found|(?:command not found|unknown command):\s*node\b|home path is too long/i;
 
 /** One connection per machine. Losing a connection rejects its outstanding calls; only a caller knows which are safe to
  * repeat. Reconnect in the background after a drop, not after intentional sleep, failed authentication or replacement. */
@@ -101,7 +101,11 @@ class Connection {
     ssh.once('error', error => this.close(error.message, false));
     // Wait for close (all stderr seen) rather than letting a broken pipe hide the SSH diagnosis.
     ssh.stdin.on('error', () => ssh.kill());
-    ssh.once('close', code => this.close(stderr.trim() || `SSH disconnected (${code})`, code !== 127 && !attention.test(stderr)));
+    ssh.once('close', code => {
+      // Login shell noise on stderr is not a setup failure once the helper has answered.
+      const retry = connected || (code !== 127 && !attention.test(stderr));
+      this.close(stderr.trim() || `SSH disconnected (${code})`, retry);
+    });
     this.timeout = setTimeout(() => this.close('SSH handshake timed out'), this.options.timeoutMs ?? 20_000);
     const mux = this.mux = new Mux(ssh.stdout, ssh.stdin, frame => {
       if (frame.type === 'incompatible') return this.close(`Incompatible remote helper (protocol ${frame.version})`, false);

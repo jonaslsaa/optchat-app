@@ -9,10 +9,10 @@ export type Control =
   | { type: 'req'; id: number; op: 'ping' | 'probe'; pi?: string }
   | { type: 'res'; id: number; value?: unknown; error?: string }
   | { type: 'open'; ch: number; kind: 'echo' };
-type Frame = Control | { type: 'data'; ch: number; bytes: string } | { type: 'credit'; ch: number; n: number } | { type: 'close'; ch: number };
+type Frame = Control | { type: 'data'; ch: number; bytes: string } | { type: 'credit'; ch: number; n: number } | { type: 'close'; ch: number; abort?: true };
 
 const CHUNK = 48 * 1024, WINDOW = 2 * CHUNK, MAX_LINE = 128 * 1024, MAX_QUEUE = 1024 * 1024;
-interface Channel { stream: Duplex; send: number; receive: number }
+interface Channel { stream: Duplex; send: number; receive: number; closing: boolean }
 
 /** One wire, many byte streams. Don't pause the wire for a slow consumer. Each direction grants two chunks initially,
  * then returns only bytes its own sink has accepted. If the wire itself fills, leave bulk bytes in their source
@@ -81,19 +81,33 @@ export class Mux {
 
   attach(ch: number, stream: Duplex) {
     if (this.closed || this.channels.has(ch)) throw new Error('Invalid remote channel');
-    const channel = { stream, send: WINDOW, receive: WINDOW };
+    const channel = { stream, send: WINDOW, receive: WINDOW, closing: false };
     this.channels.set(ch, channel);
-    const close = () => {
-      if (this.channels.delete(ch)) this.send({ type: 'close', ch });
-      stream.destroy();
+    const close = (abort?: true) => {
+      if (!channel.closing && this.channels.has(ch)) this.send({ type: 'close', ch, abort });
+      this.finish(ch, abort);
     };
+    const cancel = () => close(true);
     stream.on('readable', () => this.pump(ch, channel));
-    stream.once('end', close).once('error', close).once('close', close);
+    stream.once('end', () => close()).once('error', cancel).once('close', cancel);
+  }
+
+  /** An EOF still owes the sink its buffered writes. Keep the channel until they flush so a transport loss can
+   * cancel even a permanently paused sink. An explicit cancellation or error owes no further writes. */
+  private finish(ch: number, abort?: boolean) {
+    const channel = this.channels.get(ch);
+    if (!channel) return;
+    const destroy = () => { this.channels.delete(ch); channel.stream.destroy(); };
+    if (abort) destroy();
+    else if (!channel.closing) {
+      channel.closing = true;
+      channel.stream.end(destroy);
+    }
   }
 
   private pump(ch: number, channel: Channel) {
     const { stream } = channel;
-    while (!this.blocked && !stream.destroyed && this.channels.has(ch)) {
+    while (!this.blocked && !channel.closing && !stream.destroyed && this.channels.has(ch)) {
       // A delayed EOF notifies us with an empty readable buffer. read(0) lets Node emit end without spending credit.
       const bytes: Buffer | null = stream.read(Math.min(CHUNK, channel.send, stream.readableLength));
       if (!bytes) break;
@@ -105,11 +119,9 @@ export class Mux {
   private receive(frame: Frame, control: (frame: Control) => void) {
     if (frame.type !== 'data' && frame.type !== 'credit' && frame.type !== 'close') return control(frame);
     const { ch } = frame, channel = this.channels.get(ch);
-    if (!channel) return; // Bytes or credits already in flight when the local socket closed.
-    if (frame.type === 'close') {
-      this.channels.delete(ch);
-      channel.stream.destroy();
-    } else if (frame.type === 'credit') {
+    if (frame.type === 'close') return this.finish(ch, frame.abort);
+    if (!channel || channel.closing) return; // Bytes or credits already in flight when the local socket closed.
+    if (frame.type === 'credit') {
       if (!Number.isInteger(frame.n) || frame.n <= 0 || channel.send + frame.n > WINDOW) throw new Error('Invalid remote credit');
       channel.send += frame.n;
       this.pump(ch, channel);
@@ -118,7 +130,7 @@ export class Mux {
       if (!n || n > CHUNK || n > channel.receive) throw new Error('Invalid remote chunk');
       channel.receive -= n;
       channel.stream.write(bytes, error => {
-        if (!error && this.channels.has(ch)) {
+        if (!error && !channel.closing && this.channels.has(ch)) {
           channel.receive += n;
           this.send({ type: 'credit', ch, n });
         }
@@ -129,6 +141,7 @@ export class Mux {
   close() {
     this.closed = true;
     this.queue.length = 0;
+    this.queued = 0;
     for (const { stream } of this.channels.values()) stream.destroy();
     this.channels.clear();
   }

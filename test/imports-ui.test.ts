@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ImportPreview } from '../src/protocol.ts';
-import { asks, chosen, key, modes, picked, priced, projects, summary, toggled, type Scans, type Through } from '../src/ui/imports.ts';
+import { asks, chosen, key, modes, picked, priced, projects, summary, together, toggled, type Scans, type Through } from '../src/ui/imports.ts';
 
 const now = Date.UTC(2026, 10, 17), day = 86_400_000;
 const found = (id: string, project: string, ago: number, title = `talk ${id}`) => ({ id, title, project, date: new Date(now - ago * day).toISOString(), size: 1000 });
@@ -57,10 +57,10 @@ test('the footer says what is picked and what it costs through the model it runs
   const sonnet: Through = { name: 'Sonnet 5.5', thinking: 'medium', model: { provider: 'anthropic', id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', levels: ['low', 'medium', 'high'], cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } } };
   assert.deepEqual(summary(0, undefined, 'append', sonnet), ['Nothing picked yet']);
   assert.deepEqual(summary(214, undefined, 'append', sonnet), ['214 picked', 'Counting…']);
-  assert.deepEqual(summary(214, preview, 'append', sonnet), ['214 conversations', '12,960 new messages', '5,440 already in memory', '~$90–$140 with Sonnet 5.5']);
+  assert.deepEqual(summary(214, preview, 'append', sonnet), ['214 conversations', '12,960 new messages', '5,440 duplicates skipped', '~$90–$140 with Sonnet 5.5']);
   // A model Pi has no price of says how many summaries it writes.
   assert.equal(summary(214, preview, 'rebuild', { ...sonnet, model: undefined }).at(-1), 'about 18.7k summaries with Sonnet 5.5', 'the estimate is the way picked');
-  assert.deepEqual(summary(1, { ...preview, conversations: 1, added: 0, skipped: 3 }, 'append', sonnet), ['1 conversation', '0 new messages', '3 already in memory']);
+  assert.deepEqual(summary(1, { ...preview, conversations: 1, added: 0, skipped: 3 }, 'append', sonnet), ['1 conversation', '0 new messages', '3 duplicates skipped']);
   // Only a memory that has messages is asked how the history joins them: not with nothing picked, and not a new profile's.
   assert.deepEqual([asks(undefined), asks({ ...preview, memory: { messages: 0, summaries: 0 } }), asks(preview)], [false, false, true]);
   // Each way it can join a memory says what it costs, by its own estimate.
@@ -70,4 +70,19 @@ test('the footer says what is picked and what it costs through the model it runs
   assert.equal(priced(preview, sonnet), 'Estimated at API prices, not your subscription bill.');
   assert.equal(priced(preview, { ...sonnet, model: undefined }), 'Pi lists no price for Sonnet 5.5, so its cost is not known.');
   assert.equal(priced({ ...preview, added: 0 }, sonnet), undefined);
+});
+
+
+test('identical project and conversation ids on two machines stay independently selectable', () => {
+  const machine = { id: 'lab', profiles: [], host: 'lab' }, row = found('same', '/app', 3);
+  const empty = { found: [], warnings: [] };
+  const both = together({ codex: { found: [row], warnings: [] } }, [machine], {
+    lab: { scans: { codex: { found: [{ ...row, machine: 'lab' }], warnings: [] }, claude: empty, 'claude-memory': empty, pi: empty } },
+  });
+  const rows = projects(both, ['codex'], 'All', now);
+  assert.equal(rows.length, 2);
+  const picks = toggled(rows.filter(r => r.machine), new Set());
+  assert.equal(picked(rows, picks), 'some');
+  assert.deepEqual(chosen(both, ['codex'], 'All', now, picks), [{ id: 'same', source: 'codex', machine: 'lab' }]);
+  assert.equal(chosen(both, ['codex'], 'All', now, toggled(rows, picks)).length, 2);
 });

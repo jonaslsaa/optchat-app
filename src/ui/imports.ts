@@ -1,5 +1,5 @@
 import type { Thinking } from '../models.ts';
-import { SOURCES, type Found, type ImportPreview, type ImportStatus, type Offered, type Params, type Result } from '../protocol.ts';
+import { SOURCES, type Found, type Machine, type ImportPreview, type ImportStatus, type Offered, type Params, type Result } from '../protocol.ts';
 import { cost, dollars, written } from './cost.ts';
 import { MACHINE } from './keys.ts';
 import { short } from './usage.ts';
@@ -27,17 +27,33 @@ const within = (range: Range, now: number) => {
 /** What each source's scan found, once it has: `undefined` while it is read. */
 export type Scans = Partial<Record<Source, Result<'importScan'> | { error: string }>>;
 export const foundIn = (scans: Scans, source: Source) => { const scan = scans[source]; return scan && 'found' in scan ? scan.found : []; };
+export type MachineScans = Record<string, { scans?: Result<'importMachine'>; error?: string }>;
+/** A view, not another scan: in All machines one slow or failed host shouldn't hide good results. */
+export function together(local: Scans | undefined, machines: readonly Machine[], remote: MachineScans = {}): Scans {
+  if (!machines.length) return local ?? {};
+  const scans = { ...local };
+  for (const source of LOCAL) {
+    const parts = machines.flatMap(({ id }) => remote[id]?.scans?.[source] ?? []);
+    if (!parts.length) continue;
+    const here = local?.[source];
+    if (here && 'found' in here) parts.unshift(here);
+    const warnings = parts.flatMap(part => part.warnings);
+    if (here && 'error' in here) warnings.unshift(here.error);
+    scans[source] = { found: parts.flatMap(part => part.found), warnings };
+  }
+  return scans;
+}
 /** How a source stands, for its row and its card: what it found and in how many projects, and `status` in place of a count
  * while it is looked for, when it could not be read and when it found nothing. */
-export const standing = (scans: Scans, source: Source) => {
-  const scan = scans[source], found = foundIn(scans, source), groups = new Set(found.map(f => f.project)).size;
-  const status = !scan ? 'Looking…' : 'error' in scan ? 'Could not be read' : !found.length ? source === 'chatgpt' ? 'Not given yet' : `None on this ${MACHINE}` : undefined;
+export const standing = (scans: Scans, source: Source, remote = false) => {
+  const scan = scans[source], found = foundIn(scans, source), groups = new Set(found.map(f => key(source, f.project, f.machine))).size;
+  const status = !scan ? 'Looking…' : 'error' in scan ? 'Could not be read' : !found.length ? source === 'chatgpt' ? 'Not given yet' : remote ? 'None found' : `None on this ${MACHINE}` : undefined;
   return { scan, found, status, projects: `${groups} ${groups === 1 ? 'project' : 'projects'}` };
 };
-/** A conversation's name in a pick: its source and its id, which is unique only within the source. */
-export const key = (source: Source, id: string) => `${source}\n${id}`;
+/** A conversation's name in a pick: ids are unique only within one source on one machine. */
+export const key = (source: Source, id: string, machine = '') => `${machine}\n${source}\n${id}`;
 
-export interface Project { key: string; source: Source; project: string; conversations: Found[]; latest: string; size: number }
+export interface Project { key: string; machine?: string; source: Source; project: string; conversations: Found[]; latest: string; size: number }
 /** The projects of the chosen sources, busiest first: each with its conversations in the range, newest first, and none that
  * has none. The filter keeps a project whose name has it, with all of them, or one with conversations whose title has it,
  * with those; it is plain text in any case. */
@@ -47,12 +63,13 @@ export function projects(scans: Scans, sources: readonly Source[], range: Range,
     const by = new Map<string, Found[]>();
     for (const found of foundIn(scans, source)) {
       if (!shown(found)) continue;
-      const all = by.get(found.project);
-      if (all) all.push(found); else by.set(found.project, [found]);
+      const group = key(source, found.project, found.machine), all = by.get(group);
+      if (all) all.push(found); else by.set(group, [found]);
     }
-    for (const [project, all] of by) {
+    for (const [group, all] of by) {
+      const { project, machine } = all[0];
       const conversations = !needle || project.toLowerCase().includes(needle) ? all : all.filter(found => found.title.toLowerCase().includes(needle));
-      if (conversations.length) rows.push({ key: key(source, project), source, project, conversations, latest: conversations.reduce((a, b) => a > b.date ? a : b.date, ''), size: conversations.reduce((sum, found) => sum + found.size, 0) });
+      if (conversations.length) rows.push({ key: group, machine, source, project, conversations, latest: conversations.reduce((a, b) => a > b.date ? a : b.date, ''), size: conversations.reduce((sum, found) => sum + found.size, 0) });
     }
   }
   return rows.sort((a, b) => b.conversations.length - a.conversations.length || b.latest.localeCompare(a.latest) || a.project.localeCompare(b.project));
@@ -61,7 +78,7 @@ export function projects(scans: Scans, sources: readonly Source[], range: Range,
 export function picked(rows: readonly Project[], picks: ReadonlySet<string>) {
   let selected = false, missing = false;
   for (const row of rows) for (const found of row.conversations) {
-    if (picks.has(key(row.source, found.id))) selected = true; else missing = true;
+    if (picks.has(key(row.source, found.id, found.machine))) selected = true; else missing = true;
     if (selected && missing) return 'some';
   }
   return selected ? 'all' : 'none';
@@ -69,13 +86,13 @@ export function picked(rows: readonly Project[], picks: ReadonlySet<string>) {
 /** Pick everything shown, or, when all of it was picked, clear just that. */
 export function toggled(rows: readonly Project[], picks: ReadonlySet<string>) {
   const next = new Set(picks), all = picked(rows, picks) === 'all';
-  for (const row of rows) for (const found of row.conversations) next[all ? 'delete' : 'add'](key(row.source, found.id));
+  for (const row of rows) for (const found of row.conversations) next[all ? 'delete' : 'add'](key(row.source, found.id, found.machine));
   return next;
 }
 /** What is imported: what was picked of the chosen sources, in the range. The filter only hides: what it hides stays picked. */
 export function chosen(scans: Scans, sources: readonly Source[], range: Range, now: number, picks: ReadonlySet<string>): Params<'importStart'>['picked'] {
   const shown = within(range, now);
-  return sources.flatMap(source => foundIn(scans, source).filter(found => shown(found) && picks.has(key(source, found.id))).map(({ id }) => ({ source, id })));
+  return sources.flatMap(source => foundIn(scans, source).filter(found => shown(found) && picks.has(key(source, found.id, found.machine))).map(({ id, machine }) => ({ source, id, ...machine && { machine } })));
 }
 
 const count = (n: number) => n.toLocaleString('en-US');
@@ -100,7 +117,7 @@ export function summary(picks: number, preview: ImportPreview | undefined, mode:
   return [
     `${count(preview.conversations)} ${preview.conversations === 1 ? 'conversation' : 'conversations'}`,
     `${count(preview.added)} new ${preview.added === 1 ? 'message' : 'messages'}`,
-    ...preview.skipped ? [`${count(preview.skipped)} already in memory`] : [],
+    ...preview.skipped ? [`${count(preview.skipped)} ${preview.skipped === 1 ? 'duplicate' : 'duplicates'} skipped`] : [],
     ...preview.added ? [`${costs(preview, mode, through)} with ${through.name}`] : [],
   ];
 }

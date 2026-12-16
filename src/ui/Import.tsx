@@ -1,7 +1,7 @@
 import { CheckIcon, ChevronRightIcon, FileArchiveIcon, PauseIcon, PlayIcon, RefreshCwIcon, SearchIcon, Trash2Icon, TriangleAlertIcon, XIcon } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import type { Found, ImportPreview, ModelChoice, Result } from '../protocol.ts';
-import { asks, chosen, modes, priced, underway, foundIn, key, LOCAL, NAMES, picked, progress, projects, RANGES, standing, summary, toggled, unit, type Mode, type Project, type Range, type Scans, type Source, type Through, type Underway } from './imports.ts';
+import type { Found, ImportPreview, Machine, ModelChoice, Result } from '../protocol.ts';
+import { asks, chosen, modes, priced, underway, foundIn, key, LOCAL, NAMES, picked, progress, projects, RANGES, standing, summary, together, toggled, unit, type Mode, type Project, type Range, type Scans, type Source, type Through, type Underway } from './imports.ts';
 import { MACHINE, useOverlay } from './keys.ts';
 import { Mark } from './Mark.tsx';
 import { THINKING } from './config.ts';
@@ -10,7 +10,7 @@ import { listed, provider, thinks } from './models.ts';
 import { app, mainOf, profileName, useApp, type State } from './store.ts';
 import { Button, Choice, cn, Spinner } from './ui.tsx';
 
-/** The Import page, in place of the chat as the settings are: other tools' histories found on this Mac, picked down to single
+/** The Import page, in place of the chat as the settings are: other tools' histories found here or over SSH, picked down to single
  * conversations, brought into the profile's memory by its own Pi ([ui.md](../../docs/ui.md#import)). What is picked and what the
  * footer says is `imports.ts`; this only draws. */
 
@@ -29,9 +29,32 @@ function Box({ label, rows, picks, onPicks }: { label: string; rows: Project[]; 
 /** A row of a long list: drawn only once it comes near the screen, so thousands scroll as smoothly as ten. */
 const LONG = '[content-visibility:auto] [contain-intrinsic-size:auto_2rem]';
 
-function Sources({ state, sources, onSources }: { state: State; sources: Source[]; onSources: Dispatch<SetStateAction<Source[]>> }) {
+const ALL = '@all';
+function Origin({ state, selected, machines, choose }: { state: State; selected: string; machines: Machine[]; choose: (id: string) => void }) {
+  return <div className="mx-1 mb-4 flex flex-col gap-1.5">
+    <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+      <span className="px-1.5">Import from</span>
+      <select value={selected} onChange={e => choose(e.target.value)} className="h-8 w-full min-w-0 rounded-[var(--control-radius)] border border-input bg-popover px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-input/32">
+        <option value="">This {MACHINE}</option>
+        <option value={ALL}>All machines</option>
+        {state.machines?.map(m => <option key={m.id} value={m.id}>{m.name ? `${m.name} · ${m.id}` : m.id}</option>)}
+      </select>
+    </label>
+    {machines.map(m => {
+      const scan = state.history?.[m.id], name = m.name ?? m.id;
+      return scan?.scans ? null : scan?.error ? <div key={m.id} role="status" className="rounded-lg bg-warning-surface px-2.5 py-2 text-xs text-warning-foreground">
+        <div className="flex items-center gap-1.5 font-medium"><TriangleAlertIcon className="size-3.5 shrink-0" /><span className="min-w-0 flex-1 truncate">{name}</span>
+          <button type="button" onClick={() => void app.scanMachine(m.id)} className="cursor-pointer underline underline-offset-2">Retry</button>
+        </div>
+        <p className="mt-1 wrap-anywhere">{scan.error}</p>
+      </div> : <p key={m.id} role="status" className="truncate px-1.5 text-xs text-muted-foreground">Looking on {name}…</p>;
+    })}
+  </div>;
+}
+
+function Sources({ state, scans, machines, local, sources, onSources }: { state: State; scans: Scans; machines: Machine[]; local: boolean; sources: Source[]; onSources: Dispatch<SetStateAction<Source[]>> }) {
   const file = useRef<HTMLInputElement>(null), [refused, setRefused] = useState<string>(), [over, setOver] = useState(false);
-  const toggle = (source: Source) => onSources(sources.includes(source) ? sources.filter(s => s !== source) : [...sources, source]);
+  const toggle = (source: Source) => onSources(now => now.includes(source) ? now.filter(s => s !== source) : [...now, source]);
   const give = async (given?: File) => {
     if (!given) return;
     setRefused(undefined);
@@ -39,8 +62,9 @@ function Sources({ state, sources, onSources }: { state: State; sources: Source[
     // The choices as they are when it has come, which may have changed while it was sent.
     if (why) setRefused(why); else onSources(now => now.includes('chatgpt') ? now : [...now, 'chatgpt']);
   };
+  const unavailable = !local && machines.some(m => state.history?.[m.id]?.error);
   const row = (source: Source) => {
-    const { scan, found, status, projects } = standing(state.scans, source), n = found.length;
+    const { scan, found, status, projects } = standing(scans, source, !!machines.length), n = found.length;
     const failed = scan && 'error' in scan ? scan.error : undefined, none = scan && !failed && n === 0;
     return (
       <li key={source}>
@@ -49,7 +73,7 @@ function Sources({ state, sources, onSources }: { state: State; sources: Source[
           <Mark provider={PROVIDER[source]} className="mt-0.5 size-4 shrink-0" />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-2 text-sm"><span className="truncate font-medium">{NAMES[source]}</span>{n > 0 && <span className="text-muted-foreground text-xs tabular-nums">{n.toLocaleString('en-US')}</span>}</span>
-            <span className="block truncate text-muted-foreground text-xs">{status ?? (source === 'chatgpt' ? unit(source, n) : `${unit(source, n)} · ${projects}`)}</span>
+            <span className="block truncate text-muted-foreground text-xs">{unavailable ? 'Unavailable' : status ?? (source === 'chatgpt' ? unit(source, n) : `${unit(source, n)} · ${projects}`)}</span>
           </span>
           {sources.includes(source) && <CheckIcon className="mt-0.5 size-3.5 shrink-0" />}
         </label>
@@ -63,11 +87,11 @@ function Sources({ state, sources, onSources }: { state: State; sources: Source[
   return (
     <nav aria-label="Sources" className="flex flex-col gap-3">
       <div className="flex items-center justify-between px-2.5"><h2 className="font-medium text-muted-foreground text-xs">Sources</h2>
-        <Button variant="ghost-muted" size="icon-xs" aria-label="Look again" title="Look again" onClick={() => { for (const source of LOCAL) void app.scan(source, true); }}><RefreshCwIcon /></Button>
+        <Button variant="ghost-muted" size="icon-xs" aria-label="Look again" title="Look again" onClick={() => { if (local) for (const source of LOCAL) void app.scan(source, true); for (const m of machines) void app.scanMachine(m.id); }}><RefreshCwIcon /></Button>
       </div>
-      <ul className="grid grid-cols-2 gap-0.5 md:flex md:flex-col">{LOCAL.map(row)}{'chatgpt' in state.scans && row('chatgpt')}</ul>
+      <ul className="grid grid-cols-2 gap-0.5 md:flex md:flex-col">{LOCAL.map(row)}{'chatgpt' in scans && row('chatgpt')}</ul>
       {/* A ChatGPT export is not on the machine where the page can find it: it is given, by a drop or by choosing it. */}
-      <div onDragOver={event => { event.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={event => { event.preventDefault(); setOver(false); void give(event.dataTransfer.files[0]); }}
+      {local && <div onDragOver={event => { event.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={event => { event.preventDefault(); setOver(false); void give(event.dataTransfer.files[0]); }}
         className={cn('mx-1 flex items-center gap-x-2.5 gap-y-1.5 rounded-lg border border-dashed px-3 py-2 text-xs md:flex-col md:py-4 md:text-center', over ? 'border-foreground/40 bg-accent' : 'border-border')}>
         <FileArchiveIcon className="size-4 shrink-0 text-muted-foreground" />
         {uploading ? <span className="text-muted-foreground">Reading {uploading.name} · {Math.floor(100 * uploading.sent / Math.max(1, uploading.size))}%</span> : <>
@@ -76,7 +100,7 @@ function Sources({ state, sources, onSources }: { state: State; sources: Source[
         </>}
         <input ref={file} type="file" accept=".zip,.json" className="hidden" onChange={event => { void give(event.target.files?.[0]); event.target.value = ''; }} />
         {refused && <span role="alert" className="text-error-foreground">{refused}</span>}
-      </div>
+      </div>}
     </nav>
   );
 }
@@ -142,7 +166,7 @@ function ImportModel({ window, models, model, compactor, onPick }: { window: str
 }
 
 function Conversation({ source, found, picks, now, onPicks }: { source: Source; found: Found; picks: Set<string>; now: number; onPicks: (picks: Set<string>) => void }) {
-  const k = key(source, found.id), on = picks.has(k);
+  const k = key(source, found.id, found.machine), on = picks.has(k);
   return (
     <li className={cn('flex h-8 items-center gap-2.5 rounded-md ps-12 pe-2 text-sm hover:bg-accent/60', LONG)}>
       <input type="checkbox" aria-label={found.title} checked={on} onChange={() => { const next = new Set(picks); next[on ? 'delete' : 'add'](k); onPicks(next); }} className="size-3.5 shrink-0 cursor-pointer accent-foreground" />
@@ -157,10 +181,11 @@ function ProjectRow({ project, several, picks, now, onPicks }: { project: Projec
   return (
     <li className={cn(!open && LONG)}>
       <div className="flex h-9 items-center gap-2.5 rounded-md px-2 text-sm hover:bg-accent/60">
-        <Box label={`All of ${project.project}`} rows={[project]} picks={picks} onPicks={onPicks} />
+        <Box label={`All of ${project.machine ? project.machine + ':' : ''}${project.project}`} rows={[project]} picks={picks} onPicks={onPicks} />
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <ChevronRightIcon className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
           <span title={project.project} className="min-w-0 truncate"><span className="text-muted-foreground">{path}</span><span className="font-medium">{name}</span></span>
+          {project.machine && <span title={project.machine} className="max-w-24 shrink-0 truncate rounded bg-accent px-1.5 py-0.5 text-xs text-muted-foreground">{project.machine}</span>}
           {several && <Mark provider={PROVIDER[project.source]} className="size-3 shrink-0 opacity-70" />}
         </button>
         <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{unit(project.source, n)}</span>
@@ -342,15 +367,22 @@ export function ImportPage({ state, profile, from = [], onClose, onMemory, onCha
   useEffect(() => { for (const source of LOCAL) if (!(source in state.scans)) void app.scan(source); void app.readConfig(profile); void app.readModels(mainOf(profile)); }, [profile]);
   // The chat is not under this page, so the page itself follows the import.
   useImport(profile);
-  const picking = useMemo(() => chosen(state.scans, sources, range, now, picks), [state.scans, sources, range, now, picks]), asked = JSON.stringify(picking);
+  const [origin, choose] = useState(''), selected = origin === ALL || state.machines?.some(m => m.id === origin) ? origin : '';
+  const local = !selected || selected === ALL;
+  const machines = useMemo(() => state.machines?.filter(m => selected === ALL || m.id === selected) ?? [], [state.machines, selected]);
+  useEffect(() => { for (const { id } of machines) if (!Object.hasOwn(state.history ?? {}, id)) void app.scanMachine(id); }, [machines, state.history]);
+  const scans = useMemo(() => together(local ? state.scans : undefined, machines, state.history), [local, machines, state.scans, state.history]);
+  const active = useMemo(() => sources.filter(source => foundIn(scans, source).length), [sources, scans]);
+  const picking = useMemo(() => chosen(scans, active, range, now, picks), [scans, active, range, now, picks]), asked = JSON.stringify(picking);
   // What the pick brings is asked a moment after it last changed: the server reads every conversation in it.
   useEffect(() => {
     setPreview(undefined);
     setUnread(undefined);
+    setRefused(undefined);
     if (!picking.length) return;
     let current = true;
     const timer = setTimeout(() => void app.preview(profile, picking).then(answer => { if (current) { setPreview(answer.preview); setUnread(answer.error); } }), 250);
-    return () => { current = false; clearTimeout(timer); };
+    return () => { current = false; clearTimeout(timer); if (picking.some(p => p.machine)) app.cancelPreview(profile); };
   }, [profile, asked]);
   // The model is the profile's compactor until another is picked here: that one is this import's alone.
   const [own, setOwn] = useState<ModelChoice>(), compactor = config?.compactor, model = own ?? compactor, models = state.models[mainOf(profile)];
@@ -379,13 +411,14 @@ export function ImportPage({ state, profile, from = [], onClose, onMemory, onCha
           {/* Narrow, the page scrolls as one, the sources over the projects; wide, each column scrolls by itself. */}
           <div className="enter mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-4 overflow-y-auto px-5 pt-2 md:flex-row md:gap-6 md:overflow-visible">
             <div className="shrink-0 md:w-60 md:overflow-y-auto">
-              <p className="px-2.5 pb-3 text-muted-foreground text-xs max-md:hidden">{`What other tools kept, found on this ${MACHINE}. Nothing is picked until you pick it, and a big import keeps the compactor busy for a while.`}</p>
+              {state.machines?.length ? <Origin state={state} machines={machines} selected={selected} choose={choose} /> :
+              <p className="px-2.5 pb-3 text-muted-foreground text-xs max-md:hidden">{`What other tools kept, found on this ${MACHINE}. Nothing is picked until you pick it, and a big import keeps the compactor busy for a while.`}</p>}
               <div className="flex flex-col gap-5 md:pb-4">
-                <Sources state={state} sources={sources} onSources={setSources} />
+                <Sources state={state} scans={scans} machines={machines} local={local} sources={active} onSources={setSources} />
                 <ImportModel window={mainOf(profile)} models={models} model={model} compactor={compactor} onPick={pick} />
               </div>
             </div>
-            <Projects scans={state.scans} sources={sources} range={range} picks={picks} now={now} onRange={setRange} onPicks={setPicks} />
+            <Projects scans={scans} sources={active} range={range} picks={picks} now={now} onRange={setRange} onPicks={setPicks} />
           </div>
           <Footer count={picking.length} preview={preview} unread={unread} mode={mode} through={through} starting={starting} refused={refused} onMode={setMode} onStart={() => void start()} />
         </>}

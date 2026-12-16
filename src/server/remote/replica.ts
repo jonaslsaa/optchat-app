@@ -2,7 +2,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { fingerprint, loadConfig, memoryDirectory, memoryGeneration, memoryPlan, readInstructions, readMemoryChunk, type MemoryManifest } from 'pi-optchat/files';
 import type { Result } from '../../protocol.ts';
 import { reason } from '../pi.ts';
-import { ReplicaWire } from './replica-wire.ts';
+import { Transfer } from './transfer.ts';
 import type { Transport } from './transport.ts';
 
 type Connection = Awaited<ReturnType<Transport['connect']>>;
@@ -15,7 +15,7 @@ function revision(dir: string, scope: 'seed' | 'replica') {
 }
 
 async function copy(dir: string, key: string, link: Connection, used: boolean, signal: AbortSignal): Promise<Status> {
-  const wire = new ReplicaWire(), release = link.hold();
+  const wire = new Transfer(), release = link.hold();
   const cancel = () => wire.channel.destroy();
   signal.addEventListener('abort', cancel);
   try {
@@ -105,7 +105,7 @@ export class Replica {
     this.deleting = true;
     this.controller?.abort(); this.controller = undefined;
     this.demand = undefined;
-    const wire = new ReplicaWire();
+    const wire = new Transfer();
     try {
       const link = await ssh.connect(), release = link.hold();
       try {

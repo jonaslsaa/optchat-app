@@ -5,7 +5,7 @@ import { command, current, dialogTimeout } from '../window.ts';
 import { needsCheck } from './machines.ts';
 import type { Image } from './images.ts';
 import { asTyped, yours, type Place } from './cite.ts';
-import type { Scans, Source } from './imports.ts';
+import type { MachineScans, Scans, Source } from './imports.ts';
 import { parseTheme, type Theme, type Unread } from './themes.ts';
 import { updates } from './updates.ts';
 import { calling, key, NO_TREE, path, read, toggled, type Tree } from './memory.ts';
@@ -53,6 +53,7 @@ export interface State {
   /** What a scan of this machine found of each source's history, once it was asked for (`undefined` while it reads), and the
    * ChatGPT export on its way to the server. */
   scans: Scans;
+  history?: MachineScans;
   uploading?: { name: string; sent: number; size: number };
   /** How each open profile's import stands, as last read, and the import it last finished while the page looked. */
   imports: Record<string, ImportStatus>;
@@ -272,7 +273,7 @@ export class App {
     this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, sidebarWidth, windows: ordered(windows.windows),
       live: kept(this.state.live), sessions: kept(this.state.sessions), models: kept(this.state.models), commands: kept(this.state.commands), attached: typed(this.state.attached), error: undefined });
     // None is waited for: looking for Pi takes a moment, and the chat does not need it to show.
-    void this.ask('machines', {}).then(result => result && this.set(result));
+    void this.ask('machines', {}).then(result => result && this.set({ ...result, history: undefined }));
     void this.ask('settings', {}).then(settings => settings && this.set({ settings }));
     void this.readThemes();
     void this.ask('update', {}).then(said => said && this.set({ update: said.update }));
@@ -342,12 +343,12 @@ export class App {
   }
   private machinesChanged(machines: Machine[]) {
     // Don't show an old install offer or readiness result after the destination has changed in another page.
-    const machineChecks = { ...this.state.machineChecks };
+    const machineChecks = { ...this.state.machineChecks }, history = { ...this.state.history };
     for (const old of this.state.machines ?? []) {
       const next = machines.find(machine => machine.id === old.id);
-      if (!next || needsCheck(old, next)) delete machineChecks[old.id];
+      if (!next || needsCheck(old, next)) { delete machineChecks[old.id]; delete history[old.id]; }
     }
-    this.set({ machines, machineChecks });
+    this.set({ machines, machineChecks, history });
   }
   async packages(machine?: Machine, change?: Params<'packages'>['change']) {
     if (machine) {
@@ -721,6 +722,15 @@ export class App {
       this.set({ scans: { ...this.state.scans, [source]: scan } });
     } catch (error) { this.set({ scans: { ...this.state.scans, [source]: { error: reason(error) } } }); }
   }
+  async scanMachine(machine: string) {
+    const reading = {};
+    this.set({ history: { ...this.state.history, [machine]: reading } });
+    let result: MachineScans[string];
+    try { result = { scans: await this.request('importMachine', { machine }) }; }
+    catch (error) { result = { error: reason(error) }; }
+    if (this.state.history?.[machine] === reading) this.set({ history: { ...this.state.history, [machine]: result } });
+  }
+  cancelPreview(profile: string) { void this.client?.request('importCancel', { profile }).catch(() => {}); }
   /** Sends a ChatGPT export to the server a piece at a time, and has it read. Why not, when it was refused. */
   async upload(file: File) {
     // Base64 is four characters for three bytes: a piece is as much of the file as the server takes in one.

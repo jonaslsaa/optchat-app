@@ -13,15 +13,15 @@ const contents = {
   paused: Type.Optional(Type.Enum(['manual', 'uncertain'])),
 };
 // A remote window has its own stable id, outside the local main/number namespace. Its conversation changes on Complete.
+export const remoteWindowId = /^[^/]+\/(?!main$|[0-9]+$)[a-z0-9][a-z0-9._-]*$/;
 const Remote = Type.Object({
-  window: Type.String({ pattern: '^[^/]+/(?!main$|[0-9]+$)[a-z0-9._-]+$' }), cwd: Type.String({ minLength: 1 }),
+  window: Type.String({ pattern: remoteWindowId.source }), cwd: Type.String({ minLength: 1 }),
   machine: Type.String({ minLength: 1 }), conversation: Type.String({ minLength: 1 }),
 });
 const LocalId = Type.String({ pattern: '^[^/]+/(main|[1-9][0-9]*)$' });
 const LocalQueue = Type.Object({ window: LocalId, cwd: Type.String(), ...contents }, { additionalProperties: false });
 const RemoteQueue = Type.Object({ ...Remote.properties, ...contents });
 const Saved = Type.Union([LocalQueue, RemoteQueue]);
-type QueueWindow = WindowState & { machine?: string };
 type Item = Static<typeof Item>;
 export type SavedQueue = Static<typeof Saved>;
 
@@ -56,7 +56,7 @@ export function* recovered(directory: string, home: string, scope: 'local' | 're
  * happen synchronously before any RPC. The page sees the text and image counts; only the editor gets image bytes. */
 export class FollowUps {
   private readonly file: string;
-  private readonly state: QueueWindow;
+  private readonly state: WindowState;
   private remote?: Static<typeof Remote>;
   private offline = false;
   private readonly changed: () => void;
@@ -66,7 +66,7 @@ export class FollowUps {
   private paused?: { reason: string; kind: 'manual' | 'prompt' | 'uncertain' };
   private withdrawing = false;
 
-  constructor(directory: string, state: QueueWindow, changed: () => void, saved?: SavedQueue) {
+  constructor(directory: string, state: WindowState, changed: () => void, saved?: SavedQueue) {
     this.file = join(directory, fileName(state.id));
     this.state = state;
     this.changed = changed;

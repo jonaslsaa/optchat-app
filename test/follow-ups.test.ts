@@ -10,7 +10,7 @@ const home = process.env.OPTCHAT_HOME = temporaryHome();
 createProfile(home, 'work');
 function remote() {
   const directory = mkdtempSync(join(home, 'queue-'));
-  const state: WindowState & { machine: string } = {
+  const state: WindowState = {
     id: 'work/lab-abc123', profile: 'work', role: 'connected', cwd: '/only/on/lab', status: 'idle', seq: 0,
     machine: 'lab', agent: 'abc123',
   };
@@ -98,7 +98,7 @@ test('manual pause survives reconnect and restart; Resume does not bypass a disc
 test('remote queues require a distinct window key and a conversation, and take prompts only', () => {
   const { queue, state } = remote();
   assert.throws(() => queue.add({ text: ' /complete ' }), /commands/);
-  for (const key of ['main', 'MAIN', '1', '02', '0']) {
+  for (const key of ['main', 'MAIN', '1', '02', '0', '.', '..']) {
     state.id = `work/${key}`;
     assert.throws(() => queue.add({ text: 'later' }), /destination/);
   }

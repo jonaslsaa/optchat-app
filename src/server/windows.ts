@@ -3,7 +3,7 @@ import type { Static, TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type FollowUp, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
 import { busy, canComplete, command } from '../window.ts';
-import { FollowUps, queueDirectory, recovered, type SavedQueue } from './follow-ups.ts';
+import { FollowUps, queueDirectory, recovered, remoteWindowId, type SavedQueue } from './follow-ups.ts';
 import { chosen, offered } from './models.ts';
 import { type PiRpc, reason } from './pi.ts';
 import { profileDirectory } from './profiles.ts';
@@ -347,8 +347,8 @@ export class Windows {
     // A connected window without a Pi may itself be waiting for a silent owner to start. Stop those together.
     const { first = [], rest = [] } = Object.groupBy(this.windows.values(), opened => !isMain(opened) && opened.pi ? 'first' : 'rest');
     // A lost host must neither strand local owners nor let them exit before the last local handoff.
-    try { await Promise.allSettled(first.map(opened => this.end(opened, 'detach'))); }
-    finally { await Promise.allSettled(rest.map(opened => this.end(opened, 'detach'))); }
+    await Promise.allSettled(first.map(opened => this.end(opened, 'detach')));
+    await Promise.allSettled(rest.map(opened => this.end(opened, 'detach')));
   }
 
   private checkQueue(opened: Opened) {
@@ -366,9 +366,8 @@ export class Windows {
   private window(profile: string, role: WindowState['role'] = 'main', cwd?: string, target?: Target) {
     if (this.closing) throw new Error('The server is closing.');
     profileDirectory(this.options.home, profile);
-    if (target && (!target.host.machine || role !== 'connected' || !/^(?!main$|[0-9]+$)[a-z0-9._-]+$/.test(target.key)))
-      throw new Error('Expected a distinct connected window key.');
     const id = role === 'main' ? mainId(profile) : `${profile}/${target?.key ?? ++this.connected}`;
+    if (target && (!target.host.machine || !remoteWindowId.test(id))) throw new Error('Expected a distinct connected window key.');
     const host = target?.host ?? this.local;
     let opened = this.windows.get(id);
     if (opened && opened.host !== host) throw new Error(`Window ${id} belongs to a different host.`);
@@ -432,6 +431,11 @@ export class Windows {
     }
     const prepared = await host.prepare(state);
     closed();
+    const synced = () => {
+      if (opened.pi !== pi || !pi.online) return;
+      opened.followUps.onReconnected();
+      if (state.status === 'idle') this.flush(opened);
+    };
     const pi: WindowSession = prepared.start({
       record: record => { if (opened.pi === pi) this.record(opened, record, 'live'); },
       replay: (records, conversation) => {
@@ -439,27 +443,36 @@ export class Windows {
         for (const record of records) this.record(opened, record, 'replay');
         if (conversation && state.agent === conversation) opened.initialTitle = 'done';
       },
-      synced: () => { if (opened.pi === pi && state.status === 'idle') this.flush(opened); },
+      synced: () => {
+        // The initial replay can finish during get_state. Wait for a successful attachment before delivery.
+        if (opened.starting) void opened.starting.then(synced, () => {});
+        else synced();
+      },
       exited: error => this.exited(opened, pi, error),
     });
     Object.assign(opened, { pi, loaded: prepared.loaded, records: [], dropped: state.seq, fault: undefined });
     opened.ui.clear();
     state.status = 'starting'; delete state.error; this.changed(opened);
     const before = state.model;
+    const attached = () => {
+      if (opened.closed || opened.pi !== pi) throw new Error(`${state.id} was closed while starting.`);
+    };
     try {
       // Pi answers once its extensions have started the session, so by now pi-optchat has the profile or has said why not.
       // Without its profile it takes every prompt and answers nothing, so such a Pi is stopped, not left looking idle.
       await pi.request({ type: 'get_state' });
+      attached();
       if (!opens(opened)) throw new Error(opened.fault ?? `pi-optchat did not open the profile. Is pi-optchat ${MINIMUM_OPTCHAT} or newer installed in this Pi? (pi install npm:pi-optchat)`);
       // The model picked before it ran. A Pi that cannot take it does not start, and says why; the pick is kept, so that the
       // next message does not go to another model unasked.
       await this.choose(opened, pi, opened.pick);
+      attached();
       opened.pick = undefined;
     } catch (error) {
       opened.fault = reason(error);
       // Preserve the attach error even if the link fails during cleanup. A replay may already have
       // put the window into a run; reset it just as on Pi exit, even if detach never reports one.
-      if (opened.pi === pi && !this.closing && !opened.closed) {
+      if (opened.pi === pi) {
         try { await pi.detach(); } catch { /* The original error explains why we could not attach. */ }
       }
       this.exited(opened, pi, opened.fault);
@@ -486,7 +499,8 @@ export class Windows {
     const { pi } = opened;
     if (pi) {
       if (action === 'stop') await pi.stop();
-      else try { await pi.detach(); } finally { if (opened.pi === pi) opened.pi = undefined; }
+      else await pi.detach().catch(() => {});
+      if (opened.pi === pi) opened.pi = undefined;
     } else if (opened.starting) opened.stopping = true;
     await opened.starting?.catch(() => {});
   }
@@ -500,7 +514,7 @@ export class Windows {
     this.changed(opened);
   }
   private record(opened: Opened, record: PiRecord, source: 'live' | 'replay') {
-    const { state } = opened, queued = state.completionQueued, change = project(opened, record);
+    const { state } = opened, change = project(opened, record);
     this.options.push({ push: 'record', window: state.id, seq: state.seq, record });
     const { dialog, settled } = change;
     if (dialog) setTimeout(() => {
@@ -508,7 +522,7 @@ export class Windows {
     }, dialog.timeout).unref();
     if (settled === 'stopped' || settled === 'failed') opened.followUps.pause(settled === 'stopped' ? 'Stopped.' : 'The last run failed.', true);
     if (source === 'replay') {
-      if (settled && queued) this.options.push({ push: 'window', window: { ...state }, error: 'Queued Complete was cancelled while disconnected. Check the conversation before trying again.' });
+      if (settled === 'complete') this.options.push({ push: 'window', window: { ...state }, error: 'Queued Complete was cancelled while disconnected. Check the conversation before trying again.' });
       else if (change.changed) this.changed(opened);
       return;
     }

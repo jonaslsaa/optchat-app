@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import type { PiRecord, Push } from '../src/protocol.ts';
 import type { WindowEvents, WindowHost } from '../src/server/window-host.ts';
+import { Pi } from '../src/server/pi.ts';
 import { Windows } from '../src/server/windows.ts';
 import { createProfile, temporaryHome } from './support.ts';
 
@@ -18,7 +19,8 @@ async function hosted(replay: PiRecord[] = []) {
   const windows = new Windows({ home, app: home, grace: 2000, cwd: () => home, versions: async () => ({}),
     push: push => pushes.push(push), pi: async () => ({ command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] }),
     catalog: async () => assert.fail('local catalog') });
-  const link = { online: true, failAttach: false, failDetach: false };
+  const link = { online: true, failAttach: false, failDetach: false,
+    async attaching(_events: WindowEvents) {}, async detaching() {} };
   let events: WindowEvents;
   const host: WindowHost = {
     machine: 'lab', directory: () => '/only-on-lab', catalog: async () => ({ models: [] }),
@@ -38,6 +40,7 @@ async function hosted(replay: PiRecord[] = []) {
             if (first) {
               first = false;
               events.replay([role('abc'), ...replay]);
+              await link.attaching(events);
               if (link.failAttach) throw new Error('Attach failed');
             }
             if (command.type === 'get_state') return { model: { provider: 'test', id: 'host-model' }, thinkingLevel: 'off' };
@@ -47,7 +50,7 @@ async function hosted(replay: PiRecord[] = []) {
           },
           send: () => assert.fail(),
           async stop() { actions.push('stop'); events.exited(); },
-          async detach() { actions.push('detach'); if (link.failDetach) throw new Error('Detach failed'); },
+          async detach() { actions.push('detach'); await link.detaching(); if (link.failDetach) throw new Error('Detach failed'); },
         };
       } };
     },
@@ -170,7 +173,7 @@ test('attach pushes the model even if replay already put the session in a run', 
 
 test('host windows require distinct lowercase keys and the same host across connections', async () => {
   const { open, host } = await hosted();
-  for (const key of ['MAIN', 'main', '1', 'a/b', '']) await assert.rejects(open(key), /distinct connected window key/);
+  for (const key of ['MAIN', 'main', '1', 'a/b', '', '.', '..']) await assert.rejects(open(key), /distinct connected window key/);
   await assert.rejects(open('valid', { ...host, machine: '' }), /distinct connected window key/);
   await assert.rejects(open('lab-1', { ...host }), /different host/);
 });
@@ -187,4 +190,52 @@ test('missed failures pause follow-ups through sync and a later live settlement;
   assert.equal(windows.records({ window }).ui.some(record => record.id === 'dialog'), false);
   assert.match(state.queue?.paused ?? '', /failed/);
   assert.deepEqual(actions, []);
+});
+
+test('a local Pi failing to start during the first shutdown phase is stopped before it is forgotten', async t => {
+  const { windows, link } = await attached();
+  const detaching = Promise.withResolvers<void>(), starting = Promise.withResolvers<Pi>(), handshake = Promise.withResolvers<never>();
+  link.detaching = () => detaching.promise;
+  t.mock.method(Pi.prototype, 'request', function(this: Pi) { starting.resolve(this); return handshake.promise; });
+  const stop = t.mock.method(Pi.prototype, 'stop');
+  const refused = assert.rejects(windows.owned('work'), /Handshake failed/);
+  const pi = await starting.promise, shutdown = windows.shutdown();
+  try {
+    handshake.reject(new Error('Handshake failed'));
+    await refused;
+    assert.equal(stop.mock.callCount(), 1);
+  } finally {
+    detaching.resolve();
+    await shutdown;
+    if (!stop.mock.callCount()) await pi.stop(0);
+  }
+});
+
+test('sync during get_state wakes an eligible queue once attach reaches idle', async () => {
+  const { windows, window, state, link, actions, events, attach } = await attached();
+  events.record(start);
+  await windows.prompt({ window, text: 'next', whenBusy: 'followUp' });
+  events.exited();
+  link.attaching = async callbacks => {
+    link.online = false;
+    await windows.queueAction({ window, action: 'resume' });
+    link.online = true;
+    callbacks.synced();
+  };
+  await attach();
+  await setImmediate();
+  assert.equal(state.status, 'idle');
+  assert.deepEqual(actions, ['next']);
+});
+
+test('a late get_state after close cannot send the prompt that started the attachment', async () => {
+  const { windows, window, link, actions } = await hosted();
+  const waiting = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+  link.attaching = () => { waiting.resolve(); return answer.promise; };
+  const refused = assert.rejects(windows.prompt({ window, text: 'do not send' }), /closed while starting/);
+  await waiting.promise;
+  const closing = windows.close({ window });
+  answer.resolve();
+  await Promise.all([refused, closing]);
+  assert.deepEqual(actions, ['stop']);
 });

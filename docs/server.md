@@ -104,7 +104,7 @@ A run's finished messages are in `history` as soon as pi-optchat has logged them
 
 ## Windows
 
-`Windows` manages conversations; a `WindowHost` (`src/server/window-host.ts`) supplies the working directory, Pi session, model catalog and title service. The server currently opens only local windows. They keep their existing IDs (`profile/main`, `profile/1`, …). A host can supply a stable lowercase, nonnumeric key for a connected window; its conversation ID changes on Complete, but its window ID does not.
+`Windows` manages conversations; a `WindowHost` (`src/server/window-host.ts`) supplies the working directory, Pi session, model catalog and title service. The server currently opens only local windows. They keep their existing IDs (`profile/main`, `profile/1`, …). A host can supply a stable key for a connected window (lowercase letters, digits and `._-`; starts with a letter or digit, never `main` or all digits); its conversation ID changes on Complete, but its window ID does not.
 
 Closing a window asks its session to **stop**. If a host owns the Pi independently, it must confirm a stop by key even when there is no session attached; a failed stop leaves the window available to retry. Quitting asks it to **detach**: for our local child process that also means stopping it, but a host can keep its own Pi running. Only local work counts towards quit, keep-awake and restart decisions. Losing the connection to a session is not a Pi exit: its `online` flag is independent of the last known run status.
 

@@ -5,7 +5,7 @@ type Request = { [M in Method]: { id: number; method: M; params: Params<M> } }[M
 
 /** A single remote window on a real page. No SSH: only its part of the protocol is staged. */
 export async function remotePage(page: Page, profile: string, now = Date.now()) {
-  const window: WindowState = { id: `${profile}/w-lab`, profile, role: 'connected', machine: 'build-box', cwd: '~/workspace', status: 'stopped', seq: 0,
+  const window: WindowState = { id: `${profile}/w-lab`, profile, role: 'connected', unused: true, machine: 'build-box', cwd: '~/workspace', status: 'stopped', seq: 0,
     model: { provider: 'openai', model: 'GPT-6.3 Astra', thinking: 'high' } };
   const messages: object[] = [];
   let update: () => void;
@@ -22,7 +22,7 @@ export async function remotePage(page: Page, profile: string, now = Date.now()) 
       if (req.method === 'machines') return send({ id, result: { connections: connections(), machines: [
         { id: 'build-box', name: 'lab', host: 'build-box', cwd: '~/workspace', profiles: [profile] }, { id: 'studio', host: 'studio', profiles: [profile] }, { id: 'private', host: 'private', profiles: [] },
       ] } });
-      if (req.method === 'remoteFolders') {
+      if (req.method === 'remoteFolders' && req.params.machine) {
         const cwd = req.params.cwd?.replace(/^~/, '/home/dev') ?? '/home/dev/workspace';
         return send({ id, result: { cwd, parent: cwd.slice(0, cwd.lastIndexOf('/')) || undefined, folders: cwd.endsWith('workspace') ? ['docs', 'optchat-app', 'pi-optchat'] : [] } });
       }
@@ -48,7 +48,7 @@ export async function remotePage(page: Page, profile: string, now = Date.now()) 
           messages.push({ role: 'user', content: req.params.text, timestamp: now }, { role: 'assistant', timestamp: now + 3000, content: [
             { type: 'text', text: 'The build is healthy. The slowdown is in the test runner, which starts a fresh browser for each file.\n\nI ran the same tests twice:\n- One browser per file: **46 seconds**\n- One shared browser, isolated contexts: **19 seconds**\n\nAll 86 browser tests passed both times. I haven’t changed the build config.' },
           ] });
-          push({ agent: '0123abcd', title: 'Check the Linux build', status: 'idle', seq: 2 });
+          push({ unused: undefined, agent: '0123abcd', title: 'Check the Linux build', status: 'idle', seq: 2 });
           send({ push: 'record', window: window.id, seq: 1, record: { type: 'message_end', message: messages[0] } });
           send({ push: 'record', window: window.id, seq: 2, record: { type: 'agent_settled' } });
           return send({ id, result: { disposition: 'started' } });

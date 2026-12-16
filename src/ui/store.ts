@@ -284,11 +284,11 @@ export class App {
     await Promise.all([this.ask('open', { profile }).then(opened => { if (opened) this.put(opened.window); }), this.read(profile)]);
   }
   /** A window as the server has it now; a closed one is gone, and the profile shows its main chat instead. */
-  private put(window: WindowState) {
+  private put(window: WindowState, replacement?: string) {
     const others = this.state.windows.filter(w => w.id !== window.id), gone = window.status === 'closed';
     // So does one whose Complete began, at once: the handoff is on its way to the main chat, and that is where it arrives.
     const was = this.window(window.id), handing = window.completing && was && !was.completing;
-    const selected = (gone || handing) && this.state.selected[window.profile] === window.id ? { ...this.state.selected, [window.profile]: mainOf(window.profile) } : this.state.selected;
+    const selected = (gone || handing) && this.state.selected[window.profile] === window.id ? { ...this.state.selected, [window.profile]: replacement ?? mainOf(window.profile) } : this.state.selected;
     if (!gone) {
       // The conversation's title outlives the window. Replace a cached first line, never with a manual name.
       const { profile, agent, title } = window, known = this.state.refs[profile];
@@ -296,11 +296,14 @@ export class App {
         ? { ...this.state.refs, [profile]: { ...known, runs: { ...known.runs, [agent]: title } } } : this.state.refs;
       this.set({ windows: ordered([...others, window]), selected, refs }); return;
     }
-    // What a closed window said and asked goes with it, and what was being typed in it.
-    this.keep(window.id, ''); this.attach(window.id, []);
+    // A changed destination gets a new window ID. Move the unsent message before mounting its composer.
+    const { [window.id]: draft, ...drafts } = this.drafts(), { [window.id]: images, ...attached } = this.state.attached;
+    if (replacement && draft) drafts[replacement] = draft;
+    if (replacement && images) attached[replacement] = images;
+    this.keepAll(drafts);
     const { [window.id]: _run, ...live } = this.state.live, { [window.id]: _conversation, ...sessions } = this.state.sessions;
     for (const [key, deadline] of this.deadlines) if (key.startsWith(`${window.id} `)) { clearTimeout(deadline); this.deadlines.delete(key); }
-    this.set({ windows: others, selected, live, sessions });
+    this.set({ windows: others, selected, live, sessions, attached });
   }
   /** Reads a page of a profile's log into what is read of it already: the newest page, or the one before entry `before`. */
   private async read(profile: string, before?: number) {
@@ -531,7 +534,7 @@ export class App {
     if (push.push === 'update') { this.set({ update: push.update }); return; }
     if (push.push === 'window') {
       const { window } = push, was = this.window(window.id), outside = was?.outside, live = this.state.live[window.id];
-      this.put(window);
+      this.put(window, push.replacement);
       if (push.error) this.set({ error: push.error });
       // The remote Pi may have finished whole turns without this page seeing a record.
       if (was?.offline && !window.offline && window.status !== 'closed') void this.replayed(window.id, window.seq);
@@ -584,6 +587,9 @@ export class App {
   }
   async remoteFolders(params: Params<'remoteFolders'>) {
     try { return await this.request('remoteFolders', params); } catch (error) { return { error: reason(error) }; }
+  }
+  changeDestination(window: WindowState, machine?: string, cwd?: string) {
+    return this.ask('open', { profile: window.profile, role: 'connected', replace: window.id, machine, cwd });
   }
   /** A new connected window beside the profile's main chat. */
   async newWindow(profile: string, { draft, machine, cwd }: { draft?: string; machine?: string; cwd?: string } = {}) {

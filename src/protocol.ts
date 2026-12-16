@@ -88,7 +88,8 @@ export type Mention = Static<typeof Mention>;
 export const WindowState = Type.Object({
   id: Type.String(), profile: Type.String(), role: Type.Enum(['main', 'connected']), cwd: Type.String(), machine: Type.Optional(Type.String()),
   status: Type.Enum(['stopped', 'starting', 'idle', 'running', 'closed']), seq: id,
-  closeFailed: Type.Optional(Type.Boolean()), offline: Type.Optional(Type.Boolean()), completionQueued: Type.Optional(Type.Boolean()), completed: Type.Optional(Type.Boolean()), completing: Type.Optional(Type.Boolean()), since: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
+  /** An unprompted connected window can be replaced even if looking up slash commands started its Pi. */
+  unused: Type.Optional(Type.Boolean()), closeFailed: Type.Optional(Type.Boolean()), offline: Type.Optional(Type.Boolean()), completionQueued: Type.Optional(Type.Boolean()), completed: Type.Optional(Type.Boolean()), completing: Type.Optional(Type.Boolean()), since: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
   outside: Type.Optional(Type.Union([Type.Object({ pid: Type.Integer(), host: Type.String(), cwd: Type.String() }), Type.Literal('unknown')])),
   /** Editable follow-ups, not Pi's native steering queue. Only an editor needs the actual image bytes. */
   queue: Type.Optional(Type.Object({
@@ -371,8 +372,8 @@ export const methods = {
   github: method(Type.Object({ profile: Type.String(), limit: Type.Optional(Type.Integer({ minimum: 0 })), fresh: Type.Optional(Type.Boolean()) }),
     Type.Object({ items: Type.Array(GitHubItem), more: id, pending: id, gh: Type.Enum(['ok', 'missing', 'signed_out', 'failed']), message: Type.Optional(Type.String()) })),
 
-  /** Browse directories on an enabled machine, starting in its configured folder. Children are base names. */
-  remoteFolders: method(Type.Object({ profile: Type.String(), machine: MachineId, cwd: Type.Optional(RemotePath) }),
+  /** Browse directories here or on an enabled machine. Children are base names. */
+  remoteFolders: method(Type.Object({ profile: Type.String(), machine: Type.Optional(MachineId), cwd: Type.Optional(RemotePath) }),
     Type.Object({ cwd: Type.String(), parent: Type.Optional(Type.String()), folders: Type.Array(Type.String()) })),
   /** Only a local file under the window’s folder can open in the editor. `run` identifies an agent or report shown there. */
   isFile: method(Type.Object(chatFile), Type.Object({ file: Type.Boolean() })),
@@ -386,8 +387,9 @@ export const methods = {
   windows: method(none, Type.Object({ windows: Type.Array(WindowState) })),
   /** A profile's main window (the same one each time), or a new connected window, which runs in `cwd` or else the folder in
    * the settings. No Pi starts until its first prompt; a connected window's first prompt starts the main window's Pi too if the
-   * profile has no owner yet. Opening the main window also looks again at who holds the profile (`outside`). */
-  open: method(Type.Object({ profile: Type.String(), role: Type.Optional(Type.Enum(['main', 'connected'])), machine: Type.Optional(MachineId), cwd: Type.Optional(Type.String()) }), Type.Object({ window: WindowState })),
+   * profile has no owner yet. Opening the main window also looks again at who holds the profile (`outside`).
+   * `replace` changes the destination of an unused connected window, giving it a new host-specific ID. */
+  open: method(Type.Object({ profile: Type.String(), role: Type.Optional(Type.Enum(['main', 'connected'])), replace: Type.Optional(Type.String()), machine: Type.Optional(MachineId), cwd: Type.Optional(Type.String()) }), Type.Object({ window: WindowState })),
   /** Sends your message, starting the window's Pi first if it has none. In a run it is queued: `steer` (the default) reaches the
    * agent after its current tool calls, `followUp` once it has stopped. `disposition` is: `started`, `queued`, or `handled`
    * (a command took it and no run started). */
@@ -539,7 +541,7 @@ export type Response<M extends Method = Method> = { id: number; result: Result<M
 /** What the server sends unasked, to every client: a window that changed, each record a window's Pi writes, and the settings,
  * the machines, the setup and what the updater is doing when they change. */
 export const Push = Type.Union([
-  Type.Object({ push: Type.Literal('window'), window: WindowState, error: Type.Optional(Type.String()) }),
+  Type.Object({ push: Type.Literal('window'), window: WindowState, replacement: Type.Optional(Type.String()), error: Type.Optional(Type.String()) }),
   Type.Object({ push: Type.Literal('record'), window: Type.String(), seq: id, record: PiRecord }),
   Type.Object({ push: Type.Literal('settings'), settings: Settings }),
   Type.Object({ push: Type.Literal('machines'), ...Machines.properties }),

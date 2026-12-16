@@ -252,6 +252,15 @@ async function pictures(browser: Browser, control: Client) {
     await project.click();
     await page.getByRole('button', { name: 'Open here' }).click();
     await page.getByTitle('lab · /home/dev/workspace/optchat-app').waitFor();
+    await shot(page, '368-new-window-remote');
+    await page.getByRole('button', { name: 'Change machine: lab' }).click();
+    await shot(page, '369-change-window-machine');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Change folder:/ }).click();
+    await page.getByRole('button', { name: 'Parent folder' }).click();
+    await project.waitFor();
+    await shot(page, '370-change-window-folder', project);
+    await page.keyboard.press('Escape');
     await say(page, 'Could you check what’s slowing down the build on lab?');
     await page.getByText('The build is healthy.', { exact: false }).waitFor();
     await shot(page, '362-remote-window');

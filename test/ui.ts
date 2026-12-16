@@ -29,6 +29,7 @@ mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
 createProfile(home, 'remote-window');
+createProfile(home, 'destinations');
 createProfile(home, 'remote-agent');
 for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'editing', 'paused', 'finish', 'queue-complete', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
@@ -1707,6 +1708,53 @@ test('a menu that lies over the page takes Esc and gives the focus back to its b
   assert.equal(await page.getByRole('dialog', { name: 'Model' }).count(), 0);
   assert.equal(await panel(page).getByText('Working ·').count(), 1, 'the agent works on');
   assert.equal(await back(page).count(), 1, 'its chat is still open');
+});
+
+test('the empty connected window changes machine and folder without losing the draft; the first message locks both', async t => {
+  const profile = 'destinations', control = await connect(server.url);
+  t.after(async () => { await control.request('removeMachine', { id: 'lab' }); control.close(); });
+  await control.request('addMachine', { id: 'lab', host: 'lab', profiles: [profile], cwd: '~/projects' });
+  const page = await open(profile);
+  // Exercise real open/close and local directory reads. Only the remote model list would need SSH.
+  await page.routeWebSocket('**/*', socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(frame => {
+      const { id, method, params } = JSON.parse(String(frame));
+      if (method === 'models' && params.window.startsWith(`${profile}/w-`)) socket.send(JSON.stringify({ id, result: { models: [] } }));
+      else server.send(frame);
+    });
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'New window' }).click();
+  const box = page.getByRole('textbox', { name: 'Message' }), menu = page.getByRole('dialog', { name: 'Change destination' });
+  const machine = page.getByRole('button', { name: /^Change machine:/ });
+  const folder = page.getByRole('button', { name: /^Change folder:/ });
+  await folder.getByText(home, { exact: true }).waitFor();
+  await box.fill('Check the project');
+  await give(page, 'paste', [{ name: 'chart.png', type: 'image/png', data: png(64, [220, 60, 60]) }]);
+  const image = page.getByRole('button', { name: 'Remove the image' });
+  await image.waitFor();
+  await machine.click();
+  await menu.getByRole('button', { name: /^lab/ }).click();
+  await folder.getByText('~/projects', { exact: true }).waitFor();
+  assert.equal(await value(box), 'Check the project');
+  await machine.click();
+  await menu.getByRole('button', { name: /^This (Mac|computer)/ }).click();
+  await folder.getByText(home, { exact: true }).click();
+  await menu.getByRole('textbox', { name: 'Folder path' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await folder.evaluate(button => button === document.activeElement));
+  await folder.click();
+  await menu.getByRole('button', { name: 'profiles', exact: true }).click();
+  await menu.getByRole('button', { name: 'Open here' }).click();
+  await folder.getByText(join(home, 'profiles'), { exact: true }).waitFor();
+  assert.equal(await value(box), 'Check the project');
+  assert.ok(await image.isVisible());
+  await box.press('Enter');
+  await page.getByText('Check the project', { exact: true }).first().waitFor();
+  assert.equal(await machine.count() + await folder.count(), 0);
+  const windows = (await control.request('windows', {})).windows.filter(w => w.profile === profile && w.role === 'connected');
+  assert.deepEqual(windows.map(w => w.cwd), [join(home, 'profiles')]);
 });
 
 test('the window picker owns Esc; a remote window queues only prompts offline and recovers missed messages and records', async () => {

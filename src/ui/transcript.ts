@@ -1,5 +1,5 @@
 import { said as recorded } from 'pi-optchat/core';
-import type { Message, PiRecord } from '../protocol.ts';
+import type { Message, PiRecord, Result } from '../protocol.ts';
 import { asTyped, leadingSkills, yours, type Cite, type Place, type Skill } from './cite.ts';
 
 /** What the chat shows, and how it gets there. The chat is the profile's log: every item is a log entry, or what a message Pi
@@ -250,10 +250,10 @@ export const logged = (entries: readonly Message[]): Item[] => entries.map(({ i,
 export const spoken = (messages: readonly PiMessage[]): Item[] => told(messages).flat().map((line, key) => ({ ...line, key }));
 /** The chat: `before` (what is logged, or a connected window's conversation), then what the latest run said that is not among it
  * yet. pi-optchat dates an entry with its message's time and logs a run in order, so a message is logged once the log has an
- * entry of its time, and so is everything before it. The new items are numbered on from the last of `before`, which is the
- * number the log will give them. */
-export function chat(before: readonly Item[], live: Live): Item[] {
-  const dates = new Set(before.map(item => item.date)), next = (before.at(-1)?.key ?? -1) + 1;
+ * entry of its time, and so is everything before it. For Main, `next` is the whole log's length: its last entries may be
+ * imports that are not in the chat. */
+export function chat(before: readonly Item[], live: Live, next = (before.at(-1)?.key ?? -1) + 1): Item[] {
+  const dates = new Set(before.map(item => item.date));
   const last = live.messages.findLastIndex(message => dates.has(date(message))), lines = told(live.messages, live.streaming);
   if (live.sent) lines.splice(live.messages.length, 0, said(live.sent).map(line => ({ ...line, pending: true })));
   // The log does not name a tool call; the run does, and what a call that is still running has printed goes by that name.
@@ -278,11 +278,14 @@ export function appended(session: readonly PiMessage[], messages: readonly PiMes
   }
   return [...session, ...messages];
 }
-/** A profile's log with one more page read: the entries of both by their number, and of those the unbroken run up to the
- * newest, since a page that does not reach what was loaded leaves a gap nobody has read. */
-export function merged(entries: readonly Message[], page: readonly Message[]): Message[] {
-  const all = [...new Map([...entries, ...page].map(entry => [entry.i, entry])).values()].sort((a, b) => a.i - b.i);
-  return all.slice(Math.max(0, all.findLastIndex((entry, at) => at > 0 && all[at - 1].i !== entry.i - 1)));
+/** Join pages that touch or overlap. `start` skips any imports before the first message, so only a gap between
+ * the older page's last entry and the newer page's cursor means chat messages went unread. */
+export function merged(log: Result<'history'> | undefined, page: Result<'history'>): Result<'history'> {
+  if (!log) return page;
+  const [older, newer] = log.start < page.start ? [log, page] : [page, log];
+  if ((older.messages.at(-1)?.i ?? -1) + 1 < newer.start) return newer;
+  const messages = [...new Map([...log.messages, ...page.messages].map(entry => [entry.i, entry])).values()].sort((a, b) => a.i - b.i);
+  return { total: Math.max(log.total, page.total), start: older.start, messages };
 }
 
 /** One step of the agent's work: something it said on the way, a tool call with what it printed, or what stopped it. `failed` is

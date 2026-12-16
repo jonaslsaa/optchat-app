@@ -1074,6 +1074,23 @@ test('while Pi is still asked for its commands, Enter sends nothing: half a name
   await page.getByText('Asking Pi for its skills…').waitFor({ state: 'detached' });
 });
 
+test('an imported conversation stays in Memory, and the first chat message keeps its place after Pi logs it', async () => {
+  const directory = createProfile(home, 'imported');
+  mkdirSync(join(directory, 'main'));
+  const origin = { source: 'claude', conversation: 'c', message: 'm', title: 'An old chat' };
+  writeFileSync(join(directory, 'main', '2026-01-01.jsonl'), `${JSON.stringify({ i: 0, kind: 'user', text: 'An old question', date: '2026-01-01T10:00:00.000Z', origin })}\n`);
+  const page = await open('imported'), box = page.getByRole('textbox', { name: 'Message' });
+  await page.getByRole('button', { name: 'Import your history' }).waitFor();
+  await box.fill('Our first message');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-cite="2"]').getByText('reply').waitFor();
+  assert.deepEqual(await page.locator('[data-cite]').allTextContents(), ['Our first message', 'reply']);
+  assert.equal(await page.getByRole('button', { name: 'Load earlier messages' }).count(), 0);
+  await page.getByRole('radiogroup', { name: 'What the page shows' }).getByText('Memory').click();
+  await page.locator('[data-line]').first().click();
+  await page.getByText('An old question').waitFor({ timeout: 5000 });
+});
+
 test('a message is in the chat the moment it is sent, with the agent at work under it while its Pi still starts, and Pi\'s copy takes its place', async () => {
   // This Pi starts only once it is let go.
   const page = await open('slow'), box = page.getByRole('textbox', { name: 'Message' }), bubble = page.locator('.bg-message', { hasText: 'Please wait for the release' });

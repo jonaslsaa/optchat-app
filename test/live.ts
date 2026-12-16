@@ -37,7 +37,7 @@ test('a real Pi turn on a throwaway profile, end to end through the WebSocket', 
   const home = temporaryHome(), profile = createProfile(home, 'live');
   const server = await startServer({ home, cwd: mkdtempSync(join(home, 'cwd-')), flags });
   t.after(() => server.close());
-  assert.deepEqual(await (await connect(server.url)).request('history', { profile: 'live' }), { total: 0, messages: [] });
+  assert.deepEqual(await (await connect(server.url)).request('history', { profile: 'live' }), { total: 0, start: 0, messages: [] });
 
   const pushes: Push[] = [];
   let settled = () => {};

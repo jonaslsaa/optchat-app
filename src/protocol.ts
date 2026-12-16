@@ -315,10 +315,10 @@ export const methods = {
   /** Makes a new, empty profile, as pi-optchat makes one (its `createProfile`): refused when the name is not one pi-optchat
    * takes, or is taken. Of a profile that exists, the app changes only its settings and its instructions (`configure`, `instruct`), and those by pi-optchat's hand too. */
   createProfile: method(Type.Object({ name: Type.String() }), none),
-  /** A page of a profile's log, read from disk: the `limit` messages before message `before` (the newest ones by default),
-   * oldest first. `total` is how many messages the log has. */
+  /** The `limit` chat messages before log entry `before` (newest by default), oldest first. `start` is the next `before`,
+   * zero when no chat messages remain. `total` is the full log length, including imports, for numbering live messages. */
   history: method(Type.Object({ profile: Type.String(), before: Type.Optional(id), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })) }),
-    Type.Object({ total: id, messages: Type.Array(Message) })),
+    Type.Object({ total: id, start: id, messages: Type.Array(Message) })),
   /** The memory view: the lines the agent reads its memory as, oldest first, tiling the whole log. `size` is how many bytes
    * they are as the agent gets them, of the `budget` pi-optchat keeps the view under. It is read from the profile's files, so
    * it can trail a running chat by what its Pi has not written yet. `memory` names the memory it is of: a line is the same

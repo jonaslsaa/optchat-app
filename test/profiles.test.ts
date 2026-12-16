@@ -114,7 +114,25 @@ test('after an import the active memory generation is read, and an old import\'s
   writeFileSync(join(directory, generation, 'main', '2026-01-02.jsonl'),
     entry(0, '[Historical claude · 2026-03-27T13:24:25.262Z · conversation 5f130903 · An old chat]\nwhat it said', { origin }));
   writeFileSync(join(directory, 'active-memory.json'), JSON.stringify(generation));
-  assert.deepEqual((await profiles.history({ profile: 'imported' })).messages, [{ i: 0, kind: 'user', date: '2026-01-02T00:00:00.000Z', text: 'what it said', origin }]);
+  assert.deepEqual(await profiles.history({ profile: 'imported' }), { total: 1, start: 0, messages: [] });
+  assert.deepEqual((await profiles.original({ profile: 'imported', id: 0 })).messages, [{ i: 0, kind: 'user', date: '2026-01-02T00:00:00.000Z', text: 'what it said', origin }]);
+});
+
+test('chat pages skip imported blocks while keeping the log numbers that Memory uses', async () => {
+  const profile = 'mixed', directory = createProfile(home, profile);
+  mkdirSync(join(directory, 'main'));
+  const origin = { source: 'claude', conversation: 'c', message: 'm', title: 'An old chat' };
+  const log = Array.from({ length: 16 }, (_, i) => [2, 7, 12].includes(i)
+    ? entry(i, `chat ${i}`, { receipt: `run:${i}` })
+    : entry(i, `imported ${i}`, i % 2 ? { origin } : { receipt: `import:${i}` }));
+  writeFileSync(join(directory, 'main', '2026-01-02.jsonl'), log.join(''));
+
+  const newest = await profiles.history({ profile, limit: 2 });
+  assert.deepEqual([newest.total, newest.start, newest.messages.map(m => m.i)], [16, 3, [7, 12]]);
+  const older = await profiles.history({ profile, before: newest.start, limit: 1 });
+  assert.deepEqual([older.start, older.messages.map(m => m.i)], [0, [2]]);
+  assert.equal((await profiles.view({ profile })).total, 16);
+  assert.partialDeepStrictEqual((await profiles.search({ profile, text: 'imported 15' })).hits, [{ id: 15, imported: true }]);
 });
 
 test('a profile\'s images are served over HTTP', async t => {

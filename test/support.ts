@@ -13,12 +13,15 @@ export async function launchBrowser(options?: Parameters<typeof chromium.launch>
     throw error;
   }
 }
+
+const homes = new Set<string>();
+process.once('exit', () => { for (const home of homes) rmSync(home, { recursive: true, force: true }); });
 /** A throwaway OPTCHAT_HOME under /tmp (a short path: profile sockets have a length limit), removed when the test process exits.
  * No test may touch the real ~/.optchat, nor the app's own folder: a server started without one gets a folder in here. */
 export function temporaryHome() {
   const home = realpathSync(mkdtempSync('/tmp/optchat-app-test-'));
   process.env.OPTCHAT_APP_HOME = join(home, 'app'); // Whatever it was: never your own.
-  process.on('exit', () => rmSync(home, { recursive: true, force: true }));
+  homes.add(home);
   return home;
 }
 /** An item as GitHub's GraphQL answers for it, for the fake `gh` (`fake-gh.ts`): a pull request, with how its checks stand

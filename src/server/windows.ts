@@ -1,57 +1,36 @@
-import { existsSync } from 'node:fs';
-import { generateWindowTitle, loadConfig, profileOwner, type WindowTitleOptions } from 'pi-optchat/files';
-import { Type, type Static, type TSchema } from 'typebox';
+import { loadConfig, profileOwner, type WindowTitleOptions } from 'pi-optchat/files';
+import type { Static, TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type FollowUp, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
 import { busy, canComplete, command } from '../window.ts';
 import { FollowUps, queueDirectory, recovered, type SavedQueue } from './follow-ups.ts';
 import { chosen, offered } from './models.ts';
-import { Pi, type PiRpc, reason } from './pi.ts';
-import { hungUp, profileDirectory } from './profiles.ts';
+import { type PiRpc, reason } from './pi.ts';
+import { profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT, older } from './setup.ts';
+import { localHost, type LocalOptions, type Versions, type WindowHost, type WindowSession } from './window-host.ts';
+import { opens, project, type Projection } from './window-records.ts';
 
-export interface WindowsOptions {
-  home: string;
+export interface WindowsOptions extends LocalOptions {
   app: string;
-  /** Where a window's Pi runs unless `open` names a directory. */
-  cwd(): string;
-  /** The Pi to run, and arguments to give it before `--optchat-profile <name> --mode rpc`. It fails when there is none. */
-  pi(): Promise<{ command: string; args: readonly string[] }>;
-  /** The versions of Pi and pi-optchat a Pi started now runs, where they are known. */
-  versions(): Promise<Versions>;
-  /** The models Pi can use and what it runs on by itself, for a window that has no Pi to ask. */
-  catalog(): Promise<Result<'models'>>;
-  /** How long a Pi asked to stop may take before it is killed, in milliseconds. */
-  grace: number;
   push(push: Push): void;
 }
-interface Versions { pi?: string; optchat?: string }
 /** What each of `Versions` is called on the page. */
 const PARTS = { pi: 'Pi', optchat: 'pi-optchat' } as const satisfies Record<keyof Versions, string>;
-interface Opened {
+/** An existing window on its host. The key survives a new conversation or server restart. */
+interface Target { host: WindowHost; key: string }
+interface Opened extends Projection {
+  host: WindowHost;
   followUps: FollowUps;
-  native?: boolean;
-  failed?: boolean;
   /** Direct prompts awaiting Pi acceptance, including the one that is starting Pi. Not slash commands or model lookups. */
   submitting: number;
   settled: number;
-  state: WindowState; pi?: PiRpc; starting?: Promise<PiRpc>;
-  /** A conversation gets one automatic attempt, after Pi has saved the user's message. */
-  initialTitle?: 'waiting' | 'done';
-  /** One request per conversation. Renaming or starting a new conversation invalidates its result. */
-  generation?: symbol;
+  pi?: WindowSession;
+  starting?: Promise<WindowSession>;
   /** The versions of Pi and pi-optchat its Pi started on: it keeps that code until it stops, whatever is installed since. */
   loaded?: Versions;
   /** Its Pi is being started again (`restart`). */
   restarting?: Promise<void>;
-  /** What Pi wrote since the latest run began, less the streaming updates a later record made redundant. */
-  records: { seq: number; record: PiRecord }[];
-  /** The number of the last record that is no longer kept. */
-  dropped: number;
-  /** What Pi's extensions show now, by what it is: outside `records`, since a status set at startup still stands runs later. */
-  ui: Map<string, PiRecord>;
-  /** What an extension said went wrong as the session started: why pi-optchat has no profile, if it has none. */
-  fault?: string;
   /** A connected window on its way out: it starts no Pi, and leaves the list once its Pi has exited. */
   closed?: boolean;
   /** Asked to stop while its start had no Pi yet: that start spawns none. */
@@ -63,31 +42,11 @@ interface Opened {
   /** The pick that is being made, which the next one waits for. */
   picking?: Promise<void>;
 }
-/** What the app asks of an agent it starts, on top of what pi-optchat tells it: handed to Pi with its own
- * `--append-system-prompt`, which puts it in the prompt as an `<addendum>`, and pi-optchat leaves that section alone. It
- * reaches the agent of a window the app started, not the agents those start, and not a chat that runs in a terminal.
- * The GitHub list finds an issue or pull request by its address, and an agent left to itself writes "#12". A reply draws a picture
- * on this machine by its path (`safe.ts`), and an agent that is not told so describes it instead. */
-export const PROMPT = 'When you first mention a GitHub pull request or issue, give its full link. To show the user an image file (PNG, JPEG, GIF or WebP), write it as a Markdown image with its absolute path, like ![chart](/tmp/chart.png). If the path has spaces, wrap it in angle brackets: ![shot](</Users/me/Desktop/Screen Shot.png>). Images from the web show only as links.';
-/** What pi-optchat says a Pi in RPC mode is to its profile: JSON in a `setStatus` with this key (its docs/connected-windows.md),
- * sent as the session starts, so before Pi's first answer; a Pi that has not sent it by then has no profile open. This is the
- * one place that reads it, and it reads only these fields. */
-const ROLE_STATUS = 'optchat.role';
-const Role = Type.Object({ profile: Type.String(), id: Type.Optional(Type.String()), completed: Type.Optional(Type.Boolean()), after: Type.Optional(Type.Number()) });
-/** pi-optchat's role as it stands, or nothing: from another program, or a pi-optchat too old to say. */
-function role(status: unknown) {
-  try {
-    const role: unknown = JSON.parse(String(status));
-    return Value.Check(Role, role) ? role : undefined;
-  } catch { return undefined; }
-}
-const opens = ({ ui, state }: Opened) => role(ui.get(`status ${ROLE_STATUS}`)?.statusText)?.profile === state.profile;
-const DIALOGS = ['select', 'confirm', 'input', 'editor'];
 /** What the profile's main chat was last on: pi-optchat keeps it in the profile, and starts the main chat's Pi on it. */
 function kept(directory: string) { try { return loadConfig(directory).main; } catch { return undefined; } }
 const same = (a?: ModelChoice, b?: ModelChoice) => a?.provider === b?.provider && a?.model === b?.model && a?.thinking === b?.thinking;
 const mainId = (profile: string) => `${profile}/main`;
-const isMain = ({ state }: Opened) => state.id === mainId(state.profile);
+const isMain = ({ state }: Opened) => state.role === 'main';
 /** Pi's answer to `command`, as the protocol promises it. */
 function answered<S extends TSchema>(command: string, schema: S, data: unknown): Static<S> {
   if (!Value.Check(schema, data)) throw new Error(`Pi's answer to ${command} is not one this app knows. Update Pi or the app.`);
@@ -101,23 +60,26 @@ export class Windows {
   private connected = 0;
   private closing = false;
   private readonly options: WindowsOptions;
+  private readonly local: WindowHost;
   private readonly directory: string;
   constructor(options: WindowsOptions) {
     this.options = options;
+    this.local = localHost(options);
     this.directory = queueDirectory(options.app, options.home);
     for (const saved of recovered(this.directory, options.home)) {
       const [profile, number] = saved.window.split('/');
       const main = number === 'main';
+      // Only local connected windows have numeric keys. Never restore a host's queue on this machine.
+      if (!main && !/^[1-9][0-9]*$/.test(number)) continue;
       if (!main) this.connected = Math.max(this.connected, Number(number));
-      // A deleted working folder must not strand the main chat. Keep its messages available for take-back.
-      const cwd = existsSync(saved.cwd) ? saved.cwd : options.cwd();
+      const cwd = this.local.directory(saved.cwd, true);
       this.remember({ id: saved.window, profile, role: main ? 'main' : 'connected', cwd, status: 'stopped', seq: 0,
-        ...!main && { name: 'Recovered queue' } }, saved);
+        ...!main && { name: 'Recovered queue' } }, this.local, saved);
     }
   }
-  private remember(state: WindowState, saved?: SavedQueue) {
+  private remember(state: WindowState & { machine?: string }, host: WindowHost, saved?: SavedQueue) {
     const followUps = new FollowUps(this.directory, state, () => this.options.push({ push: 'window', window: { ...state } }), saved);
-    const opened: Opened = { state, followUps, submitting: 0, settled: 0, records: [], dropped: state.seq, ui: new Map() };
+    const opened: Opened = { state, host, followUps, submitting: 0, settled: 0, records: [], dropped: state.seq, ui: new Map() };
     this.windows.set(state.id, opened);
     return opened;
   }
@@ -128,13 +90,14 @@ export class Windows {
   activity() {
     const active: WindowState[] = [], owners: string[] = [];
     for (const opened of this.windows.values()) {
+      if (opened.host.machine !== undefined) continue;
       if (opened.starting || opened.submitting || opened.followUps.active || busy(opened.state)) active.push(opened.state);
       if (opened.pi && isMain(opened)) owners.push(opened.state.profile);
     }
     return { active, owners };
   }
-  async open({ profile, role = 'main', cwd }: Params<'open'>): Promise<Result<'open'>> {
-    const opened = this.window(profile, role, cwd);
+  async open({ profile, role = 'main', cwd }: Params<'open'>, target?: Target): Promise<Result<'open'>> {
+    const opened = this.window(profile, role, cwd, target);
     if (isMain(opened)) await this.look(opened);
     return { window: opened.state };
   }
@@ -199,7 +162,7 @@ export class Windows {
    * this one as a native follow-up. Even a run which settles before its RPC answer must wake the next item. */
   private flush(opened: Opened) {
     const { state, followUps } = opened;
-    if (this.closing || opened.closed || opened.stopping || opened.submitting || state.completing || state.completed || state.status === 'running') return;
+    if (this.closing || opened.closed || opened.stopping || opened.pi?.online === false || opened.submitting || state.completing || state.completed || state.status === 'running') return;
     if (followUps.next) void this.deliver(opened, followUps.next.id, 'followUp').catch(() => { /* The queue shows why it paused. */ });
   }
   private async deliver(opened: Opened, id: string, behavior: 'steer' | 'followUp') {
@@ -257,7 +220,8 @@ export class Windows {
     if (!isMain(opened) && opened.followUps.pending) throw new Error('Send or remove the queued messages before closing this window.');
     if (!isMain(opened)) opened.closed = true;
     // A connected window with no Pi can be forgotten at once, even if its owner never answers the start.
-    if (!opened.closed || opened.pi) await this.stop(opened);
+    try { if (!opened.closed || opened.pi) await this.end(opened, 'stop'); }
+    catch (error) { opened.closed = false; throw error; }
     if (opened.closed && this.windows.delete(window)) { opened.state.status = 'closed'; this.changed(opened); }
     return {};
   }
@@ -284,9 +248,9 @@ export class Windows {
     state.titling = true; this.changed(opened);
     try {
       // The owner can name a completed conversation even after the window's own Pi has exited.
-      if (options.mode === 'regenerate') { await this.owned(profile); await refresh?.(profile); }
+      if (opened.host.machine === undefined && options.mode === 'regenerate') { await this.owned(profile); await refresh?.(profile); }
       if (!current()) return;
-      const title = await generateWindowTitle(profileDirectory(this.options.home, profile), agent, options).catch(hungUp());
+      const title = await opened.host.title(profile, agent, options);
       if (!title) throw new Error('Could not generate a title from this conversation.');
       if (current()) {
         state.title = title;
@@ -316,7 +280,7 @@ export class Windows {
     const opened = this.get(window);
     await opened.restarting?.catch(() => {});
     const { pi } = opened;
-    return pi ? { models: await offered(pi) } : this.options.catalog();
+    return pi ? { models: await offered(pi) } : opened.host.catalog();
   }
   async setModel({ window, model }: Params<'setModel'>): Promise<Result<'setModel'>> {
     const opened = this.get(window), { state } = opened;
@@ -353,7 +317,7 @@ export class Windows {
     const main = this.window(profile);
     if (main.state.outside) throw new Error('This chat is running outside the app: start that Pi again where it runs.');
     // What asks for its Pi meanwhile waits for the new one (`restarting`), so the new one is started here, not through `owned`.
-    return main.restarting ??= (async () => { await this.stop(main); await this.look(main); if (!main.state.outside) await this.started(main); })().finally(() => { main.restarting = undefined; });
+    return main.restarting ??= (async () => { await this.end(main, 'stop'); await this.look(main); if (!main.state.outside) await this.started(main); })().finally(() => { main.restarting = undefined; });
   }
   /** Keeps the app's Pi on a profile on the Pi and pi-optchat that are installed. One that started on an older one of either (an
    * install or a patch update of Pi here, a pull in a checkout of pi-optchat) is started again if it
@@ -371,14 +335,13 @@ export class Windows {
     if (await idle() && !this.activity().active.some(window => window.profile === profile)) return this.restart(profile);
     if (main.state.stale !== installed) { main.state.stale = installed; this.changed(main); }
   }
-  /** Stops every Pi and starts no more. Connected windows go first: each hands its conversation to the profile's owner as it
-   * leaves, so the owner has to be there still. */
+  /** Detach connected windows first: a local Pi hands its conversation to the owner as it leaves. */
   async shutdown() {
     this.closing = true;
     // A connected window without a Pi may itself be waiting for a silent owner to start. Stop those together.
     const { first = [], rest = [] } = Object.groupBy(this.windows.values(), opened => !isMain(opened) && opened.pi ? 'first' : 'rest');
-    await Promise.all(first.map(opened => this.stop(opened)));
-    await Promise.all(rest.map(opened => this.stop(opened)));
+    await Promise.all(first.map(opened => this.end(opened, 'detach')));
+    await Promise.all(rest.map(opened => this.end(opened, 'detach')));
   }
 
   private checkQueue(opened: Opened) {
@@ -393,18 +356,22 @@ export class Windows {
     try { return await send(); } catch (error) { if (opened.closed) return closed; throw error; } finally { delete opened.state.completing; this.changed(opened); }
   }
   /** The profile's main window, made the first time it is asked for, or a new connected window. */
-  private window(profile: string, role: WindowState['role'] = 'main', cwd = this.options.cwd()) {
+  private window(profile: string, role: WindowState['role'] = 'main', cwd?: string, target?: Target) {
     if (this.closing) throw new Error('The server is closing.');
     profileDirectory(this.options.home, profile);
-    const id = role === 'main' ? mainId(profile) : `${profile}/${++this.connected}`;
+    if (target && (!target.host.machine || role !== 'connected' || !/^(?!main$|\d+$)[^/]+$/.test(target.key)))
+      throw new Error('Expected a distinct connected window key.');
+    const id = role === 'main' ? mainId(profile) : `${profile}/${target?.key ?? ++this.connected}`;
+    const host = target?.host ?? this.local;
     let opened = this.windows.get(id);
+    if (opened && opened.host !== host) throw new Error(`Window ${id} belongs to a different host.`);
     if (!opened) {
-      if (!existsSync(cwd)) throw new Error(`No such directory: ${cwd}`);
-      opened = this.remember({ id, profile, role, cwd, status: 'stopped', seq: 0 });
+      opened = this.remember({ id, profile, role, cwd: host.directory(cwd), status: 'stopped', seq: 0, ...target && { machine: host.machine } }, host);
       this.changed(opened);
     }
     return opened;
   }
+
   /** Whether a Pi outside the app holds a main window's profile, as it is now: one in a terminal, which the app never joins
    * unasked. It is looked at when the window is opened (which is what the page's "Check again" does) and before a Pi starts
    * on the profile, and at no other time. */
@@ -442,27 +409,34 @@ export class Windows {
     return opened.starting ??= this.start(opened).finally(() => { opened.starting = undefined; opened.stopping = false; opened.wanted = undefined; });
   }
   private async start(opened: Opened) {
-    const { state } = opened, { home, grace } = this.options, joins = !isMain(opened), main = this.window(state.profile);
+    const { state, host } = opened, joins = !isMain(opened);
     // The first Pi on a profile owns it and a connected window is a later one, so the main window's Pi goes first. On a profile
     // a Pi outside the app holds, that one is the owner: a connected window joins it, and the main window does not start.
     // A window closed while its start was finding something out starts nothing: not its own Pi, and not the main window's,
     // whose start is for this window and spawns no Pi either once nobody else waits for it. A Pi that is spawned stays.
     const gone = () => this.closing || opened.closed === true || opened.stopping === true;
     const closed = () => { if (gone() || !opened.wanted?.some(wants => wants())) throw new Error(`${state.id} was closed before it started.`); };
-    await this.look(main);
+    if (host.machine === undefined) {
+      const main = this.window(state.profile);
+      await this.look(main);
+      closed();
+      if (joins && !main.state.outside) await this.started(main, () => !gone()).catch(error => { closed(); throw error; });
+      if (!joins && state.outside) throw new Error('This chat is running outside the app.');
+    }
+    const prepared = await host.prepare(state);
     closed();
-    if (joins && !main.state.outside) await this.started(main, () => !gone()).catch(error => { closed(); throw error; });
-    if (!joins && state.outside) throw new Error('This chat is running outside the app.');
-    const [{ command, args }, loaded] = await Promise.all([this.options.pi(), this.options.versions()]);
-    closed();
-    Object.assign(opened, { records: [], dropped: state.seq, fault: undefined });
+    const pi: WindowSession = prepared.start({
+      record: record => { if (opened.pi === pi) this.record(opened, record, 'live'); },
+      replay: (records, conversation) => {
+        if (opened.pi !== pi) return;
+        for (const record of records) this.record(opened, record, 'replay');
+        if (conversation && state.agent === conversation) opened.initialTitle = 'done';
+      },
+      exited: error => this.exited(opened, pi, error),
+    });
+    Object.assign(opened, { pi, loaded: prepared.loaded, records: [], dropped: state.seq, fault: undefined });
     opened.ui.clear();
     state.status = 'starting'; delete state.error; this.changed(opened);
-    // pi-optchat's --optchat-connect: a connected window only ever joins the profile's owner, and the main window only ever is
-    // the owner. Should a Pi outside the app take the profile just now, it fails with who that is, and never joins it unasked.
-    const pi: Pi = new Pi({ command, args: [...args, '--append-system-prompt', PROMPT, '--optchat-profile', state.profile, '--optchat-connect', joins ? 'join' : 'off'], cwd: state.cwd, env: { ...process.env, OPTCHAT_HOME: home } },
-      record => this.record(opened, record), error => this.exited(opened, pi, error));
-    Object.assign(opened, { pi, loaded });
     try {
       // Pi answers once its extensions have started the session, so by now pi-optchat has the profile or has said why not.
       // Without its profile it takes every prompt and answers nothing, so such a Pi is stopped, not left looking idle.
@@ -474,7 +448,15 @@ export class Windows {
       opened.pick = undefined;
     } catch (error) {
       opened.fault = reason(error);
-      await pi.stop(grace);
+      // A failed attach releases this session, not the Pi on another host. Detach need not report a Pi exit.
+      if (opened.pi === pi && !this.closing && !opened.closed) {
+        await pi.detach();
+        if (opened.pi === pi) {
+          opened.pi = undefined;
+          if (state.status === 'starting') state.status = 'stopped';
+          state.error = opened.fault; this.changed(opened);
+        }
+      }
       if (!joins) await this.look(opened);
       throw error;
     }
@@ -490,12 +472,15 @@ export class Windows {
     }
     state.model = await chosen(pi) ?? state.model;
   }
-  /** Stops the window's Pi, one that is still starting too: it need not answer first. */
-  private async stop(opened: Opened) {
+  /** Ends this attachment, including one still starting: it need not answer first. */
+  private async end(opened: Opened, action: 'stop' | 'detach') {
     // With no Pi yet, a start is still finding out what to run (who holds the profile, which Pi, the main window's Pi for a
     // connected one): it is told to spawn none.
-    if (opened.pi) await opened.pi.stop(this.options.grace);
-    else if (opened.starting) opened.stopping = true;
+    const { pi } = opened;
+    if (pi) {
+      await pi[action]();
+      if (opened.pi === pi) opened.pi = undefined;
+    } else if (opened.starting) opened.stopping = true;
     await opened.starting?.catch(() => {});
   }
   private exited(opened: Opened, pi: PiRpc, error?: string) {
@@ -507,86 +492,27 @@ export class Windows {
     if (why) state.error = why;
     this.changed(opened);
   }
-  private record(opened: Opened, record: PiRecord) {
-    const { state } = opened;
-    // A run begins at the first agent_start since Pi settled: until agent_settled it may still retry, or go on with queued messages.
-    const begins = record.type === 'agent_start' && state.status !== 'running';
-    switch (record.type) {
-      case 'queue_update': opened.native = [record.steering, record.followUp].some(list => Array.isArray(list) && list.length > 0); break;
-      case 'agent_start': if (begins) { opened.failed = false; opened.records = []; opened.dropped = state.seq; } break;
-      // A finished message or tool call carries all its streaming updates said, so those are no longer kept.
-      case 'message_end': {
-        const message = record.message;
-        if (message && typeof message === 'object' && 'role' in message && message.role === 'assistant' && 'stopReason' in message)
-          opened.failed = message.stopReason === 'error' || message.stopReason === 'aborted';
-        opened.records = opened.records.filter(kept => kept.record.type !== 'message_update'); break;
-      }
-      case 'tool_execution_end': opened.records = opened.records.filter(kept => kept.record.type !== 'tool_execution_update' || kept.record.toolCallId !== record.toolCallId); break;
-      case 'extension_error': if (record.event === 'session_start') opened.fault = typeof record.error === 'string' ? record.error : 'pi-optchat could not start.'; break;
-      case 'extension_ui_request': this.shown(opened, record); break;
+  private record(opened: Opened, record: PiRecord, source: 'live' | 'replay') {
+    const { state } = opened, change = project(opened, record);
+    this.options.push({ push: 'record', window: state.id, seq: state.seq, record });
+    if (source === 'replay') {
+      if (change.changed) this.changed(opened);
+      return;
     }
-    const seq = ++state.seq;
-    opened.records.push({ seq, record });
-    this.options.push({ push: 'record', window: state.id, seq, record });
-    // The user message can still be on its way to disk at message_end. By the first assistant start (or
-    // settlement without an answer) the owner can read it. Neither Pi nor the prompt waits for a title.
-    if (!isMain(opened) && state.agent && opened.initialTitle !== 'done') {
-      const { type, message } = record, role = message && typeof message === 'object' && 'role' in message && message.role;
-      if (type === 'message_end' && role === 'user') opened.initialTitle = 'waiting';
-      if (opened.initialTitle === 'waiting' && (type === 'message_start' && role === 'assistant' || type === 'agent_settled')) {
-        opened.initialTitle = 'done';
-        if (!state.name && !state.title && !state.titling) void this.generate(opened, { mode: 'initial' }).catch(() => {});
-      }
+    const { dialog, settled } = change;
+    if (dialog) setTimeout(() => {
+      if (opened.ui.get(dialog.key) === record) opened.ui.delete(dialog.key);
+    }, dialog.timeout).unref();
+    if (change.title) void this.generate(opened, { mode: 'initial' }).catch(() => {});
+    if (settled) opened.settled++;
+    if (settled === 'complete' && !this.closing && !opened.closed) {
+      void this.complete({ window: state.id }).catch(error => {
+        if (!this.closing) this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
+      });
+      return;
     }
-    if (begins) { state.status = 'running'; this.changed(opened); }
-    if (record.type === 'agent_settled' && state.status === 'running') {
-      opened.settled++;
-      state.status = 'idle';
-      // Only a successful settlement ends the work, not a tool boundary, retry or Stop.
-      const queued = state.completionQueued;
-      delete state.completionQueued;
-      if (queued && !record.aborted && !opened.failed && !this.closing && !opened.closed) {
-        void this.complete({ window: state.id }).catch(error => {
-          if (!this.closing) this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
-        });
-        return;
-      }
-      this.changed(opened);
-      if (record.aborted || opened.failed) opened.followUps.pause(record.aborted ? 'Stopped.' : 'The last run failed.', true);
-      else this.flush(opened);
-    }
-  }
-  /** Keeps what an extension shows until it replaces or clears it, and a dialog until it is answered. */
-  private shown(opened: Opened, record: PiRecord) {
-    const { method, id, statusKey, statusText, widgetKey, widgetLines, timeout } = record;
-    const keep = (key: string, shows = true) => { if (shows) opened.ui.set(key, record); else opened.ui.delete(key); };
-    if (method === 'setTitle') keep('title');
-    else if (method === 'setWidget') keep(`widget ${String(widgetKey)}`, widgetLines !== undefined);
-    else if (method === 'setStatus') {
-      keep(`status ${String(statusKey)}`, statusText !== undefined);
-      if (statusKey === ROLE_STATUS) this.role(opened, statusText);
-    } else if (typeof id === 'string' && typeof method === 'string' && DIALOGS.includes(method)) {
-      keep(`dialog ${id}`);
-      // Pi answers a dialog itself when its time is up.
-      if (typeof timeout === 'number' && timeout > 0) setTimeout(() => opened.ui.delete(`dialog ${id}`), timeout).unref();
-    }
-  }
-  /** `status` is pi-optchat's role as JSON, or nothing once its Pi has no profile open. All the app needs of it is whether a
-   * connected window's conversation is handed off, where the one it is in began (`after`, which pi-optchat says once a
-   * conversation goes on in a session that has one handed off: as your next message arrives, and before the run), and that
-   * conversation's id in the main chat (`id`). Which Pi owns the profile and which is a window on it is the app's own doing.
-   * The cut and the id outlive the Pi that said them, since the page still shows that Pi's messages, and the main chat its
-   * conversation; a Pi started later says none, and all it says is later than the cut there was. */
-  private role(opened: Opened, status: unknown) {
-    const { state } = opened, { completed = false, after = state.since, id: agent = state.agent } = role(status) ?? {};
-    if ((state.completed ?? false) === completed && state.since === after && state.agent === agent) return;
-    if (completed) state.completed = true; else delete state.completed;
-    if (after !== undefined) state.since = after;
-    if (agent !== state.agent) {
-      state.agent = agent;
-      delete opened.initialTitle; delete opened.generation;
-      delete state.title; delete state.titling;
-    }
-    this.changed(opened);
+    if (change.changed) this.changed(opened);
+    if (settled === 'stopped' || settled === 'failed') opened.followUps.pause(settled === 'stopped' ? 'Stopped.' : 'The last run failed.', true);
+    else if (settled === 'success') this.flush(opened);
   }
 }

@@ -7,7 +7,7 @@ import { working } from '../src/agent.ts';
 import { connect } from '../src/client.ts';
 import type { Agent, PiRecord, Push, Result, Setup } from '../src/protocol.ts';
 import { startServer } from '../src/server/server.ts';
-import { PROMPT } from '../src/server/windows.ts';
+import { PROMPT } from '../src/server/window-host.ts';
 import { transcript } from '../src/ui/agents.ts';
 import { cite, citing } from '../src/ui/cite.ts';
 import { apply, chat, idle, isMessage, isObject, logged, parts, words, type Live, type Part } from '../src/ui/transcript.ts';

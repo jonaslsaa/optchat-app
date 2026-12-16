@@ -1,0 +1,176 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import type { Duplex } from 'node:stream';
+import { helper, sshArgs, type Target } from './bootstrap.ts';
+import { Mux, VERSION, type Control } from './mux.ts';
+import type { Probe } from './probe.ts';
+
+type State = { status: 'disconnected' | 'connecting' } | { status: 'online'; boot: string }
+  | { status: 'offline'; reason: string; retry: boolean };
+interface Options {
+  launch?: (args: string[]) => ChildProcessWithoutNullStreams;
+  changed?: (state: State) => void;
+  idleMs?: number;
+  heartbeatMs?: number;
+  timeoutMs?: number;
+  backoffMs?: number;
+}
+
+// A slow earlier ssh must not take the wire back after its replacement has reached the daemon.
+let generation = 0;
+const attention = /permission denied|host key verification failed|remote host identification has changed|too many authentication failures|needs Node\.js|node: (?:command )?not found/i;
+
+/** One connection per machine. Losing a connection rejects its outstanding calls; only a caller knows which are safe to
+ * repeat. Reconnect in the background after a drop, not after intentional sleep, failed authentication or replacement. */
+export class Transport {
+  private readonly target: Target;
+  private readonly home: string;
+  private readonly options: Options;
+  private current?: Connection;
+  private retries = 0;
+  private retry?: NodeJS.Timeout;
+  private state: State = { status: 'disconnected' };
+
+  constructor(target: Target, homeId: string, options: Options = {}) {
+    this.target = target;
+    this.home = homeId;
+    this.options = options;
+  }
+  get status() { return this.state; }
+  private change(state: State) {
+    this.state = state;
+    this.options.changed?.(state);
+  }
+
+  connect() {
+    if (this.current) return this.current.ready.promise;
+    clearTimeout(this.retry);
+    const link = this.current = new Connection(this.options);
+    void link.start(this.target, this.home, boot => {
+      this.retries = 0;
+      this.change({ status: 'online', boot });
+    }, (reason, retry) => {
+      if (this.current !== link) return;
+      this.current = undefined;
+      if (!reason) { this.change({ status: 'disconnected' }); return; }
+      if (retry) {
+        const delay = Math.min(60_000, (this.options.backoffMs ?? 1000) * 2 ** this.retries++);
+        this.retry = setTimeout(() => void this.connect().catch(() => {}), delay);
+      }
+      this.change({ status: 'offline', reason, retry });
+    }).catch(error => link.close(String(error), false));
+    this.change({ status: 'connecting' });
+    return link.ready.promise;
+  }
+
+  disconnect() {
+    clearTimeout(this.retry);
+    this.retries = 0;
+    if (this.current) this.current.close();
+    else this.change({ status: 'disconnected' });
+  }
+}
+
+/** Scoped to a specific SSH process. Old streams never become live on a replacement connection. */
+class Connection {
+  readonly ready = Promise.withResolvers<Connection>();
+  private readonly options: Options;
+  private pi?: string;
+  private ssh?: ChildProcessWithoutNullStreams;
+  private mux?: Mux;
+  private done?: (reason: string | undefined, retry: boolean) => void;
+  private timeout?: NodeJS.Timeout;
+  private heartbeat?: NodeJS.Timeout;
+  private idle?: NodeJS.Timeout;
+  private busy = 0;
+  private next = 0;
+  private readonly pending = new Map<number, PromiseWithResolvers<unknown>>();
+
+  constructor(options: Options) { this.options = options; }
+
+  async start(target: Target, home: string, online: (boot: string) => void, done: NonNullable<Connection['done']>) {
+    this.done = done;
+    this.pi = target.pi;
+    const body = await helper();
+    if (!this.done) return;
+    const marker = `OPTCHAT-${randomUUID()}`, args = sshArgs(target, body, marker);
+    const ssh = this.ssh = this.options.launch?.(args) ?? spawn('ssh', args);
+    const gen = generation = Math.max(Date.now(), generation + 1);
+    let stderr = '', connected = false;
+    ssh.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
+    ssh.once('error', error => this.close(error.message, false));
+    // Wait for close (all stderr seen) rather than letting a broken pipe hide the SSH diagnosis.
+    ssh.stdin.on('error', () => ssh.kill());
+    ssh.once('close', code => this.close(stderr.trim() || `SSH disconnected (${code})`, !attention.test(stderr)));
+    this.timeout = setTimeout(() => this.close('SSH handshake timed out'), this.options.timeoutMs ?? 20_000);
+    const mux = this.mux = new Mux(ssh.stdout, ssh.stdin, frame => {
+      if (frame.type === 'superseded') return this.close('Superseded by a newer connection', false);
+      if (connected && frame.type === 'res') return this.response(frame);
+      if (connected || frame.type !== 'welcome' || frame.v !== VERSION || frame.gen !== gen) return this.close('Incompatible remote helper', false);
+      connected = true;
+      clearTimeout(this.timeout);
+      this.tick();
+      this.sleep();
+      this.ready.resolve(this);
+      online(frame.boot);
+    }, error => this.close(error.message, false), line => {
+      if (line === marker + ' upload') ssh.stdin.write(body);
+      if (line !== marker + ' ready') return false;
+      mux.send({ type: 'hello', v: VERSION, home, gen });
+      return true;
+    });
+  }
+
+  private tick() {
+    this.heartbeat = setTimeout(() => {
+      this.timeout = setTimeout(() => this.close('Remote heartbeat timed out'), this.options.timeoutMs ?? 15_000);
+      this.request('ping').then(() => { clearTimeout(this.timeout); if (this.done) this.tick(); }, () => this.close('Remote heartbeat failed'));
+    }, this.options.heartbeatMs ?? 15_000);
+  }
+
+  /** Busy links, running windows and transfers hold the connection awake. Dormant channels and heartbeats don't. */
+  hold() {
+    clearTimeout(this.idle);
+    this.busy++;
+    return () => { if (!--this.busy) this.sleep(); };
+  }
+  private sleep() {
+    if (this.done) this.idle = setTimeout(() => this.close(), this.options.idleMs ?? 120_000);
+  }
+
+  private request(op: 'ping' | 'probe') {
+    if (!this.done) return Promise.reject(new Error('SSH disconnected'));
+    const id = ++this.next, call = Promise.withResolvers<unknown>();
+    this.pending.set(id, call);
+    this.mux!.send({ type: 'req', id, op, pi: op === 'probe' ? this.pi : undefined });
+    return call.promise;
+  }
+  private response({ id, value, error }: Extract<Control, { type: 'res' }>) {
+    const call = this.pending.get(id);
+    this.pending.delete(id);
+    if (error) call?.reject(new Error(error)); else call?.resolve(value);
+  }
+  ping() { return this.request('ping').finally(this.hold()); }
+  probe() { return this.request('probe').finally(this.hold()) as Promise<Probe>; }
+  open(stream: Duplex, kind: 'echo') {
+    if (!this.done) throw new Error('SSH disconnected');
+    this.mux!.open(stream, kind);
+  }
+
+  close(reason?: string, retry = true) {
+    const done = this.done;
+    if (!done) return;
+    this.done = undefined;
+    clearTimeout(this.heartbeat);
+    clearTimeout(this.timeout);
+    clearTimeout(this.idle);
+    this.mux?.close();
+    this.ssh?.stdin.destroy();
+    this.ssh?.kill();
+    const error = new Error(reason ?? 'SSH disconnected');
+    this.ready.reject(error);
+    for (const call of this.pending.values()) call.reject(error);
+    this.pending.clear();
+    done(reason, retry);
+  }
+}

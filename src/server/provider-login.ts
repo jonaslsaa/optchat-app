@@ -71,7 +71,7 @@ export class ProviderLogin {
     if (!provider) return { status: 'terminal' as const, command };
     let temp: string | undefined, pi: Pi | undefined;
     const finish = this.ended.resolve;
-    let late = setTimeout(() => finish('timeout'), 30_000);
+    let late: NodeJS.Timeout | undefined = setTimeout(() => finish('timeout'), 30_000);
     try {
       const source = extension(provider, remote), flags = ['--no-session', '--offline', '-ne', '-e'];
       let launch: Launch;
@@ -87,7 +87,8 @@ export class ProviderLogin {
         launch = { command: target.command, args: [...target.args, ...flags, file] };
       }
       pi = new Pi({ ...launch, cwd, env: process.env }, record => {
-        if (record.type !== 'extension_ui_request') return;
+        // A Pi still starting can emit its first challenge after cancellation, while stop drains stdout.
+        if (!late || record.type !== 'extension_ui_request') return;
         const { method, message, id } = record;
         if (method === 'notify' && message === 'signed-in') return finish('done');
         if (method === 'notify' && (message === 'failed' || message === 'timeout')) return finish(message);
@@ -111,6 +112,7 @@ export class ProviderLogin {
     } catch { return { status: 'failed' as const, command }; }
     finally {
       clearTimeout(late);
+      late = undefined;
       await pi?.stop(1000);
       if (temp) rmSync(temp, { recursive: true, force: true });
     }

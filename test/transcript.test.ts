@@ -274,7 +274,7 @@ test('a tool call is said in words: what it did or is doing, and to what', () =>
   assert.deepEqual(act(call('spawn', { tasks: [{ title: 'Why it flakes', task: 'Look.' }] }, 'Started: 1a2b3c4d.'), false), { verb: 'Started an agent:', subject: 'Why it flakes', detail: [{ text: 'Why it flakes\nLook.' }] });
   assert.partialDeepStrictEqual(act(call('spawn', { tasks: [{ title: 'One', task: '…' }, { title: 'Two', task: '…' }] }), true), { verb: 'Starting 2 agents:', subject: 'One, Two' });
   // OptChat's own tools are said in words too. A tool the app does not know goes by its name.
-  assert.deepEqual(act(call('zoom', { n: 4, id: 128 }, '…'), false), { verb: 'Looked back', subject: 'in memory', detail: [], hint: '128+4' });
+  assert.deepEqual(act(call('zoom', { n: 4, id: 128 }, '…'), false), { verb: 'Looked back', subject: 'in memory', detail: [], hint: '128+4', lookup: { source: 'Messages #128–131', page: [] } });
   assert.deepEqual(act(call('tell', { message: 'Stop there.', id: '1a2b3c4d' }, 'Sent.'), false), { verb: 'Told', subject: 'an agent', detail: [{ text: 'Stop there.' }], hint: '1a2b3c4d' });
   assert.deepEqual(act(call('fetch', { url: 'https://pi.dev' }, '…'), false), { verb: 'fetch', subject: 'https://pi.dev', detail: [] });
 });
@@ -286,7 +286,7 @@ test('a look back is said by how far it went, and an agent by its name, with wha
   const names = (spans: Record<string, [from: string, to: string]>, logged = true): Names => ({ logged, now, run: id => ({ ce3d516d: 'How T3 Code reconnects', 12345678: 'Numbered' })[id], span: ({ id, n }) => { const [from, to] = spans[`${id}+${n}`] ?? []; return from ? { from, to } : undefined; } });
   // A few messages back in the main chat, counted from the call; further back, or where the chat is not the log, by the time.
   const near = names({ '100+1': [local(9, 13, 58), local(9, 13, 58)], '90+2': [local(9, 13, 40), local(9, 13, 41)] });
-  assert.deepEqual(act(zoom(108, { id: 100 }), false, near), { verb: 'Looked back', subject: '8 messages', detail: [], hint: '100+1' });
+  assert.deepEqual(act(zoom(108, { id: 100 }), false, near), { verb: 'Looked back', subject: '8 messages', detail: [], hint: '100+1', lookup: { source: 'Message #100', page: [] } });
   assert.equal(act(zoom(101, { id: '100' }), true, near).subject, '1 message');
   assert.equal(act(zoom(120, { id: 90, n: 2 }), false, near).subject, '19 minutes');
   assert.equal(act(zoom(108, { id: 100 }), false, { ...near, logged: false }).subject, '2 minutes');
@@ -299,11 +299,19 @@ test('a look back is said by how far it went, and an agent by its name, with wha
   // A stretch over days is the days, whenever the call was.
   assert.equal(lookedBack({ from: local(2, 9), to: local(4, 18) }, Date.parse(local(4, 18, 5)), now, 'en-US'), 'to Dec 2\u2009–\u20094');
   // Not looked up yet, or not in the memory: said without it, the number in the hint.
-  assert.deepEqual(act(zoom(500, { id: 7, n: 8 }, true), true, days), { verb: 'Looking back', subject: 'in memory', detail: [], hint: '7+8' });
+  assert.deepEqual(act(zoom(500, { id: 7, n: 8 }, true), true, days), { verb: 'Looking back', subject: 'in memory', detail: [], hint: '7+8', lookup: { source: 'Messages #7–14', page: [] } });
   // A subagent's chat by the agent's name: eight digits are a run's id, as pi-optchat reads them.
-  assert.deepEqual(act(zoom(500, { id: 'ce3d516d' }), false, days), { verb: 'Looked at agent', subject: '“How T3 Code reconnects”', detail: [], hint: 'ce3d516d' });
-  assert.deepEqual(act(zoom(500, { id: '12345678' }, true), true, days), { verb: 'Looking at agent', subject: '“Numbered”', detail: [], hint: '12345678' });
-  assert.deepEqual(act(zoom(500, { id: '0badf00d' }), false, days), { verb: 'Looked at', subject: 'an agent\'s chat', detail: [], hint: '0badf00d' });
+  assert.deepEqual(act(zoom(500, { id: 'ce3d516d' }), false, days), { verb: 'Looked at agent', subject: '“How T3 Code reconnects”', detail: [], hint: 'ce3d516d', lookup: { source: 'Agent ce3d516d', page: [] } });
+  assert.deepEqual(act(zoom(500, { id: '12345678' }, true), true, days), { verb: 'Looking at agent', subject: '“Numbered”', detail: [], hint: '12345678', lookup: { source: 'Agent 12345678', page: [] } });
+  assert.deepEqual(act(zoom(500, { id: '0badf00d' }), false, days), { verb: 'Looked at', subject: 'an agent\'s chat', detail: [], hint: '0badf00d', lookup: { source: 'Agent 0badf00d', page: [] } });
+  // Paging is a request, not a claim about the length of the result.
+  assert.partialDeepStrictEqual(act(zoom(108, { id: 100, n: 1, limit: 25000, offset: 0 }), false, near), {
+    detail: [], lookup: { source: 'Message #100', page: [`Up to ${(25000).toLocaleString()} characters`] },
+  });
+  assert.partialDeepStrictEqual(act(zoom(108, { id: 'ce3d516d', n: 1, offset: 80, limit: 1 }), false), {
+    detail: [], lookup: { source: 'Agent ce3d516d', page: ['From character 81', 'Up to 1 character'] },
+  });
+  assert.match(act(zoom(108, { id: 100, offset: -1 }), false).detail[0].text, /"offset": -1/);
   // An agent told by its id alone, wherever the id is among the arguments, and none while the call streams in without it.
   const tell = (args: Record<string, unknown>) => act({ ...zoom(500, args, true), name: 'tell' }, true, days);
   assert.deepEqual(tell({ message: 'Go on.', id: 'ce3d516d' }), { verb: 'Telling', subject: '“How T3 Code reconnects”', detail: [{ text: 'Go on.' }], hint: 'ce3d516d' });

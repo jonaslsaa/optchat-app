@@ -514,6 +514,7 @@ async function pictures(browser: Browser, control: Client) {
     const page = await open(['recalled'], { height: 1200, dark: dark || allDark }), suffix = dark ? '-dark' : '';
     await page.getByText('Green on Windows').waitFor();
     await page.getByRole('button', { name: /Worked for/ }).last().click();
+    await page.getByText('3 messages', { exact: true }).click();
     await page.getByText('Told', { exact: true }).click();
     await page.getByText('Use the ten-second grace on Windows').waitFor();
     await page.getByText('Green on Windows').scrollIntoViewIfNeeded();

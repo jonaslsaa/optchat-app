@@ -327,7 +327,7 @@ export function recalled(directory: string, end: number) {
   turn([
     ['user', 'Where did we leave the Windows shutdown fix? And did the reconnect agent find anything we missed?'],
     ['talk', 'I\'ll look back at what we said, then check on the agents.'],
-    zoom(near), ['echo', 'zoom: talk: One WebSocket carrying JSON…'],
+    ['tool', `zoom ${JSON.stringify({ id: near, n: 1, offset: 0, limit: 25000 })}`], ['echo', `zoom: ${near}+1|talk: One WebSocket carrying JSON…`],
     zoom(today), ['echo', 'zoom: user: The shutdown test fails on Windows…'],
     zoom(yesterday), ['echo', 'zoom: user: Spawn someone to check how T3 Code handles reconnects…'],
     zoom(threeDays), ['echo', 'zoom: user: run the whole test suite…'],

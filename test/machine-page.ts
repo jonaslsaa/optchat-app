@@ -1,5 +1,5 @@
 import type { Page } from 'playwright-core';
-import type { MachineCheck, Result, Setup } from '../src/protocol.ts';
+import type { MachineCheck, PiPackage, Result, Setup } from '../src/protocol.ts';
 import { missingLogin } from '../src/server/setup.ts';
 import { machineLogin } from '../src/server/remote/onboarding.ts';
 
@@ -7,6 +7,10 @@ import { machineLogin } from '../src/server/remote/onboarding.ts';
  * an install offer, a login and finally a machine a profile may use. Never start SSH in browser tests. */
 export async function machinePage(page: Page, manual = false) {
   let deleted = false;
+  const pkg = (name: string, version: string): PiPackage => ({ name, version, kind: 'npm', source: `npm:${name}`, identity: `npm:${name}`, required: name === 'pi-optchat', installed: true, pinned: false, filtered: false });
+  const remote = [pkg('pi-optchat', '0.14.1')];
+  const local = [...remote, pkg('pi-web-access', '0.48.0'), pkg('@penumbral-labs/pi-copy-code', '0.4.0'),
+    { ...pkg('pi-copy-button', '0.1.1'), kind: 'folder' as const, source: undefined }, { ...pkg('pi-quiet-tool-calls', '0.3.0'), filtered: true }];
   const fixture: { calls: { method: string; params: unknown }[]; check: MachineCheck; setup?: Setup; deleteError?: string } = {
     calls: [],
     check: { status: 'install', plan: 'install-lab', message: 'Install Node.js 24 in ~/.optchat-remote, plus Pi and pi-optchat if missing. Pi uses this SSH account’s settings.' },
@@ -23,13 +27,19 @@ export async function machinePage(page: Page, manual = false) {
     const server = socket.connectToServer();
     socket.onMessage(data => {
       const { id, method, params } = JSON.parse(String(data));
-      const send = (result: Result<'checkMachine' | 'machineMemory' | 'signInMachine'>) => socket.send(JSON.stringify({ id, result }));
+      const send = (result: Result<'checkMachine' | 'machineMemory' | 'signInMachine' | 'packages'>) => socket.send(JSON.stringify({ id, result }));
       if (method === 'setup' && fixture.setup) {
         if (params.fresh) fixture.calls.push({ method, params });
         return socket.send(JSON.stringify({ id, result: fixture.setup }));
       }
       if (method.endsWith('Machine') || method.endsWith('Memory')) fixture.calls.push({ method, params });
       switch (method) {
+        case 'packages': {
+          fixture.calls.push({ method, params });
+          const added = local.find(pkg => pkg.source && pkg.source === params.change?.source);
+          if (params.machine && added) remote.push(added);
+          return send({ packages: params.machine ? remote : local });
+        }
         case 'checkMachine': return send(fixture.check);
         case 'installMachine': return send({ status: 'login', message: 'Sign in on lab.', command: 'ssh -t lab pi', terminal: true });
         case 'signInMachine': return send({});

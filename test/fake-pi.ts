@@ -81,6 +81,11 @@ if (verb === 'auth' && source === 'check') {
   console.log(JSON.stringify(ready ? { status: 'ready', provider, authType: 'oauth' } : { status: 'not_ready', provider, reason: 'credentials_not_configured' }));
   process.exit(ready ? 0 : 1);
 }
+if (verb === 'remove' && kept) {
+  delete installed.packages[source];
+  writeFileSync(kept, JSON.stringify(installed));
+  process.exit(0);
+}
 if ((verb === 'install' || verb === 'update') && folder && kept) {
   await new Promise(resolve => setTimeout(resolve, installed.slow ?? 0));
   if (source === 'self' && installed.stuck) { console.error('error: pi cannot self-update this installation.'); process.exit(1); }

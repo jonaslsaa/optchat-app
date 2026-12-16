@@ -1,3 +1,4 @@
+import type { PackageChange } from '../../protocol.ts';
 import type { Check } from './probe.ts';
 import type { Duplex, Readable, Writable } from 'node:stream';
 import type { FileChannel } from './files.ts';
@@ -8,7 +9,8 @@ export const VERSION = 14;
 export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
 export type ReplicaChannel = { kind: 'replica'; key: string } & ({ action: 'delete' } | { action: 'sync'; generation: string; used: boolean });
 export type WorkerChannel = { kind: 'worker'; key: string };
-export type Request = { op: 'ping' | 'probe'; pi?: string } | { op: 'worker'; worker: WorkerSpec } | { op: 'check'; check: Check };
+export type Request = { op: 'ping' | 'probe'; pi?: string } | { op: 'worker'; worker: WorkerSpec } | { op: 'check'; check: Check }
+  | { op: 'packages'; pi?: string; change?: PackageChange };
 export type Control =
   | { type: 'hello'; v: number; home: string; gen: number }
   | { type: 'welcome'; v: number; boot: string; gen: number }

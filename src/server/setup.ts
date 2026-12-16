@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type Params, type Result, type Setup as State } from '../protocol.ts';
+import { packages } from './packages.ts';
 import { catalog } from './models.ts';
 import { older } from './versions.ts';
 import { killTree } from './pi.ts';
@@ -190,6 +191,12 @@ export class Setup {
     if (!found) { ({ found } = await this.look(true)); void this.push(); }
     if (!found) throw new Error('Pi is not installed. Open the settings to install it.');
     return found;
+  }
+  async packages(change: Params<'packages'>['change']) {
+    if (this.busy) throw new Error('An install is already running.');
+    if (change) this.busy = true;
+    try { return await packages(await this.launch(), this.options.cwd, change); }
+    finally { if (change) this.busy = false; }
   }
   /** The versions of Pi and pi-optchat a Pi started now runs: Pi's as last checked, which an install here checks again. */
   async versions() {

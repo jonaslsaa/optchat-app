@@ -99,3 +99,9 @@ Only one Pi owns a profile. When a Pi outside the app holds it (one in a termina
 - **Open a connected window** is the explicit way in: a connected window joins the Pi in the terminal, as it would join the app's own.
 - **Check again** opens the window again, which is what looks; so does coming back to the page. Once the terminal's Pi has closed, the chat is the app's, and what that Pi wrote is read from disk.
 - A connected window of the app that was using the terminal's Pi is left without an owner when that Pi closes, as any connected window is (pi-optchat hands its work over when an owner next opens the profile). The app's main window becomes that owner on its first message.
+
+## Packages
+
+Settings → Packages lists the user packages of the selected Pi, not the resources active in a particular project. `packages` runs `pi list --no-approve` on that machine. Pi prints the source and, for an installed package, its folder. The server or SSH helper reads the version there. It never forwards installer output, local paths or credentials to the page.
+
+Changes use Pi’s own `install`, `update` and `remove` commands, with the source as one argument, followed by a fresh list. Setup still owns pi-optchat. Folders and unrecognized sources are read-only, and pinned sources have no Update. The suggestions for another machine exclude filtered packages (installing a source alone would enable more than you chose) and packages that machine already has. Install all confirms the sources together, fetches each on the destination in order and stops on the first failure. There is no background synchronization or automatic restart of running Pis.

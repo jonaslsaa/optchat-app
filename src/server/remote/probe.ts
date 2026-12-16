@@ -13,17 +13,21 @@ async function ask(command: string, args: string[]) {
   } catch { return undefined; }
 }
 
-/** As in Setup, ask Pi where it loads its packages from. A global npm install isn't necessarily in this Pi. */
-export async function packages(piPath?: string) {
+export function piCommand(piPath?: string) {
   const command = piPath?.replace(/^~\//, homedir() + '/') ?? 'pi';
   const candidates = command.includes('/') ? [resolve(command)] : (process.env.PATH ?? '').split(':').filter(isAbsolute).map(dir => join(dir, command));
-  const path = candidates.find(path => {
+  return candidates.find(path => {
     try {
       if (!statSync(path).isFile()) return false;
       accessSync(path, constants.X_OK);
       return true;
     } catch { return false; }
   });
+}
+
+/** As in Setup, ask Pi where it loads its packages from. A global npm install isn't necessarily in this Pi. */
+export async function packages(piPath?: string) {
+  const path = piCommand(piPath);
   if (!path) return {};
   const [version, list] = await Promise.all([ask(path, ['--version']), ask(path, ['list', '--no-approve'])]);
   const pi = { path, version };

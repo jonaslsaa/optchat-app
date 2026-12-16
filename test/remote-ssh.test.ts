@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { Duplex, duplexPair, PassThrough } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -459,4 +460,42 @@ test('connecting prunes stale helper versions and orphaned upload temp files wit
   assert.equal(existsSync(liveTemp), true);
   assert.equal(existsSync(staleTemp), false);
   assert.equal(existsSync(unrelated), true);
+});
+
+test('package commands reach the configured remote Pi without sharing a project, local paths or installer output', async t => {
+  const { bin, plugin, machine, attempts } = account(t);
+  writeFileSync(join(bin, 'pi'), `#!/usr/bin/env node
+const fs = require('node:fs'), [verb, source, scope] = process.argv.slice(2);
+if (verb === 'list' && source === '--no-approve') {
+  console.log('User packages:');
+  console.log('  ../checkout (filtered)'); console.log('    ${plugin}');
+  if (fs.existsSync('added')) { console.log('  ' + fs.readFileSync('added')); console.log('    ${bin}'); }
+  console.log('Project packages:'); console.log('  npm:project');
+} else if (verb === 'install' && scope === '--no-approve') fs.writeFileSync('added', source);
+else { console.error('private output'); process.exit(1); }`);
+  const link = await machine().connect(), source = 'https://github.com/example/tools';
+  const { packages } = await link.packages({ action: 'install', source });
+  assert.deepEqual(packages.map(p => [p.name, p.filtered, p.source]), [['pi-optchat', true, undefined], ['tools', false, source]]);
+  assert.doesNotMatch(JSON.stringify(packages), /checkout|optchat-app-test/);
+  await assert.rejects(link.packages({ action: 'update', source }), { message: 'pi update failed. Check Pi and the package source on this machine, then refresh.' });
+  assert.equal(await link.ping(), 'pong');
+  assert.equal(attempts.length, 1);
+});
+
+test('a helper from before Packages keeps its sessions and still answers other requests', async t => {
+  const { root, machine } = account(t);
+  mkdirSync(root);
+  const old = createServer(socket => {
+    createInterface({ input: socket }).on('line', line => {
+      const { type, gen, id, op } = JSON.parse(line);
+      const response = type === 'hello' ? { type: 'welcome', v: 14, gen, boot: 'original' }
+        : { type: 'res', id, ...op === 'ping' ? { value: 'pong' } : { error: 'Unknown operation' } };
+      socket.write(JSON.stringify(response) + '\n');
+    });
+  }).listen(join(root, 'daemon-v14.sock'));
+  t.after(() => { old.close(); });
+  await once(old, 'listening');
+  const link = await machine().connect();
+  await assert.rejects(link.packages(), /older OptChat helper/);
+  assert.equal(await link.ping(), 'pong');
 });

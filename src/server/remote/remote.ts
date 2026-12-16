@@ -101,16 +101,27 @@ export class Remote {
     const destination = this.destinations.get(machine);
     return !destination?.machine.profiles.includes(profile) || destination.ssh.status.status === 'offline';
   }
-  /** A check never grants a profile access. For a machine without profiles, connect only for this check. */
-  async check(machine: Machine, terminal: boolean, plan?: string) {
+  /** Setup and user packages belong to the account. Neither grants a profile access. */
+  private async account<T>(machine: Machine, use: (ssh: Transport, active: boolean) => Promise<T>) {
     const { id } = machine;
-    if (this.checking.has(id)) throw new Error('Already checking this machine.');
+    if (this.checking.has(id)) throw new Error('A check or package operation is already running on this machine.');
     this.checking.add(id);
     const active = this.destinations.get(id)?.ssh;
     const ssh = active ?? new Transport(machine, `check:${id}`, this.options.transport);
     const stop = () => ssh.disconnect();
     this.closing.signal.addEventListener('abort', stop);
-    try {
+    try { return await use(ssh, !!active); }
+    finally {
+      this.checking.delete(id);
+      this.closing.signal.removeEventListener('abort', stop);
+      if (!active) stop();
+    }
+  }
+  packages(machine: Machine, change: Params<'packages'>['change']) {
+    return this.account(machine, async ssh => (await ssh.connect()).packages(change));
+  }
+  check(machine: Machine, terminal: boolean, plan?: string) {
+    return this.account(machine, async (ssh, active) => {
       const result = await checkMachine(machine, ssh, terminal, this.closing.signal, plan, this.options.transport?.launch);
       if (active && result.status === 'ready') {
         for (const catalog of this.catalogs.values()) catalog.checked(ssh);
@@ -118,11 +129,7 @@ export class Remote {
         ssh.wakeWindows();
       }
       return result;
-    } finally {
-      this.checking.delete(id);
-      this.closing.signal.removeEventListener('abort', stop);
-      if (!active) stop();
-    }
+    });
   }
   /** A window can be the first use of this worker. Only Home can confirm it has received the seed. */
   async ready(profile: string, machine: string) {

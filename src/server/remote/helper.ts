@@ -4,15 +4,17 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, closeSync, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readSync, rmSync, writeSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
+import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
+import { packages } from '../packages.ts';
 import { serveFiles } from './files.ts';
 import { Mux, VERSION, type Control } from './mux.ts';
 import { replicaChannel } from './replica-store.ts';
 import { agentStream } from './agent.ts';
 import { Workers } from './workers.ts';
-import { check, probe } from './probe.ts';
+import { check, piCommand, probe } from './probe.ts';
 
 const file = process.argv[1] ?? '', root = dirname(file), socket = join(root, `daemon-v${VERSION}.sock`), logPath = join(root, 'daemon.log');
 const configuredLog = Number(process.env.OPTCHAT_DAEMON_LOG_MAX_BYTES);
@@ -95,6 +97,14 @@ async function bind(server: Server) {
   }
 }
 
+async function accountPackages({ pi, change }: Extract<Control, { op: 'packages' }>) {
+  const command = piCommand(pi);
+  if (!command) throw new Error('Pi not found. Check this machine in Settings → Machines.');
+  const result = await packages({ command, args: [] }, homedir(), change);
+  if (Buffer.byteLength(JSON.stringify(result)) > 120 * 1024) throw new Error('Too many packages to display. Run pi list on this machine.');
+  return result;
+}
+
 /** The daemon, not the disposable bridge, owns process lifetimes. A reconnect replaces just its Home's stream. */
 async function daemon() {
   // Keep PATH's Pi first. A later managed install must be visible here, in workers and windows alike,
@@ -158,6 +168,7 @@ async function daemon() {
           if (op === 'ping') mux.send({ type: 'res', id, value: 'pong' });
           else {
             const result = op === 'check' ? check(frame.check)
+              : op === 'packages' ? accountPackages(frame)
               : op === 'worker' ? workers.ensure(frame.worker)
               : op === 'probe' ? probe(frame.pi) : Promise.reject(new Error('Unknown operation'));
             void result.then(value => mux.send({ type: 'res', id, value }),

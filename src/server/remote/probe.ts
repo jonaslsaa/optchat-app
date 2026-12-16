@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { accessSync, constants, readFileSync } from 'node:fs';
+import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { hostname, homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
@@ -15,12 +15,17 @@ async function ask(command: string, args: string[]) {
 /** As in Setup, ask Pi where it loads its packages from. A global npm install isn't necessarily in this Pi. */
 async function packages(piPath?: string) {
   const path = (piPath ? [piPath] : (process.env.PATH ?? '').split(':').filter(isAbsolute).map(dir => join(dir, 'pi'))).find(path => {
-    try { accessSync(path, constants.X_OK); return true; } catch { return false; }
+    try {
+      if (!statSync(path).isFile()) return false;
+      accessSync(path, constants.X_OK);
+      return true;
+    } catch { return false; }
   });
   if (!path) return {};
   const [version, list] = await Promise.all([ask(path, ['--version']), ask(path, ['list', '--no-approve'])]);
   const pi = { path, version };
-  for (const folder of list?.split('\n').map(s => s.trim()).filter(isAbsolute) ?? []) {
+  if (!version || list === undefined) return { pi: { ...pi, error: !version ? 'Pi did not report its version.' : 'Pi did not list its packages.' } };
+  for (const folder of list.split('\n').map(s => s.trim()).filter(isAbsolute)) {
     try {
       const pkg: { name?: unknown; version?: unknown } = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
       if (pkg.name === 'pi-optchat' && typeof pkg.version === 'string') return { pi, optchat: { path: folder, version: pkg.version } };

@@ -18,7 +18,7 @@ interface Options {
 
 // A slow earlier ssh must not take the wire back after its replacement has reached the daemon.
 let generation = 0;
-const attention = /permission denied|host key verification failed|remote host identification has changed|too many authentication failures|needs Node\.js|node: (?:command )?not found/i;
+const attention = /permission denied|host key verification failed|remote host identification has changed|too many authentication failures|needs Node\.js|node: not found|command not found|unknown command|home path is too long/i;
 
 /** One connection per machine. Losing a connection rejects its outstanding calls; only a caller knows which are safe to
  * repeat. Reconnect in the background after a drop, not after intentional sleep, failed authentication or replacement. */
@@ -54,11 +54,11 @@ export class Transport {
       this.current = undefined;
       if (!reason) { this.change({ status: 'disconnected' }); return; }
       if (retry) {
-        const delay = Math.min(60_000, (this.options.backoffMs ?? 1000) * 2 ** this.retries++);
+        const delay = Math.min(60_000, (this.options.backoffMs ?? 1000) * 2 ** Math.min(this.retries++, 20));
         this.retry = setTimeout(() => void this.connect().catch(() => {}), delay);
       }
       this.change({ status: 'offline', reason, retry });
-    }).catch(error => link.close(String(error), false));
+    }).catch(error => link.close(error instanceof Error ? error.message : String(error), false));
     this.change({ status: 'connecting' });
     return link.ready.promise;
   }
@@ -101,9 +101,10 @@ class Connection {
     ssh.once('error', error => this.close(error.message, false));
     // Wait for close (all stderr seen) rather than letting a broken pipe hide the SSH diagnosis.
     ssh.stdin.on('error', () => ssh.kill());
-    ssh.once('close', code => this.close(stderr.trim() || `SSH disconnected (${code})`, !attention.test(stderr)));
+    ssh.once('close', code => this.close(stderr.trim() || `SSH disconnected (${code})`, code !== 127 && !attention.test(stderr)));
     this.timeout = setTimeout(() => this.close('SSH handshake timed out'), this.options.timeoutMs ?? 20_000);
     const mux = this.mux = new Mux(ssh.stdout, ssh.stdin, frame => {
+      if (frame.type === 'incompatible') return this.close(`Incompatible remote helper (protocol ${frame.version})`, false);
       if (frame.type === 'superseded') return this.close('Superseded by a newer connection', false);
       if (connected && frame.type === 'res') return this.response(frame);
       if (connected || frame.type !== 'welcome' || frame.v !== VERSION || frame.gen !== gen) return this.close('Incompatible remote helper', false);
@@ -132,7 +133,12 @@ class Connection {
   hold() {
     clearTimeout(this.idle);
     this.busy++;
-    return () => { if (!--this.busy) this.sleep(); };
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      if (!--this.busy) this.sleep();
+    };
   }
   private sleep() {
     if (this.done) this.idle = setTimeout(() => this.close(), this.options.idleMs ?? 120_000);

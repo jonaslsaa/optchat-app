@@ -4,13 +4,14 @@ export const VERSION = 1;
 export type Control =
   | { type: 'hello'; v: number; home: string; gen: number }
   | { type: 'welcome'; v: number; boot: string; gen: number }
+  | { type: 'incompatible'; version: number }
   | { type: 'superseded' }
   | { type: 'req'; id: number; op: 'ping' | 'probe'; pi?: string }
   | { type: 'res'; id: number; value?: unknown; error?: string }
   | { type: 'open'; ch: number; kind: 'echo' };
 type Frame = Control | { type: 'data'; ch: number; bytes: string } | { type: 'credit'; ch: number; n: number } | { type: 'close'; ch: number };
 
-const CHUNK = 48 * 1024, WINDOW = 2 * CHUNK, MAX_LINE = 128 * 1024;
+const CHUNK = 48 * 1024, WINDOW = 2 * CHUNK, MAX_LINE = 128 * 1024, MAX_QUEUE = 1024 * 1024;
 interface Channel { stream: Duplex; send: number; receive: number }
 
 /** One wire, many byte streams. Don't pause the wire for a slow consumer. Each direction grants two chunks initially,
@@ -19,7 +20,9 @@ interface Channel { stream: Duplex; send: number; receive: number }
 export class Mux {
   private readonly output: Writable;
   private readonly channels = new Map<number, Channel>();
-  private readonly queue: string[] = [];
+  private readonly queue: Buffer[] = [];
+  private readonly fail: (error: Error) => void;
+  private queued = 0;
   private blocked = false;
   private closed = false;
   private next = 0;
@@ -27,9 +30,11 @@ export class Mux {
   constructor(input: Readable, output: Writable, control: (frame: Control) => void, fail: (error: Error) => void,
     startup?: (line: string) => boolean) {
     this.output = output;
+    this.fail = fail;
     let rest = '';
     input.setEncoding('utf8');
     input.on('data', (chunk: string) => {
+      if (this.closed) return;
       try {
         const lines = (rest + chunk).split('\n');
         rest = lines.pop()!;
@@ -45,7 +50,11 @@ export class Mux {
     });
     output.on('drain', () => {
       this.blocked = false;
-      while (!this.blocked && this.queue.length) this.blocked = !output.write(this.queue.shift());
+      while (!this.blocked && this.queue.length) {
+        const line = this.queue.shift()!;
+        this.queued -= line.length;
+        this.blocked = !output.write(line);
+      }
       for (const [id, channel] of this.channels) this.pump(id, channel);
     });
   }
@@ -53,14 +62,21 @@ export class Mux {
   send(frame: Frame) {
     if (this.closed) return;
     const line = JSON.stringify(frame) + '\n';
-    if (this.blocked) this.queue.push(line);
-    else this.blocked = !this.output.write(line);
+    if (!this.blocked) this.blocked = !this.output.write(line);
+    else {
+      const bytes = Buffer.from(line);
+      this.queued += bytes.length;
+      if (this.queued > MAX_QUEUE) {
+        this.close();
+        this.fail(new Error('Remote control queue full'));
+      } else this.queue.push(bytes);
+    }
   }
 
   open(stream: Duplex, kind: 'echo') {
     const ch = ++this.next;
-    this.send({ type: 'open', kind, ch });
     this.attach(ch, stream);
+    this.send({ type: 'open', kind, ch });
   }
 
   attach(ch: number, stream: Duplex) {
@@ -77,8 +93,10 @@ export class Mux {
 
   private pump(ch: number, channel: Channel) {
     const { stream } = channel;
-    while (!this.blocked && channel.send && stream.readableLength && !stream.destroyed && this.channels.has(ch)) {
-      const bytes: Buffer = stream.read(Math.min(CHUNK, channel.send, stream.readableLength));
+    while (!this.blocked && !stream.destroyed && this.channels.has(ch)) {
+      // A delayed EOF notifies us with an empty readable buffer. read(0) lets Node emit end without spending credit.
+      const bytes: Buffer | null = stream.read(Math.min(CHUNK, channel.send, stream.readableLength));
+      if (!bytes) break;
       channel.send -= bytes.length;
       this.send({ type: 'data', ch, bytes: bytes.toString('base64') });
     }
@@ -90,7 +108,7 @@ export class Mux {
     if (!channel) return; // Bytes or credits already in flight when the local socket closed.
     if (frame.type === 'close') {
       this.channels.delete(ch);
-      channel.stream.end(() => channel.stream.destroy());
+      channel.stream.destroy();
     } else if (frame.type === 'credit') {
       if (!Number.isInteger(frame.n) || frame.n <= 0 || channel.send + frame.n > WINDOW) throw new Error('Invalid remote credit');
       channel.send += frame.n;

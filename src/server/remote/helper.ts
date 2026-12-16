@@ -1,16 +1,16 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, lstatSync, unlinkSync } from 'node:fs';
+import { chmodSync, closeSync, fchmodSync, lstatSync, openSync, rmSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
-import { Mux, VERSION } from './mux.ts';
+import { Mux, VERSION, type Control } from './mux.ts';
 import { probe } from './probe.ts';
 
-const file = process.argv[1], socket = join(dirname(file), 'daemon.sock');
-if (Buffer.byteLength(socket) > 103) throw new Error('The remote home path is too long for daemon.sock');
+const file = process.argv[1], root = dirname(file), socket = join(root, `daemon-v${VERSION}.sock`);
+if (Buffer.byteLength(socket) > 103) throw new Error('The remote home path is too long for the daemon socket');
 
 async function dial() {
   const client = connect(socket);
@@ -35,7 +35,7 @@ async function bind(server: Server) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === 'ENOENT') continue;
         if (code !== 'ECONNREFUSED' || !stale.isSocket()) throw error;
-        if (lstatSync(socket, { throwIfNoEntry: false })?.ino === stale.ino) unlinkSync(socket);
+        if (lstatSync(socket, { throwIfNoEntry: false })?.ino === stale.ino) rmSync(socket, { force: true });
       }
     }
   }
@@ -43,7 +43,7 @@ async function bind(server: Server) {
 
 /** The daemon, not the disposable bridge, owns process lifetimes. A reconnect replaces just its Home's stream. */
 async function daemon() {
-  const boot = randomUUID(), homes = new Map<string, { gen: number; supersede?: () => void }>();
+  const boot = randomUUID(), homes = new Map<string, { gen: number; supersede: () => void }>();
   let bridges = 0, idle: NodeJS.Timeout;
   const sleep = () => {
     if (!bridges) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
@@ -55,23 +55,28 @@ async function daemon() {
     client.setTimeout(15_000, () => client.destroy());
     client.on('error', () => client.destroy());
     client.once('close', () => {
-      const current = home && homes.get(home);
-      if (current && current.supersede === supersede) delete current.supersede;
+      if (home && homes.get(home)?.supersede === supersede) homes.delete(home);
       mux.close();
       bridges--;
       sleep();
     });
-    const supersede = () => {
+    const finish = (frame: Extract<Control, { type: 'superseded' | 'incompatible' }>) => {
       mux.close();
-      client.end('{"type":"superseded"}\n');
+      client.end(JSON.stringify(frame) + '\n');
+      // A half-open bridge may never answer our FIN. Don't keep the daemon alive for it.
+      const reap = setTimeout(() => client.destroy(), 5_000).unref();
+      client.once('close', () => clearTimeout(reap));
     };
+    const supersede = () => finish({ type: 'superseded' });
     const mux = new Mux(client, client, frame => {
       if (!home) {
-        if (frame.type !== 'hello' || frame.v !== VERSION || !frame.home || !Number.isSafeInteger(frame.gen)) throw new Error('Invalid hello');
+        if (frame.type !== 'hello') throw new Error('Expected hello');
+        if (frame.v !== VERSION) return finish({ type: 'incompatible', version: VERSION });
+        if (typeof frame.home !== 'string' || !frame.home || !Number.isSafeInteger(frame.gen) || frame.gen <= 0) throw new Error('Invalid hello');
         const old = homes.get(frame.home);
         if (old && old.gen >= frame.gen) { supersede(); return; }
         home = frame.home;
-        old?.supersede?.();
+        old?.supersede();
         homes.set(home, { gen: frame.gen, supersede });
         client.setTimeout(0);
         mux.send({ type: 'welcome', v: VERSION, boot, gen: frame.gen });
@@ -87,7 +92,10 @@ async function daemon() {
       }
     }, () => client.destroy());
   });
-  if (await bind(server)) sleep();
+  if (await bind(server)) {
+    server.on('error', error => console.error(error));
+    sleep();
+  }
 }
 
 async function bridge() {
@@ -95,7 +103,13 @@ async function bridge() {
     let client: Socket;
     try { client = await dial(); } catch (error) {
       if (attempt >= 100 || !['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-      if (!attempt) spawn(process.execPath, [file, '--daemon'], { stdio: 'ignore', detached: true }).unref();
+      if (!attempt) {
+        const log = openSync(join(root, 'daemon.log'), 'a', 0o600);
+        try {
+          fchmodSync(log, 0o600);
+          spawn(process.execPath, [file, '--daemon'], { stdio: ['ignore', 'ignore', log], detached: true }).unref();
+        } finally { closeSync(log); }
+      }
       await wait(50);
       continue;
     }

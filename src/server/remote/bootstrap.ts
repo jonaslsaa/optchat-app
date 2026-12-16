@@ -6,7 +6,8 @@ declare const __BUILT_REMOTE__: string | undefined;
 let built: Promise<Buffer> | undefined;
 export function helper() {
   return built ??= typeof __BUILT_REMOTE__ === 'string' ? Promise.resolve(Buffer.from(__BUILT_REMOTE__))
-    : import('../../../scripts/remote-helper.ts').then(async ({ buildHelper }) => Buffer.from(await buildHelper()));
+    : import('../../../scripts/remote-helper.ts').then(async ({ buildHelper }) => Buffer.from(await buildHelper()))
+      .catch(error => { built = undefined; throw error; });
 }
 
 /** Runs on the other end of SSH before its own copy of the helper is available. The sender waits for ready before
@@ -18,8 +19,9 @@ const fs = require('node:fs'), path = require('node:path');
 const [hash, size, marker] = process.argv.slice(1);
 const root = path.join(require('node:os').homedir(), '.optchat-remote');
 const file = path.join(root, 'server-' + hash + '.mjs');
+fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+fs.chmodSync(root, 0o700);
 if (!fs.existsSync(file)) {
-  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   console.log('\n' + marker + ' upload');
   const data = Buffer.alloc(Number(size));
   for (let at = 0; at < data.length;) {
@@ -32,7 +34,7 @@ if (!fs.existsSync(file)) {
   fs.writeFileSync(temp, data, { mode: 0o600 });
   fs.renameSync(temp, file);
 }
-process.env.PATH = process.env.PATH + ':' + path.dirname(process.execPath);
+process.env.PATH = [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(':');
 process.argv = [process.execPath, file, '--bridge'];
 console.log('\n' + marker + ' ready');
 import(require('node:url').pathToFileURL(file).href);
@@ -41,7 +43,9 @@ import(require('node:url').pathToFileURL(file).href);
 const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
 export function sshArgs({ host, user, port, node }: Target, body: Buffer, marker: string) {
   const hash = createHash('sha256').update(body).digest('hex');
-  const command = `exec ${quote(node ?? 'node')} -e ${quote(install)} ${hash} ${body.length} ${marker}`;
+  // A login shell such as tcsh cannot carry a multiline single-quoted argument.
+  const run = `eval(Buffer.from("${Buffer.from(install).toString('base64')}","base64").toString())`;
+  const command = `exec ${quote(node || 'node')} -e ${quote(run)} ${hash} ${body.length} ${marker}`;
   return ['-T', '-o', 'BatchMode=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-o', 'ClearAllForwardings=yes',
     '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10',
     ...user ? ['-l', user] : [], ...port ? ['-p', String(port)] : [], '--', host, command];

@@ -124,14 +124,16 @@ writeHistories(join(home, 'mac'), Date.now());
 const brought = createProfile(home, 'brought');
 createProfile(home, 'priced');
 
+/** Your SSH config is not read: the machines' tab offers the aliases of none. */
+const NO_SSH_CONFIG = join(home, 'no-ssh-config');
 let server: Awaited<ReturnType<typeof startServer>>, fresh: typeof server, browser: Browser;
 // What would have started your editor: nothing does here. The editors found are these, whatever this machine has.
 const launched: Launch[] = [], EDITORS = [['cursor', '/Applications/Cursor.app/Contents/Resources/app/bin/cursor'], ['vscode', '/usr/local/bin/code'], ['zed', '/Applications/Zed.app/Contents/MacOS/cli'], ['finder', '/usr/bin/open']] as const;
 before(async () => {
   await build({ logLevel: 'warn' });
-  server = await startServer({ home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, launcher: launch => launched.push(launch), editors: () => new Map(EDITORS) });
+  server = await startServer({ home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, sshConfig: NO_SSH_CONFIG, launcher: launch => launched.push(launch), editors: () => new Map(EDITORS) });
   // A machine with no profile yet, for the first one's name.
-  fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, pi });
+  fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, pi, sshConfig: NO_SSH_CONFIG });
   browser = await launchBrowser();
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map(context => context.close().catch(() => {})) ?? []); });
@@ -3090,10 +3092,12 @@ test('the settings are in tabs: the arrows go from one to the next, the page ope
   await page.keyboard.press('ArrowRight');
   await page.getByRole('radiogroup', { name: 'Color scheme' }).waitFor();
   await page.keyboard.press('ArrowRight');
+  await page.getByRole('button', { name: 'Add machine' }).waitFor();
+  await page.keyboard.press('ArrowRight');
   await page.getByRole('textbox', { name: 'Max active agents' }).waitFor();
   assert.equal(await theme.count(), 0);
   assert.equal(await focused(page), 'Profile');
-  assert.deepEqual(await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => (tab as HTMLElement).tabIndex)), [-1, -1, 0, -1]); // One stop for Tab.
+  assert.deepEqual(await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => (tab as HTMLElement).tabIndex)), [-1, -1, -1, 0, -1]); // One stop for Tab.
   await page.keyboard.press('End');
   const instructions = page.getByRole('textbox', { name: 'Instructions' });
   await instructions.fill('Not saved yet.');

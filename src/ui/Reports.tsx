@@ -80,12 +80,13 @@ function State({ report: { state } }: { report: Shown }) {
  * where a quote of it is followed to. The reports of one message share its place, and each says which of them it is (`index`,
  * `data-report`), so a quote of one is followed to it and not to the first. */
 function Body({ report: { agent, lead, text, state }, at, index, short = false }: { report: Shown; at: number; index?: number; short?: boolean }) {
-  const host = useContext(FilesOffline), offline = useContext(AgentsInChat).agents.find(item => item.id === agent)?.offline ?? host;
+  // The panel can show its agent’s raw report before the transcript arrives. Only a nested report names a different run.
+  const parent = useContext(InRun), host = useContext(FilesOffline), offline = useContext(AgentsInChat).agents.find(item => item.id === agent)?.offline ?? host;
   if (!lead && !text) return null;
   return (
     <div data-cite={at} data-report={index}>
       {lead && <p className={cn('text-sm leading-relaxed', text && 'mb-1', state === 'failed' ? 'text-destructive-foreground' : 'text-muted-foreground')}>{lead}</p>}
-      {text && <Clamp text={text} lines={short ? 9 : 14} short={short}><InRun value={agent}><FilesOffline value={offline}><Markdown text={text} className={cn(lead && state !== 'failed' && 'text-muted-foreground')} /></FilesOffline></InRun></Clamp>}
+      {text && <Clamp text={text} lines={short ? 9 : 14} short={short}><InRun value={agent ?? parent}><FilesOffline value={offline}><Markdown text={text} className={cn(lead && state !== 'failed' && 'text-muted-foreground')} /></FilesOffline></InRun></Clamp>}
     </div>
   );
 }

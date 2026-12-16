@@ -3393,6 +3393,25 @@ test('a reply shows a picture on this machine by its path, large on a click; one
   await page.context().close();
 });
 
+test('a remote agent’s raw report in the panel never shows a same-named picture or editor link from Home', async () => {
+  const profile = 'remote-report', id = 'ab12', title = 'Check the chart';
+  // The report arrived before the transcript: no [id · title] header on the agent’s own words.
+  writeRun(createProfile(home, profile), { id, title, machine: 'lab', state: 'completed', started: 1, ended: 2,
+    report: `See \`src/server/pi.ts\` and ![chart](${join(home, 'chart.png')})` });
+  const control = await connect(server.url);
+  await control.request('open', { profile, cwd: home });
+  control.close();
+  const page = await open(profile);
+  await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === '/file');
+  await agent(page, title).click();
+  const picture = await response;
+  assert.equal(new URL(picture.url()).searchParams.get('run'), id);
+  assert.equal(picture.status(), 404);
+  await panel(page).getByText('src/server/pi.ts', { exact: true }).waitFor();
+  assert.equal(await panel(page).getByRole('button', { name: 'src/server/pi.ts' }).count(), 0);
+});
+
 test('a picture that failed while offline reloads once on reconnect, not on every window update', async () => {
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('optchat-app', JSON.stringify({ tabs: ['pictured'], profile: 'pictured', selected: {} })));

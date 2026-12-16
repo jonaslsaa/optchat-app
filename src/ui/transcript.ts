@@ -293,7 +293,9 @@ export type Part = { key: number; items: readonly Item[] } & (
  * ("…in a Pi window of its own."): written for the agent, which it tells not to do the work itself and how to reach the window. */
 const OPENED = /^\[([\w-]+)\] User started a connected conversation in .+?\. That agent is handling this request with the user directly; don't do it yourself\. Initial message: ([\s\S]*)\n\n(?:Use tell with this agent ID|It runs in another Pi process)[^\n]*$/;
 /** How the handoff of a connected conversation begins, completed or cut off (pi-optchat's `deliverHandoff`). */
-const HANDED = 'Connected conversation ';
+const HANDED = /^Connected conversation (?:completed by user|interrupted \(([\w-]+)\))\. This describes the conversation ending, not proof that every task succeeded\.\n/;
+/** The window and any child runs pi-optchat lists after the summary. Only remove complete records at the very end. */
+const HANDOFF_SOURCES = /(?:\n\[[\w-]+\] \w+(?: · parent [\w-]+)?\n(?:Full transcript: .+|No transcript available\. Run metadata: .+|Full chat: zoom\("[\w-]+"\))(?:\nTranscript read failed: .+)?)+$/;
 
 const inReply = ({ kind }: Item) => kind === 'talk' || kind === 'tool' || kind === 'echo';
 const same = (a: Item, b: Item) => a === b || a.key === b.key && a.kind === b.kind && a.date === b.date && a.text === b.text && a.streaming === b.streaming && a.call === b.call && a.handoff === b.handoff && a.pending === b.pending;
@@ -316,7 +318,7 @@ export function parts(items: readonly Item[], previous: readonly Part[] = []): P
   // A report that does not say its agent's title is named by its number; the call that started the agent, where the chat
   // reaches back to it, has the title. A window that was opened ended with its handoff, where the chat has it.
   const titles = new Map(made.flatMap(part => part.type === 'reply' ? part.steps.flatMap(spawned) : []));
-  const handed = new Map(made.flatMap(part => part.type === 'work' ? part.reports.flatMap(({ agent, body }) => agent && body.startsWith(HANDED) ? [[agent, part.date] as const] : []) : []));
+  const handed = new Map(made.flatMap(part => part.type === 'work' ? part.reports.flatMap(({ agent, body }) => agent && HANDED.test(body) ? [[agent, part.date] as const] : []) : []));
   return made.map(part => {
     if (part.type === 'window') { const ended = handed.get(part.agent); return part.ended === ended ? part : { ...part, ended }; }
     if (part.type !== 'work' || !part.reports.some(report => report.agent && report.title === undefined && titles.has(report.agent))) return part;
@@ -399,14 +401,16 @@ export function reported(text: string): Report[] {
  * agent's report for the main agent ("Stopped by the user. They ended it on purpose, so it did not fail: do not redo…"), which
  * here is a few words (`lead`) and the agent's last message (`text`). A failed one keeps its error, without the word that it
  * failed, which `ended` says. */
-export function plainly(body: string): { ended?: 'failed' | 'stopped'; lead?: string; text: string } {
+export function plainly(body: string): { ended?: 'failed' | 'stopped'; handoff?: { interrupted?: string }; lead?: string; text: string } {
+  const handoff = HANDED.exec(body);
+  if (handoff) return { handoff: { interrupted: handoff[1] }, text: body.slice(handoff[0].length).replace(HANDOFF_SOURCES, '') };
   for (const [said, lead] of STOPPED) if (body.startsWith(said)) return { ended: 'stopped', lead, text: body.slice(said.length).replace(/^\s*Its last message before the stop:\n/, '').trim() };
   const [cut, how] = /^(?:Task (error|aborted)|Launch (failed)|(failed)|(stopped)): /.exec(body)?.filter(Boolean) ?? [];
   if (cut) return { ended: how === 'aborted' || how === 'stopped' ? 'stopped' : 'failed', lead: how === 'aborted' || how === 'stopped' ? 'Stopped.' : 'Failed.', text: body.slice(cut.length) };
   return { text: body };
 }
 /** A report as it is copied, and cited whole: the page's words for how it ended over what the agent wrote. */
-export const copied = (body: string) => { const { lead, text } = plainly(body); return [lead, text].filter(Boolean).join('\n\n'); };
+export const copied = (body: string) => { const { handoff, lead, text } = plainly(body); return [handoff?.interrupted ? 'Interrupted.' : lead, text].filter(Boolean).join('\n\n'); };
 /** Which of the reports of one message a quote is of, where it was cited whole: as it is copied, or the start of that when the
  * quote was cut (it ends in "…"). Words selected in a report are looked for on the page instead (`located` in find.ts). */
 export function quoting(reports: readonly Report[], quote: string): number[] {

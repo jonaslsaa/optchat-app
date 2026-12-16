@@ -1,4 +1,4 @@
-import { BotIcon } from 'lucide-react';
+import { BotIcon, MessageSquareIcon } from 'lucide-react';
 import { memo, useContext, useId, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { working } from '../agent.ts';
@@ -31,7 +31,7 @@ function shown(report: Report, agents: readonly Agent[], names: Names): Shown {
   const said = plainly(report.body), headline = report.body.split('\n').find(line => line.trim())?.trim().slice(0, 200);
   const from = report.agent === undefined ? undefined : agents.find(agent => agent.id === report.agent && !working(agent) && agent.headline === headline);
   const name = report.title ?? (report.agent && names.run?.(report.agent)) ?? undefined;
-  return { ...report, ...said, from, state: from?.state ?? said.ended, name: name ?? 'Report', titled: name !== undefined, copy: copied(report.body) };
+  return { ...report, ...said, from, state: from?.state ?? said.ended, name: name ?? (said.handoff ? 'Connected window' : 'Report'), titled: name !== undefined, copy: copied(report.body) };
 }
 
 export const ReportRow = memo(function ReportRow({ part, profile, onAgent, onCite }: { part: Work; profile: string; onAgent?: (agent: string) => void; onCite?: CiteMessage }) {
@@ -39,12 +39,13 @@ export const ReportRow = memo(function ReportRow({ part, profile, onAgent, onCit
   const untitled = useMemo(() => ({ lines: [], runs: part.reports.flatMap(({ agent, title }) => agent && title === undefined ? [agent] : []) }), [part.reports]), names = useNames(profile, untitled);
   const reports = useMemo(() => part.reports.map(report => shown(report, agents, names)), [part.reports, agents, names]);
   if (reports.length === 1) {
-    const [report] = reports;
+    const [report] = reports, Icon = report.handoff ? MessageSquareIcon : BotIcon;
     return (
       <Card>
         <div className="mb-1.5 flex items-center gap-1.5 text-secondary-label text-xs">
-          <BotIcon className="size-3.5 shrink-0" />
-          <Name report={report} onAgent={onAgent} label={report.titled ? `Report: ${report.name}` : report.name} />
+          <Icon className="size-3.5 shrink-0" />
+          <Name report={report} onAgent={onAgent} label={report.titled && !report.handoff ? `Report: ${report.name}` : report.name} />
+          {report.handoff?.interrupted && <span className="shrink-0" title={report.handoff.interrupted}>· Interrupted</span>}
           <span className="flex-1" />
           <Hover><CopyButton text={report.copy} label="Copy report" /><Cites report={report} at={part.key} label="Cite report" onCite={onCite} /></Hover>
           <Time date={part.date} />

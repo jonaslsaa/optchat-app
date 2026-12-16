@@ -140,6 +140,10 @@ seed(createProfile(home, 'windowed'), 1, NOW, WINDOWED, 6 * 60_000);
 const handoff = createProfile(home, 'handoff');
 seed(handoff, 1, NOW, HANDING, 6 * 60_000);
 handing(handoff, NOW - 30_000);
+// The same after the handoff arrives.
+const interrupted = createProfile(home, 'interrupted');
+seed(interrupted, 1, NOW, [[...HANDING[0], ['work', '[9b2e4f17] Connected conversation interrupted (owner-stopped). This describes the conversation ending, not proof that every task succeeded.\nThe sidebar only knew about open windows. The handoff was still running after the restart, but its window was gone.\n[9b2e4f17] interrupted\nFull transcript: /tmp/runs/9b2e4f17.jsonl\n\nFull chat: zoom("9b2e4f17")']]]);
+writeRun(interrupted, { id: '9b2e4f17', title: 'Show handoffs after a restart', state: 'interrupted', started: NOW - 600_000, ended: NOW, connected: true, handoff: { reason: 'owner-stopped', delivered: true } });
 // A chat with agents of its own, and the agents a connected window of it starts.
 const delegating = createProfile(home, 'delegating');
 seed(delegating, TEAM.length, NOW, TEAM);
@@ -1557,6 +1561,12 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByText('What I found').waitFor();
     await page.getByRole('navigation', { name: 'Windows' }).getByRole('button', { name: 'Handing off 1' }).waitFor();
     await shot(page, dark ? '297-window-handing-off-dark' : '297-window-handing-off');
+    await page.close();
+  }
+  {
+    const page = await open(['interrupted']);
+    await page.getByRole('button', { name: 'Show handoffs after a restart' }).waitFor();
+    await shot(page, '339-window-interrupted');
     await page.close();
   }
   // A connected window's own agents: under the call that started them and over the composer, its panel with their list (none of

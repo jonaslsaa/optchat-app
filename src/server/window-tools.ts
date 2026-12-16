@@ -25,11 +25,9 @@ export async function windowTool(windows: Windows, origin: WindowState, record: 
     const target = origin.role === 'connected' ? origin : args.id && windows.list().windows.find(matches);
     if (!target) throw new Error('No matching connected window in this profile. Use the current conversation ID.');
     if (args.id && !matches(target)) throw new Error('A connected window can only complete itself. Omit id.');
-    await windows.complete({ window: target.id });
-    if (target.completionQueued) return 'Complete queued after this run succeeds. A new message or stop cancels it.';
-    if (target.completed) return 'Conversation completed.';
-    if (target.completing) return 'Handoff already in progress.';
-    throw new Error('Could not confirm handoff. Check the conversation.');
+    const status = await windows.requestCompletion({ window: target.id }, 'start');
+    if (status === 'queued') return 'Complete queued after this run succeeds. A new message or stop cancels it.';
+    return status === 'started' ? 'Handoff started.' : 'Handoff already in progress.';
   }
 
   const machine = args.machine === '@local' ? undefined : args.machine ?? origin.machine;
@@ -37,13 +35,14 @@ export async function windowTool(windows: Windows, origin: WindowState, record: 
   let cwd = args.cwd ?? base;
   if (args.cwd && machine && base && !posix.isAbsolute(args.cwd) && !/^~(?:\/|$)/.test(args.cwd)) cwd = posix.join(base, args.cwd);
   if (args.cwd && !machine) cwd = resolve(base ?? homedir(), args.cwd.replace(/^~(?=$|\/)/, homedir()));
+  const pick = machine === origin.machine || args.model || args.thinking;
   const { model } = origin;
-  if (!model) throw new Error('Cannot determine the current model.');
+  if (pick && !model) throw new Error('Cannot determine the current model.');
   const [provider, ...parts] = args.model?.split('/') ?? [];
   const { window } = await windows.open({ profile, role: 'connected', cwd, machine });
   const id = window.id;
   if (args.title) windows.rename({ window: id, name: args.title });
-  await windows.setModel({ window: id, model: {
+  if (pick && model) await windows.setModel({ window: id, model: {
     provider: provider ?? model.provider, model: args.model ? parts.join('/') : model.model,
     thinking: args.thinking ?? model.thinking,
   } });

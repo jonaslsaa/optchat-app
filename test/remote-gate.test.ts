@@ -501,6 +501,10 @@ test('a remote window opens a sibling on the same machine and queues its own han
     model: { provider: 'fixture', model: 'other', thinking: 'high' } });
   const messages = async (window: string) => (await windows.command({ window, command: { type: 'get_messages' } })).data;
   assert.partialDeepStrictEqual(await messages(sibling.id), { messages: ['[Opened by connected window first agent, not the user]\n\nA separate discussion'] });
+  await send({ action: 'open', machine: '@local', title: 'Local tab' });
+  await until(() => first.status === 'idle');
+  const local = windows.list().windows.find(w => w.name === 'Local tab');
+  assert.ok(local && !local.machine && !local.model, 'let the other machine choose its own default');
   await send({ action: 'complete' });
   await until(() => first.completed === true);
   assert.match(JSON.stringify(await messages(first.id)), /Complete queued/);

@@ -208,6 +208,7 @@ export class Windows {
       return pi.request({ type: 'prompt', message: text, ...images?.length && { images }, streamingBehavior: whenBusy });
     };
     // pi-optchat's command, typed as a message, is Complete all the same.
+    if (text.trim() === '/complete') this.checkQueue(opened);
     return answered('prompt', methods.prompt.result, await (text.trim() === '/complete' ? this.handingOff(opened, send, { disposition: 'handled' }) : send()));
   }
   private async submit(opened: Opened, message: FollowUp, whenBusy: 'followUp' | 'steer'): Promise<Result<'prompt'>> {
@@ -285,10 +286,15 @@ export class Windows {
     delete opened.state.completionQueued;
     this.changed(opened);
   }
-  async complete({ window, action }: Params<'complete'>): Promise<Result<'complete'>> {
+  async complete(params: Params<'complete'>): Promise<Result<'complete'>> {
+    await this.requestCompletion(params, 'wait');
+    return {};
+  }
+  /** The tool acknowledges dispatch, not the outcome of a potentially minutes-long handoff. */
+  async requestCompletion({ window, action }: Params<'complete'>, mode: 'wait' | 'start') {
     const opened = this.get(window);
     if (opened.state.offline) throw offline();
-    if (action === 'cancel') { this.cancelCompletion(opened); return {}; }
+    if (action === 'cancel') { this.cancelCompletion(opened); return; }
     // Waking an idle host can replay another run or even a different conversation. Decide
     // whether to queue only after that replay; never force the run a tool could not see.
     if (opened.pi?.wake && (action || opened.state.status === 'idle')) {
@@ -297,16 +303,24 @@ export class Windows {
       if (opened.state.agent !== agent) throw new Error('The connected conversation changed. Check it before completing.');
     }
     // Two pages asking to queue are not a force click. A stale force click after cancellation does nothing.
-    if (opened.state.completing || (action === 'force' && !opened.state.completionQueued)) return {};
+    if (opened.state.completing || (action === 'force' && !opened.state.completionQueued)) return;
     if (!canComplete(opened.state)) throw new Error('Complete hands a connected conversation to the main chat. This window has none to hand off.');
+    this.checkQueue(opened);
     if (!action && opened.state.status === 'running') {
-      this.checkQueue(opened);
       opened.state.completionQueued = true;
       this.changed(opened);
-      return {};
+      return 'queued';
     }
-    await this.handingOff(opened, () => this.running(window).request({ type: 'prompt', message: '/complete' }), undefined);
-    return {};
+    const pi = this.running(window);
+    const handoff = this.handingOff(opened, () => pi.request({ type: 'prompt', message: '/complete' }), undefined);
+    if (mode === 'wait') await handoff;
+    else this.watchHandoff(opened, handoff);
+    return 'started';
+  }
+  private watchHandoff({ state }: Opened, handoff: Promise<unknown>) {
+    void handoff.catch(error => {
+      if (!this.closing) this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
+    });
   }
   async close({ window, forget }: Params<'close'>, replacement?: string): Promise<Result<'close'>> {
     const opened = this.get(window);
@@ -469,7 +483,6 @@ export class Windows {
   /** Sends pi-optchat's `/complete`. Until Pi has answered it, the window takes no other message, and says it is `completing`.
    * One closed while it waited fails for that, which says nothing new: it answers `closed` instead. */
   private async handingOff<T, C>(opened: Opened, send: () => Promise<T>, closed: C) {
-    this.checkQueue(opened);
     delete opened.state.completionQueued;
     opened.state.completing = true; this.changed(opened);
     try { return await send(); } catch (error) { if (opened.closed) return closed; throw error; } finally { delete opened.state.completing; this.changed(opened); }
@@ -692,9 +705,7 @@ export class Windows {
     if (change.title) void this.generate(opened, { mode: 'initial' }).catch(() => {});
     if (settled) opened.settled++;
     if (settled === 'complete' && !this.closing && !opened.closed) {
-      void this.complete({ window: state.id }).catch(error => {
-        if (!this.closing) this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
-      });
+      this.watchHandoff(opened, this.complete({ window: state.id }));
       return;
     }
     if (change.changed) this.changed(opened);

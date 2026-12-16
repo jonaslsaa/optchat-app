@@ -50,6 +50,6 @@ test('Main opens a conversation, that window opens a sibling, and both ways to C
   assert.match(await call(first.id, 'complete_window', {}), /Complete queued/);
   await t.waitFor(() => assert.equal(first.completed, true));
   assert.match(await call(main.id, 'complete_window', { id: second.id }), /current conversation ID/);
-  assert.match(await call(main.id, 'complete_window', { id: second.agent }), /Conversation completed/);
-  assert.equal(second.completed, true);
+  assert.match(await call(main.id, 'complete_window', { id: second.agent }), /Handoff started/);
+  await t.waitFor(() => assert.equal(second.completed, true));
 });

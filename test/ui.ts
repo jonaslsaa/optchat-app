@@ -3393,6 +3393,35 @@ test('a reply shows a picture on this machine by its path, large on a click; one
   await page.context().close();
 });
 
+test('a picture that failed while offline reloads once on reconnect, not on every window update', async () => {
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('optchat-app', JSON.stringify({ tabs: ['pictured'], profile: 'pictured', selected: {} })));
+  let attempts = 0, online = false;
+  await page.route('**/file?*', route => {
+    if (!new URL(route.request().url()).searchParams.get('path')?.endsWith('/chart.png')) return route.continue();
+    attempts++;
+    return online ? route.continue() : route.abort();
+  });
+  // Drop and restore just the remote link. The page's connection to its own server stays open.
+  let status!: (offline: boolean) => void;
+  await page.routeWebSocket('**/ws?*', socket => {
+    socket.connectToServer();
+    status = offline => socket.send(JSON.stringify({ push: 'window', window: {
+      id: 'pictured/main', role: 'main', profile: 'pictured', cwd: home, status: 'idle', seq: 0, offline,
+    } }));
+  });
+  await page.goto(server.page);
+  await page.getByText('No image at').filter({ hasText: 'chart.png' }).waitFor();
+  status(true);
+  await page.getByText('Image unavailable offline').first().waitFor();
+  status(true);
+  online = true;
+  status(false);
+  const picture = page.getByRole('button', { name: 'Show the image large: Cache share by day' });
+  await picture.locator('img').evaluate(async img => { if (img instanceof HTMLImageElement) await img.decode(); });
+  assert.equal(attempts, 2);
+});
+
 test('an image that is pasted, dropped or chosen goes with the message, one that cannot says why, and in the chat it is shown large, where Esc is the picture\'s', async () => {
   const page = await open('images'), message = page.getByRole('textbox', { name: 'Message' });
   const red: Given = { name: 'red.png', type: 'image/png', data: png(64, [220, 60, 60]) }, blue: Given = { name: 'blue.png', type: 'image/png', data: png(64, [60, 90, 220]) };

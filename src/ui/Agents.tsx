@@ -9,7 +9,7 @@ import { Queued } from './Queued.tsx';
 import { Mark, Took, TONES } from './Rows.tsx';
 import { escapes } from './keys.ts';
 import { app, listOf, type State } from './store.ts';
-import { InRun } from './Markdown.tsx';
+import { FilesOffline, InRun } from './Markdown.tsx';
 import { Timeline } from './Timeline.tsx';
 import { idle } from './transcript.ts';
 import { Button, cn, More, Section, StatusDot } from './ui.tsx';
@@ -137,7 +137,7 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   const queue = chat?.queued?.length ? <Queued messages={chat.queued} /> : null;
   return (
     <>
-      {items.length > 0 || queue ? <InRun value={id}><Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && !agent.offline && agent.state !== 'paused'} profile={profile} onAgent={onAgent} footer={queue} /></InRun>
+      {items.length > 0 || queue ? <InRun value={id}><FilesOffline value={!!agent?.offline}><Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && !agent.offline && agent.state !== 'paused'} profile={profile} onAgent={onAgent} footer={queue} /></FilesOffline></InRun>
         : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent?.offline && working(agent) ? `The chat will update when ${agent.machine} reconnects.` : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
       {agent ? <Control key={`control:${id}`} profile={profile} agent={agent} owner={owner(agent)} onDone={read} />
         : <p className="shrink-0 truncate border-border/70 border-t px-4 py-2.5 text-center text-muted-foreground text-xs">{under === undefined ? 'An agent of the main chat' : 'An agent of this window'}</p>}

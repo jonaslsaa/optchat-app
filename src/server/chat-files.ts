@@ -37,7 +37,7 @@ export function chatFiles(home: string, windows: () => WindowState[], remote: Re
     },
     async mentions({ window, query }: Params<'mentions'>) {
       const at = origin(window);
-      if (!at) return { mentions: [] };
+      if (!at || at.offline) return { mentions: [] };
       if (!at.machine) return { mentions: await mentions(at.cwd, query) };
       return remoteFiles(remote.destination(at.profile, at.machine).ssh, { op: 'mentions', cwd: at.cwd, query });
     },

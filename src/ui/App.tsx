@@ -12,7 +12,7 @@ import { Queued } from './Queued.tsx';
 import { CutOff, Stale } from './CutOff.tsx';
 import type { MenuAction } from '../menu.ts';
 import { keysOf, label, NEW_WINDOW_SHORTCUT, useMenu, useOverlay, useShortcuts } from './keys.ts';
-import { InWindow } from './Markdown.tsx';
+import { FilesOffline, InWindow } from './Markdown.tsx';
 import { MemoryView } from './Memory.tsx';
 import { NO_TREE } from './memory.ts';
 import { Outside } from './Outside.tsx';
@@ -142,7 +142,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const fresh = items.length === 0 && !queue && (own ? window.status === 'stopped' || session !== undefined : log !== undefined);
   // A file the chat names is looked for in the folder this window runs in (the panel and the memory view are the main chat's).
   return (
-    <InWindow value={window.id}><Conversations value={{ profile, state, agents, openAgent: delegates ? openAgent : undefined }}><div className="flex min-h-0 flex-1">
+    <InWindow value={window.id}><FilesOffline value={!!window.offline}><Conversations value={{ profile, state, agents, openAgent: delegates ? openAgent : undefined }}><div className="flex min-h-0 flex-1">
       {sidebar && <SidebarFrame ref={drawer} wide={wide} panel={!!panel && delegates && !sheet} width={state.sidebarWidth}>
         <Sidebar state={state} profile={profile} list={list} selected={window.id} onPick={() => setOver(false)} />
       </SidebarFrame>}
@@ -195,7 +195,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
         </KnownSkills>
       </main>
       {panel && delegates && <Panel key={shown} state={state} profile={profile} under={parent} shown={panel} pulse={pulse} turn={turn} outside={outside} chat={agentChat} onShow={setPanel} />}
-    </div></Conversations></InWindow>
+    </div></Conversations></FilesOffline></InWindow>
   );
 }
 export function App() {

@@ -13,8 +13,8 @@ export type HistoryChannel = { kind: 'history'; action: 'scan' | 'read' };
 export type Request = { op: 'history' } | { op: 'ping' | 'probe'; pi?: string } | { op: 'worker'; worker: WorkerSpec } | { op: 'check'; check: Check }
   | { op: 'packages'; pi?: string; change?: PackageChange };
 export type Control =
-  | { type: 'hello'; v: number; home: string; gen: number }
-  | { type: 'welcome'; v: number; boot: string; gen: number }
+  | { type: 'hello'; v: number; home: string; gen: number; win?: number }
+  | { type: 'welcome'; v: number; boot: string; gen: number; win?: number }
   | { type: 'incompatible'; version: number }
   | { type: 'superseded' }
   | ({ type: 'req'; id: number } & Request)
@@ -22,17 +22,22 @@ export type Control =
   | ({ type: 'open'; ch: number } & ({ kind: 'echo' } | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel | HistoryChannel | WindowChannel));
 type Frame = Control | { type: 'data'; ch: number; bytes: string } | { type: 'credit'; ch: number; n: number } | { type: 'close'; ch: number; abort?: true };
 
-const CHUNK = 48 * 1024, WINDOW = 2 * CHUNK, MAX_LINE = 128 * 1024, MAX_QUEUE = 1024 * 1024;
+export const CHUNK = 48 * 1024;
+const LEGACY_WINDOW = 2 * CHUNK;
+export const WINDOW = 16 * CHUNK;
+const MAX_LINE = 128 * 1024, MAX_QUEUE = 1024 * 1024;
 interface Channel { stream: Duplex; send: number; receive: number; sendEnded: boolean; receiveEnded: boolean; writeFinished: boolean }
 
-/** One wire, many byte streams. Don't pause the wire for a slow consumer. Each direction grants two chunks initially,
- * then returns only bytes its own sink has accepted. If the wire itself fills, leave bulk bytes in their source
- * streams (Node backpressure) and send pending control frames first on drain. */
+/** One wire, many byte streams. Don't pause the wire for a slow consumer. Each direction grants a credit window
+ * initially (negotiated via `win` on hello/welcome so older v14 helpers stay at 96 KiB), then returns only bytes its
+ * own sink has accepted. If the wire itself fills, leave bulk bytes in their source streams (Node backpressure), send
+ * pending control frames first on drain, and rotate blocked channels so bulk streams don't starve interactive ones. */
 export class Mux {
   private readonly output: Writable;
   private readonly channels = new Map<number, Channel>();
   private readonly queue: Buffer[] = [];
   private readonly fail: (error: Error) => void;
+  private window = WINDOW;
   private queued = 0;
   private blocked = false;
   private closed = false;
@@ -66,12 +71,21 @@ export class Mux {
         this.queued -= line.length;
         this.blocked = !output.write(line);
       }
-      for (const [id, channel] of this.channels) this.pump(id, channel);
+      for (const [id, channel] of this.channels) {
+        if (this.blocked) break;
+        this.pump(id, channel);
+        if (this.blocked && this.channels.get(id) === channel) {
+          this.channels.delete(id);
+          this.channels.set(id, channel);
+          break;
+        }
+      }
     });
   }
 
   send(frame: Frame) {
     if (this.closed) return;
+    if ((frame.type === 'hello' || frame.type === 'welcome') && frame.win === undefined) frame = { ...frame, win: this.window };
     const line = JSON.stringify(frame) + '\n';
     if (!this.blocked) this.blocked = !this.output.write(line);
     else {
@@ -94,7 +108,7 @@ export class Mux {
     if (this.closed || this.channels.has(ch)) throw new Error('Invalid remote channel');
     // Node sockets default to allowHalfOpen=false and would auto-end writes on readable EOF, dropping reverse replies.
     stream.allowHalfOpen = true;
-    const channel: Channel = { stream, send: WINDOW, receive: WINDOW, sendEnded: false, receiveEnded: false, writeFinished: false };
+    const channel: Channel = { stream, send: this.window, receive: this.window, sendEnded: false, receiveEnded: false, writeFinished: false };
     this.channels.set(ch, channel);
     const cancel = () => {
       if (this.channels.has(ch)) this.send({ type: 'close', ch, abort: true });
@@ -137,7 +151,13 @@ export class Mux {
   }
 
   private receive(frame: Frame, control: (frame: Control) => void) {
-    if (frame.type !== 'data' && frame.type !== 'credit' && frame.type !== 'close') return control(frame);
+    if (frame.type !== 'data' && frame.type !== 'credit' && frame.type !== 'close') {
+      if ((frame.type === 'hello' || frame.type === 'welcome') && !this.channels.size) {
+        const peer = typeof frame.win === 'number' && Number.isInteger(frame.win) && frame.win >= LEGACY_WINDOW ? frame.win : LEGACY_WINDOW;
+        this.window = Math.min(WINDOW, peer);
+      }
+      return control(frame);
+    }
     const { ch } = frame, channel = this.channels.get(ch);
     if (frame.type === 'close') {
       if (frame.abort) return this.drop(ch);
@@ -155,7 +175,7 @@ export class Mux {
     }
     if (frame.type === 'credit') {
       if (channel.sendEnded) return;
-      if (!Number.isInteger(frame.n) || frame.n <= 0 || channel.send + frame.n > WINDOW) throw new Error('Invalid remote credit');
+      if (!Number.isInteger(frame.n) || frame.n <= 0 || channel.send + frame.n > this.window) throw new Error('Invalid remote credit');
       channel.send += frame.n;
       this.pump(ch, channel);
     } else {

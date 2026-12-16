@@ -261,6 +261,24 @@ export function chat(before: readonly Item[], live: Live): Item[] {
   const named = before.map(item => { const call = item.kind === 'tool' ? calls.get(item.date)?.shift() : undefined; return call ? { ...item, call } : item; });
   return [...named, ...lines.slice(last + 1).flat().map((line, n) => ({ ...line, key: next + n }))];
 }
+const sameMessage = (a: PiMessage, b: PiMessage) =>
+  a === b || a.timestamp === b.timestamp && a.role === b.role && a.toolName === b.toolName && a.customType === b.customType
+  && a.stopReason === b.stopReason && a.errorMessage === b.errorMessage && a.display === b.display
+  && (a.content === b.content || JSON.stringify(a.content) === JSON.stringify(b.content));
+/** A connected window's conversation with a settled run's messages appended, skipping any prefix already present from an
+ * earlier `get_messages` fetch (e.g. a mid-run replay). */
+export function appended(session: readonly PiMessage[], messages: readonly PiMessage[]): PiMessage[] {
+  if (!messages.length) return [...session];
+  if (!session.length) return [...messages];
+  for (let overlap = Math.min(session.length, messages.length); overlap > 0; overlap--) {
+    let matched = true;
+    for (let i = 0; i < overlap; i++) {
+      if (!sameMessage(session[session.length - overlap + i], messages[i])) { matched = false; break; }
+    }
+    if (matched) return overlap === messages.length ? [...session] : [...session, ...messages.slice(overlap)];
+  }
+  return [...session, ...messages];
+}
 /** A profile's log with one more page read: the entries of both by their number, and of those the unbroken run up to the
  * newest, since a page that does not reach what was loaded leaves a gap nobody has read. */
 export function merged(entries: readonly Message[], page: readonly Message[]): Message[] {

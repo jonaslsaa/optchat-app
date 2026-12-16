@@ -1,5 +1,4 @@
 import { Duplex } from 'node:stream';
-import { StringDecoder } from 'node:string_decoder';
 import type { WindowTitleOptions } from 'pi-optchat/files';
 import type { PiRecord } from '../../protocol.ts';
 import type { Snapshot } from '../window-records.ts';
@@ -17,16 +16,21 @@ export type FromPi = { snapshot: Snapshot } | { record: PiRecord } | { exited: t
 /** RPC records (especially get_messages) can be larger than the mux control channel. Split only at LF. */
 export class WindowWire<In, Out> extends Duplex {
   constructor(receive: (frame: In) => void) {
-    const decoder = new StringDecoder('utf8');
-    let rest = '';
+    const parts: Buffer[] = [];
     super({ read() {}, write(chunk: Buffer, _, done) {
       try {
-        const lines = (rest + decoder.write(chunk)).split('\n');
-        rest = lines.pop()!;
-        for (const line of lines) receive(JSON.parse(line));
+        let from = 0;
+        for (let end = chunk.indexOf(10); end >= 0; from = end + 1, end = chunk.indexOf(10, from)) {
+          const slice = chunk.subarray(from, end);
+          const line = parts.length ? (parts.push(slice), Buffer.concat(parts).toString('utf8')) : slice.toString('utf8');
+          parts.length = 0;
+          receive(JSON.parse(line));
+        }
+        if (from < chunk.length) parts.push(from ? chunk.subarray(from) : chunk);
         done();
-      } catch { done(new Error('Invalid remote window record.')); }
+      } catch { parts.length = 0; done(new Error('Invalid remote window record.')); }
     } });
+    this.once('close', () => { parts.length = 0; });
     this.once('error', () => this.destroy());
   }
   send(frame: Out) { this.push(Buffer.from(JSON.stringify(frame) + '\n')); }

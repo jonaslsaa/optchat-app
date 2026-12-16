@@ -9,7 +9,8 @@ import { Duplex, duplexPair, PassThrough } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { setTimeout as wait } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
-import { Mux, VERSION } from '../src/server/remote/mux.ts';
+import { CHUNK, Mux, VERSION, WINDOW } from '../src/server/remote/mux.ts';
+import { WindowWire } from '../src/server/remote/window-wire.ts';
 import { trimLog } from '../src/server/remote/helper.ts';
 import { Transfer } from '../src/server/remote/transfer.ts';
 import { Transport } from '../src/server/remote/transport.ts';
@@ -117,21 +118,66 @@ test('newest bridge fences only its Home, even during concurrent first installs'
 
 test('an unblocked wire waits for credit instead of rearming readable on buffered data', async () => {
   const input = new PassThrough(), wire = new PassThrough({ objectMode: true }), [source, sender] = duplexPair();
-  // A fast pipe accepts both 48 KiB frames synchronously. The next two writes fill the readable high water mark.
-  const frames: string[] = [];
-  wire.on('data', chunk => frames.push(JSON.parse(chunk).type));
+  // A fast pipe accepts the full credit window synchronously. Additional writes fill the readable high water mark.
+  const frames: Array<{ type: string; bytes?: string }> = [];
+  wire.on('data', chunk => frames.push(JSON.parse(chunk)));
   const mux = new Mux(input, wire, () => assert.fail(), assert.fail);
   mux.open(source, 'echo');
   // A nextTick loop would starve even the test runner's timeout.
+  const writes = WINDOW / (32 * 1024) + 4;
   let notifications = 0;
-  source.on('readable', () => { if (++notifications > 20) source.destroy(); });
-  for (let i = 0; i < 6; i++) sender.write(Buffer.alloc(32 * 1024));
+  source.on('readable', () => { if (++notifications > writes * 2) source.destroy(); });
+  for (let i = 0; i < writes; i++) sender.write(Buffer.alloc(32 * 1024));
   await wait(0);
+  const sentBytes = () => frames.filter(f => f.type === 'data').reduce((sum, f) => sum + Buffer.from(f.bytes!, 'base64').length, 0);
   assert.equal(source.destroyed, false, 'readable kept firing while waiting for credit');
-  assert.deepEqual(frames, ['open', 'data', 'data']);
-  input.write(JSON.stringify({ type: 'credit', ch: 1, n: 48 * 1024 }) + '\n');
-  assert.deepEqual(frames, ['open', 'data', 'data', 'data']);
+  assert.equal(frames[0].type, 'open');
+  assert.equal(sentBytes(), WINDOW);
+  input.write(JSON.stringify({ type: 'credit', ch: 1, n: CHUNK }) + '\n');
+  assert.equal(sentBytes(), WINDOW + CHUNK);
   mux.close();
+});
+
+test('mux negotiates down to the 96 KiB legacy window when connected to an older v14 peer without win', async () => {
+  // New Home -> older v14 helper (welcome omits win): Home caps sends at 2 * CHUNK.
+  const old = new PassThrough(), out = new PassThrough({ objectMode: true });
+  const sent: Array<{ type: string }> = [];
+  out.on('data', chunk => sent.push(JSON.parse(chunk)));
+  let welded = false;
+  const client = new Mux(old, out, frame => { if (frame.type === 'welcome') welded = true; }, assert.fail);
+  client.send({ type: 'hello', v: VERSION, home: 'h', gen: 1 });
+  old.write(JSON.stringify({ type: 'welcome', v: VERSION, boot: 'old', gen: 1 }) + '\n');
+  assert.equal(welded, true);
+  const [source, sender] = duplexPair();
+  client.open(source, 'echo');
+  for (let i = 0; i < 8; i++) sender.write(Buffer.alloc(32 * 1024));
+  await wait(0);
+  assert.equal(sent.filter(f => f.type === 'data').length, 2);
+  client.close();
+
+  // Older v14 Home (hello omits win) -> new helper: helper caps sends at 2 * CHUNK too.
+  const legacyIn = new PassThrough(), daemonOut = new PassThrough({ objectMode: true });
+  const replies: Array<{ type: string; win?: number }> = [];
+  daemonOut.on('data', chunk => replies.push(JSON.parse(chunk)));
+  const daemon = new Mux(legacyIn, daemonOut, frame => {
+    if (frame.type === 'hello') daemon.send({ type: 'welcome', v: VERSION, boot: 'new', gen: frame.gen });
+  }, assert.fail);
+  legacyIn.write(JSON.stringify({ type: 'hello', v: VERSION, home: 'old', gen: 1 }) + '\n');
+  assert.equal(replies[0].win, 2 * CHUNK);
+  daemon.close();
+});
+
+test('WindowWire decodes large multi-chunk frames and split UTF-8 without splitting U+2028/U+2029', async () => {
+  const frames: Array<{ text: string }> = [];
+  const wire = new WindowWire<{ text: string }, { text: string }>(frame => frames.push(frame));
+  const payload = Buffer.from(JSON.stringify({ text: '🦊\u2028\u2029' + 'a'.repeat(500_000) }) + '\n' + JSON.stringify({ text: 'second' }) + '\n');
+  // Split directly inside the 4-byte emoji and across many chunks.
+  wire.write(payload.subarray(0, 12));
+  for (let i = 12; i < payload.length; i += 17_000) wire.write(payload.subarray(i, Math.min(payload.length, i + 17_000)));
+  await wait(0);
+  assert.equal(frames.length, 2);
+  assert.equal(frames[0].text, '🦊\u2028\u2029' + 'a'.repeat(500_000));
+  assert.equal(frames[1].text, 'second');
 });
 
 test('a paused stream cannot stall control or another stream; credit resumes without losing bytes', async t => {

@@ -719,3 +719,52 @@ test('a machine added on one page is on every page, and one the server refuses s
   assert.match(await one.app.editMachine('addMachine', lab) ?? '', /already exists/);
   assert.deepEqual(one.app.state.machines, [lab]);
 });
+
+test('connected windows append settled turns locally instead of refetching get_messages, while still fetching on open, gaps and compaction', async t => {
+  const home = temporaryHome();
+  createProfile(home, 'work');
+  const server = await startServer({ home, cwd: home, pi });
+  t.after(() => server.close());
+  let fetches = 0;
+  const command = Windows.prototype.command;
+  t.mock.method(Windows.prototype, 'command', function(this: Windows, params: Parameters<typeof command>[0]) {
+    if (params.command.type === 'get_messages') fetches++;
+    return command.call(this, params);
+  });
+
+  const one = page(t);
+  await one.app.start(server.url);
+  const win = (await one.app.newWindow('work'))!;
+  const settled = (p: ReturnType<typeof page>, count: number) => p.until(s =>
+    s.windows.find(w => w.id === win.id)?.status === 'idle'
+    && s.live[win.id]?.running === false
+    && (s.sessions[win.id]?.length ?? 0) >= count);
+
+  const img = [{ type: 'image' as const, data: Buffer.from('png').toString('base64'), mimeType: 'image/png' }];
+  await one.app.send(win.id, 'first turn with image', false, img);
+  await settled(one, 2);
+  await one.app.send(win.id, 'second turn /skill:sol-loop');
+  await settled(one, 4);
+  assert.equal(fetches, 0, 'normal settled turns append from live.messages without get_messages');
+  assert.equal(one.app.state.sessions[win.id]?.length, 4);
+
+  // A second page opening an existing connected window fetches get_messages once on initial sync, then skips on later turns.
+  const two = page(t);
+  await two.app.start(server.url);
+  await settled(two, 4);
+  assert.equal(fetches, 1);
+  assert.deepEqual(two.app.state.sessions[win.id], one.app.state.sessions[win.id]);
+
+  await one.app.send(win.id, 'third turn');
+  await Promise.all([settled(one, 6), settled(two, 6)]);
+  assert.equal(fetches, 1, 'neither page refetches get_messages after a clean turn');
+  assert.deepEqual(two.app.state.sessions[win.id], one.app.state.sessions[win.id]);
+
+  // A missed record gap or compaction still falls back to get_messages.
+  const seq = two.app.state.live[win.id].seq;
+  two.app.receive({ push: 'record', window: win.id, seq: seq + 1, record: { type: 'compaction_end' } });
+  two.app.receive({ push: 'record', window: win.id, seq: seq + 2, record: { type: 'agent_start' } });
+  two.app.receive({ push: 'record', window: win.id, seq: seq + 3, record: { type: 'agent_settled' } });
+  await two.until(() => fetches >= 2);
+  assert.equal(fetches, 2);
+});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cited } from '../src/ui/cite.ts';
-import { setupDiagnostic, themeDiagnostic } from '../src/ui/diagnostics.ts';
+import { machineDiagnostic, setupDiagnostic, themeDiagnostic } from '../src/ui/diagnostics.ts';
 import { App, askProfile, type State } from '../src/ui/store.ts';
 import type { Setup } from '../src/protocol.ts';
 
@@ -41,4 +41,18 @@ test('the theme file stays one reference alongside the exact validation error', 
   const { text, draft } = themeDiagnostic('/my themes', { id: 'theme.json', error });
   assert.ok(text.includes(error));
   assert.match(cited(draft).text, /@"\/my themes\/theme.json"/);
+});
+
+test('machine diagnostics keep the destination, overrides, versions and SSH error, not credentials or sign-in commands', () => {
+  const machine = { id: 'lab', host: 'lab.local', user: 'dev', port: 2222, cwd: '~/code', node: '/opt/node', pi: '~/bin/pi', profiles: ['private-profile'] };
+  const { text, draft } = machineDiagnostic(machine, {
+    status: 'error', command: 'private-command', plan: 'private-plan', node: '24.0.0', pi: '1.2.3', optchat: '0.14.1',
+    message: ['TOKEN=private-token', 'Authorization: Bearer private-auth', 'https://user:private-password@proxy',
+      '-----BEGIN OPENSSH PRIVATE KEY-----', 'private-key', '-----END OPENSSH PRIVATE KEY-----', 'Permission denied (publickey).'].join('\n'),
+  });
+  assert.deepEqual(cited(draft).cites, [{ text }]);
+  assert.doesNotMatch(draft, /private-/);
+  for (const detail of ['dev@lab.local:2222', machine.cwd, machine.node, machine.pi, 'Pi 1.2.3', 'pi-optchat 0.14.1', 'Permission denied (publickey).']) {
+    assert.ok(text.includes(detail), detail);
+  }
 });

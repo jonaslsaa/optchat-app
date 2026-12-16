@@ -90,7 +90,7 @@ Connected windows get a short title from your first message. Double-click to ren
 - **A proper desktop app, on macOS and Linux.** It follows light and dark, keeps the computer awake while agents work, remembers where its window was, and asks before quitting would interrupt a chat, an agent, a handoff or an import.
 - **Setup in the app.** It installs Pi and pi-optchat, signs you in, and keeps every setting on one page. Once a newer Pi or pi-optchat is installed, the app moves its chats onto it as soon as they have nothing running, and asks first when they do.
 - **One place for updates.** The round button at the foot of the sidebar gets a mark when OptChat, Pi or pi-optchat has a newer version out. Click it to see all three and update each, or all at once. Pi and pi-optchat update only when you click; OptChat downloads its own update and asks before it restarts into it.
-- **Ask my agent.** If a Pi or pi-optchat update fails or a custom theme won’t load, open a new window with the problem already quoted. Edit the message before sending it, or just copy the details.
+- **Ask my agent.** If a Pi or pi-optchat update fails, a custom theme won’t load, or you can’t set up a machine over SSH, open a new window with the problem already quoted. Edit the message before sending it, or just copy the details.
 
 ## Install
 

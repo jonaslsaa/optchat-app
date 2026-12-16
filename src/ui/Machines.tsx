@@ -1,6 +1,8 @@
 import { CheckIcon, ChevronsUpDownIcon, CircleMinusIcon, DownloadIcon, EllipsisIcon, PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon, TriangleAlertIcon, WifiOffIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Machine, MachineCheck, Params, Result } from '../protocol.ts';
+import { Diagnostics } from './Diagnostics.tsx';
+import { machineDiagnostic } from './diagnostics.ts';
 import { escapes, MACHINE, useOverlay, walk } from './keys.ts';
 import { MachineForm } from './MachineForm.tsx';
 import { address } from './machines.ts';
@@ -10,7 +12,7 @@ import { app, byName, profileName, type State } from './store.ts';
 import { Button, CopyButton, ROW, Spinner } from './ui.tsx';
 
 /** Machines are saved without access. Only Allow, after a successful check, can turn a profile on. */
-export function Machines({ state, visible }: { state: State; visible: boolean }) {
+export function Machines({ state, visible, onOpen }: { state: State; visible: boolean; onOpen: () => void }) {
   const { machines } = state, [form, setForm] = useState<string>();
   useEffect(() => { void app.readMachines(); }, []);
   if (!machines) return <p className="py-2 text-muted-foreground text-sm"><Spinner className="me-2 inline" />Reading the machines…</p>;
@@ -19,7 +21,7 @@ export function Machines({ state, visible }: { state: State; visible: boolean })
     {machines.length > 0 && <ul aria-label="Machines" className="mb-3 space-y-3 text-sm">
       {machines.map(machine => <li key={machine.id} aria-label={machine.name ?? machine.host} className="rounded-lg border wrap-anywhere">
         {form === machine.id ? <div className="p-3"><MachineForm {...fields} editing={machine} /></div> :
-          <MachineCard key={address(machine)} state={state} machine={machine} visible={visible} edit={() => setForm(machine.id)} />}
+          <MachineCard key={address(machine)} state={state} machine={machine} visible={visible} onOpen={onOpen} edit={() => setForm(machine.id)} />}
       </li>)}
     </ul>}
     {!machines.length || form === '' ? <MachineForm {...fields} /> : !form && <Button variant="outline" onClick={() => setForm('')}><PlusIcon />Add machine</Button>}
@@ -37,7 +39,7 @@ const ACTIONS = 'mt-4 flex flex-wrap items-center justify-end gap-2';
 const CONNECTION = { disconnected: 'On demand', connecting: 'Connecting…', online: 'Connected', offline: 'Offline' };
 const LABEL = { idle: 'Syncs on first use', syncing: 'Syncing memory…', complete: 'Memory synced', offline: 'Sync paused', failed: 'Sync failed', deleted: 'Offline copy deleted' };
 
-function MachineCard({ state, machine, visible, edit }: { state: State; machine: Machine; visible: boolean; edit: () => void }) {
+function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; machine: Machine; visible: boolean; edit: () => void; onOpen: () => void }) {
   const { id, profiles } = machine, name = machine.name ?? machine.host;
   const connection = profiles.length && state.connections && Object.hasOwn(state.connections, id) ? state.connections[id] : 'disconnected';
   const selected = state.profile && state.selected[state.profile];
@@ -72,7 +74,7 @@ function MachineCard({ state, machine, visible, edit }: { state: State; machine:
       <p className="flex items-center gap-2 font-medium"><Spinner />{check === 'checking' ? `Checking ${name}…` : `Installing on ${name}…`}</p>
       <p className="mt-1 text-muted-foreground">{check === 'checking' ? 'Connecting over SSH and looking for Pi.' : 'You can close Settings while this runs.'}</p>
     </div>}
-    {visible && setup && <SetupStep id={id} name={name} check={check} start={start} cancel={cancel} />}
+    {visible && setup && <SetupStep machine={machine} check={check} onOpen={onOpen} start={start} cancel={cancel} />}
     {access ? <Confirm key={access.profile} state={state} machine={machine} access={access} cancel={cancel} /> :
       consent ? <Consent state={state} machine={machine} choices={choices} cancel={cancel} /> :
       !pending && <div className="ps-9 pe-3 empty:hidden">
@@ -84,7 +86,8 @@ function MachineCard({ state, machine, visible, edit }: { state: State; machine:
   </>;
 }
 
-function SetupStep({ id, name, check, start, cancel }: { id: string; name: string; check: MachineCheck; start: (plan?: string) => void; cancel: () => void }) {
+function SetupStep({ machine, check, start, cancel, onOpen }: { machine: Machine; check: MachineCheck; start: (plan?: string) => void; cancel: () => void; onOpen: () => void }) {
+  const { id, name = machine.host } = machine;
   const { status, signIns, terminal, plan } = check, login = status === 'login', install = status === 'install';
   const [problem, setProblem] = useState<string>(), [launched, setLaunched] = useState(false);
   const [account, select] = useState<Params<'signInMachine'>['provider']>('anthropic');
@@ -114,7 +117,8 @@ function SetupStep({ id, name, check, start, cancel }: { id: string; name: strin
     {problem && <p role="alert" className="mt-2 text-error-foreground text-xs">{problem}</p>}
     {command && !terminal && <code className="mt-2 block rounded-md border bg-muted/50 p-2 text-xs wrap-anywhere">{command}</code>}
     <div className={ACTIONS}>
-      {command && <div className="me-auto"><CopyButton key={command} label="Copy command" text={command}>Copy command</CopyButton></div>}
+      {(status === 'error' || problem) && <div className="me-auto -mt-1.5"><Diagnostics snapshot={machineDiagnostic(machine, check, problem)} onOpen={onOpen} /></div>}
+      {command && <div className="first:me-auto"><CopyButton key={command} label="Copy command" text={command}>Copy command</CopyButton></div>}
       {install && plan ? <>
         <Button variant="ghost-muted" onClick={cancel}>Not now</Button>
         <Button className="max-w-full" onClick={() => start(plan)}><DownloadIcon /><span className="truncate">Install on {name}</span></Button>

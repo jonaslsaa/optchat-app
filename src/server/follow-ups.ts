@@ -4,9 +4,10 @@ import { dirname, join } from 'node:path';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { FollowUp, type WindowState } from '../protocol.ts';
+import { profileDirectory } from './profiles.ts';
 
 const Item = Type.Object({ id: Type.String(), ...FollowUp.properties });
-const Saved = Type.Object({ window: Type.String(), cwd: Type.String(), items: Type.Array(Item), sending: Type.Optional(Type.String()) });
+const Saved = Type.Object({ window: Type.String({ pattern: '^[^/]+/(main|[1-9][0-9]*)$' }), cwd: Type.String(), items: Type.Array(Item, { minItems: 1 }), sending: Type.Optional(Type.String()) });
 type Item = Static<typeof Item>;
 export type SavedQueue = Static<typeof Saved>;
 
@@ -14,13 +15,21 @@ export type SavedQueue = Static<typeof Saved>;
 export function queueDirectory(app: string, home: string) {
   return join(app, 'queues', createHash('sha256').update(home).digest('hex'));
 }
-export function* recovered(directory: string) {
+const fileName = (id: string) => `${encodeURIComponent(id)}.json`;
+/** A bad file must not prevent other windows from opening. Leave its bytes alone for manual recovery. */
+export function* recovered(directory: string, home: string) {
   if (!existsSync(directory)) return;
-  for (const name of readdirSync(directory)) {
+  let names: string[];
+  try { names = readdirSync(directory); } catch { console.warn(`Cannot read ${directory}`); return; }
+  for (const name of names) {
     if (!name.endsWith('.json')) continue;
-    const file = join(directory, name), saved: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    if (!Value.Check(Saved, saved)) throw new Error(`Cannot read the queued messages in ${file}.`);
-    yield saved;
+    const file = join(directory, name);
+    try {
+      const saved: unknown = JSON.parse(readFileSync(file, 'utf8'));
+      if (!Value.Check(Saved, saved) || fileName(saved.window) !== name) throw new Error('Invalid queue');
+      profileDirectory(home, saved.window.split('/')[0]);
+      yield saved;
+    } catch { console.warn(`Cannot restore the queued messages in ${file}`); }
   }
 }
 
@@ -40,14 +49,14 @@ export class FollowUps {
   private withdrawing = false;
 
   constructor(directory: string, state: WindowState, changed: () => void, saved?: SavedQueue) {
-    this.file = join(directory, `${encodeURIComponent(state.id)}.json`);
+    this.file = join(directory, fileName(state.id));
     this.state = state;
     this.changed = changed;
     if (saved) {
       this.items = saved.items;
       const reason = saved.sending ? 'Delivery interrupted. Check the chat before resuming.'
         : state.role === 'connected' ? 'Recovered messages. Resume starts a new conversation.' : 'Restored after restart.';
-      this.pause(reason);
+      this.pause(state.cwd === saved.cwd ? reason : `${reason} Original folder unavailable. This window now uses ${state.cwd}.`);
     }
   }
   get pending() { return this.items.length > 0; }
@@ -77,7 +86,7 @@ export class FollowUps {
     this.show();
   }
   pause(reason: string, resumeOnPrompt = false) {
-    if (!this.pending || (resumeOnPrompt && this.paused)) return;
+    if (!this.pending || (resumeOnPrompt && this.paused && !this.paused.resumeOnPrompt)) return;
     this.paused = { reason, resumeOnPrompt }; this.show();
   }
   /** A new turn resumes a stopped queue, not a recovered or unconfirmed one. A Stop during submission wins. */
@@ -108,7 +117,7 @@ export class FollowUps {
     if (this.edit?.client !== client || this.edit.id !== id) throw new Error('That edit is no longer open.');
     if (message) {
       if (!message.text.trim() && !message.images?.length) throw new Error('A queued message cannot be empty.');
-      if (command(message.text)) throw new Error('Send commands directly instead of queuing them.');
+      if (command(message.text.trimStart())) throw new Error('Send commands directly instead of queuing them.');
       this.save(this.items.map(item => item.id === id ? { ...message, id } : item));
     }
     this.edit = undefined; this.show();
@@ -143,7 +152,8 @@ export class FollowUps {
       await send(item);
       this.save(this.items.filter(other => other.id !== id));
     } catch (error) {
-      this.paused = { reason: error instanceof Error ? error.message : String(error), resumeOnPrompt: false };
+      const reason = error instanceof Error ? error.message : String(error);
+      this.paused = { reason: `Check the chat before resuming. ${reason}`, resumeOnPrompt: false };
       throw error;
     } finally { this.sending = undefined; this.show(); }
   }

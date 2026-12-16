@@ -99,11 +99,13 @@ export class Windows {
   constructor(options: WindowsOptions) {
     this.options = options;
     this.directory = queueDirectory(options.app, options.home);
-    for (const saved of recovered(this.directory)) {
+    for (const saved of recovered(this.directory, options.home)) {
       const [profile, number] = saved.window.split('/');
       const main = number === 'main';
       if (!main) this.connected = Math.max(this.connected, Number(number));
-      this.remember({ id: saved.window, profile, role: main ? 'main' : 'connected', cwd: saved.cwd, status: 'stopped', seq: 0,
+      // A deleted working folder must not strand the main chat. Keep its messages available for take-back.
+      const cwd = existsSync(saved.cwd) ? saved.cwd : options.cwd();
+      this.remember({ id: saved.window, profile, role: main ? 'main' : 'connected', cwd, status: 'stopped', seq: 0,
         ...!main && { name: 'Recovered queue' } }, saved);
     }
   }
@@ -133,14 +135,17 @@ export class Windows {
   async prompt({ window, text, images, whenBusy = 'steer' }: Params<'prompt'>): Promise<Result<'prompt'>> {
     const opened = this.get(window);
     if (opened.closed) throw new Error('This window was closed.');
-    if (whenBusy === 'followUp' && !command(text) && !opened.state.completing && !opened.state.completed &&
+    if (whenBusy === 'followUp' && !command(text.trimStart()) && !opened.state.completing && !opened.state.completed &&
         (opened.state.status === 'running' || opened.followUps.pending)) {
       opened.followUps.add({ text, images });
       return { disposition: 'queued' };
     }
-    const resume = opened.followUps.onNewPrompt();
+    const before = opened.settled, resume = opened.followUps.onNewPrompt();
     const answer = await this.submit(opened, { text, images }, whenBusy);
-    if (answer.disposition === 'started' && !command(text)) resume();
+    if (answer.disposition === 'started' && !command(text)) {
+      resume();
+      if (opened.settled !== before) this.flush(opened);
+    }
     return answer;
   }
   private async submit(opened: Opened, { text, images }: FollowUp, whenBusy: 'followUp' | 'steer'): Promise<Result<'prompt'>> {
@@ -186,7 +191,7 @@ export class Windows {
     const before = opened.settled;
     await opened.followUps.deliver(id, async message => {
       const answer = await this.submit(opened, message, behavior);
-      if (answer.disposition === 'handled') throw new Error('Pi did not start a turn. Check the message before resuming.');
+      if (answer.disposition === 'handled') throw new Error('Pi did not start a turn.');
     });
     if (opened.settled !== before) this.flush(opened);
   }

@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { WebSocket } from 'ws';
 import { connect } from '../src/client.ts';
 import type { Push, WindowState } from '../src/protocol.ts';
+import { queueDirectory } from '../src/server/follow-ups.ts';
 import { Agents } from '../src/server/agents.ts';
 import { Imports } from '../src/server/imports.ts';
 import { localWork } from '../src/server/lifecycle.ts';
@@ -255,6 +256,19 @@ test('abort returns native steering and holds editable messages until Resume', a
   assert.equal((await request('windows', {})).windows[0].queue, undefined);
 });
 
+test('a new turn resumes a stopped queue after its own answer', async t => {
+  const { request, record } = await setup(t);
+  const { id: window } = (await request('open', { profile: 'work' })).window;
+  await request('prompt', { window, text: 'wait' });
+  await request('prompt', { window, text: 'later', whenBusy: 'followUp' });
+  await request('abort', { window });
+  const stopped = await record('agent_settled');
+  await request('prompt', { window, text: 'new question' });
+  const answer = await record('agent_settled', stopped.seq);
+  assert.partialDeepStrictEqual((await record('message_end', answer.seq)).record.message, { role: 'user', content: [{ text: 'later' }] });
+  await record('agent_settled', answer.seq);
+});
+
 test('editing holds the next turn, not the agent; Send now steers only the selected message', async t => {
   const { request, record, pushes } = await setup(t);
   const { id: window } = (await request('open', { profile: 'work' })).window;
@@ -310,6 +324,8 @@ test('a restart restores the right connected queue paused, with attachments, nev
   await old.request('prompt', { window, text: 'wait' });
   await old.request('prompt', { window, text: '', images, whenBusy: 'followUp' });
   await server.close();
+  // A broken queue beside this one must not keep the whole app from starting.
+  writeFileSync(join(queueDirectory(app, home), 'another.json'), '{');
   const { request } = await setup(t, { app });
   const recovered = (await request('windows', {})).windows.find(w => w.id === window);
   assert.equal(recovered?.status, 'stopped');
@@ -318,7 +334,7 @@ test('a restart restores the right connected queue paused, with attachments, nev
   assert.deepEqual(await request('dequeue', { window }), { steering: [], followUp: [''], images });
 });
 
-test('a refused delivery is retained and does not run the rest, even after a new prompt', async t => {
+test('a delivery interrupted by a Pi crash is retained and does not run the rest, even after a new prompt', async t => {
   const { request, record } = await setup(t, { app: mkdtempSync(join(home, 'app-')) });
   const { id: window } = (await request('open', { profile: 'work' })).window;
   await request('prompt', { window, text: 'wait' });
@@ -326,8 +342,7 @@ test('a refused delivery is retained and does not run the rest, even after a new
   await request('command', { window, command: { type: 'release' } });
   const end = await record('agent_settled');
   const queue = async () => (await request('windows', {})).windows[0].queue;
-  while ((await queue())?.sending) await sleep(10);
-  assert.ok((await queue())?.paused);
+  while (!(await queue())?.paused || (await queue())?.sending) await sleep(10);
   await request('prompt', { window, text: 'question' });
   await record('agent_settled', end.seq);
   assert.deepEqual((await queue())?.items.map(item => item.text), ['crash', 'later']);

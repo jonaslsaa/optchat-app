@@ -178,7 +178,7 @@ export class App {
   private retrying?: ReturnType<typeof setTimeout>;
   private closed = false;
   private readonly listeners = new Set<() => void>();
-  private readonly loading = new Set<string>();
+  private readonly loading = new Map<string, { seq: number }>();
   private readonly deadlines = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly storage: () => Pick<Storage, 'getItem' | 'setItem'>;
   private readonly retry: number;
@@ -259,14 +259,15 @@ export class App {
     for (const name of SHELVES) { const was = open[name]; if (typeof was === 'boolean') shelves[name] = was; }
     const sidebar = isObject(saved) && typeof saved.sidebar === 'boolean' ? saved.sidebar : this.state.sidebar;
     const sidebarWidth = isObject(saved) && typeof saved.sidebarWidth === 'number' ? saved.sidebarWidth : this.state.sidebarWidth;
-    this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, sidebarWidth, windows: ordered(windows.windows), live: kept(this.state.live), sessions: kept(this.state.sessions), attached: typed(this.state.attached), error: undefined });
+    this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, sidebarWidth, windows: ordered(windows.windows),
+      live: kept(this.state.live), sessions: kept(this.state.sessions), models: kept(this.state.models), commands: kept(this.state.commands), attached: typed(this.state.attached), error: undefined });
     // Neither is waited for: looking for Pi takes a moment, and the chat does not need it to show.
     void this.ask('settings', {}).then(settings => settings && this.set({ settings }));
     void this.readThemes();
     void this.ask('update', {}).then(said => said && this.set({ update: said.update }));
     void this.checkSetup();
     void this.findCutOff();
-    await Promise.all([...tabs.map(tab => this.opened(tab)), ...windows.windows.map(async window => { await this.replayed(window.id); await this.session(window.id); })]);
+    await Promise.all([...tabs.map(tab => this.opened(tab)), ...windows.windows.map(window => this.replayed(window.id))]);
   }
   /** A profile's tab needs its main window to exist, and the end of its log. */
   private async opened(profile: string) {
@@ -429,15 +430,24 @@ export class App {
     }
   }
   private window(id: string) { return this.state.windows.find(window => window.id === id); }
-  /** A window's latest run and what its Pi shows, from the server. */
-  private async replayed(id: string) {
+  /** Replay the latest run, catching up to any pushes that overtook the snapshot. Even a push covered by the
+   * snapshot may have ended a turn since we read the log. */
+  private async replayed(id: string, missed = 0) {
     if (this.loading.has(id)) return;
-    this.loading.add(id);
+    const latest = { seq: missed };
+    this.loading.set(id, latest);
     try {
-      const kept = await this.ask('records', { window: id });
-      // A Pi that died in its run never said the run was over.
-      if (kept && this.window(id)) this.live(id, () => this.window(id)?.status === 'stopped' ? stopped(replay(kept, kept.seq)) : replay(kept, kept.seq));
+      for (;;) {
+        const kept = await this.ask('records', { window: id }), window = this.window(id);
+        if (!kept || !window) return;
+        if (kept.seq < latest.seq) continue;
+        // A Pi that died in its run never said the run was over.
+        const live = replay(kept, kept.seq);
+        this.live(id, () => window.status === 'stopped' ? stopped(live) : live);
+        break;
+      }
     } finally { this.loading.delete(id); }
+    if (latest.seq) await this.said(id); else await this.session(id);
   }
   /** What a window's runs said is in the profile's log, or for a connected window in its Pi's conversation. */
   private async said(id: string) {
@@ -470,9 +480,11 @@ export class App {
       return;
     }
     const { window, seq, record } = push, last = this.state.live[window]?.seq ?? 0;
-    if (this.loading.has(window) || seq <= last) return;
+    const loading = this.loading.get(window);
+    if (loading) { loading.seq = Math.max(loading.seq, seq); return; }
+    if (seq <= last) return;
     // Records were missed, a run's end perhaps among them: the run is read again, and what it said.
-    if (seq !== last + 1) { void this.replayed(window).then(() => this.said(window)); return; }
+    if (seq !== last + 1) { void this.replayed(window, seq); return; }
     this.live(window, live => apply(live, record, seq));
     if (record.type === 'agent_settled') void this.said(window);
   }
@@ -755,7 +767,7 @@ export class App {
     this.quiet(window);
     // It is in the chat at once, as Pi will have it (`Live.sent`). Not a command, which is no message (a skill is one), and not in a run, where
     // it waits under the chat until the agent reads it (`queued`).
-    const command = text.startsWith('/') && !text.startsWith('/skill:'), target = this.window(window);
+    const command = text.startsWith('/') && !text.startsWith('/skill:') || text.trim() === '/complete', target = this.window(window);
     const shown = !command && target?.status !== 'running' && !(later && target?.queue);
     if (shown) this.live(window, live => ({ ...live, sent: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }, ...images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))] } }));
     const answer = await this.ask('prompt', { window, text, images, whenBusy: later ? 'followUp' : 'steer' });
@@ -764,7 +776,7 @@ export class App {
     if (shown && answer?.disposition !== 'started') this.live(window, live => ({ ...live, sent: undefined }));
     // A message an extension answered itself (`handled`) was not sent, unless it is a command: pi-optchat refused it, and its
     // notice says why. So it is not lost, it counts as not sent.
-    return answer !== undefined && (answer.disposition !== 'handled' || text.startsWith('/'));
+    return answer !== undefined && (answer.disposition !== 'handled' || command);
   }
   /** Takes a notice off the page, or all of a window's: they stand until they are dismissed or the next message is sent. */
   quiet(window: string, text?: string) { this.live(window, live => quiet(live, text)); }

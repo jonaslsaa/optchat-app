@@ -132,6 +132,16 @@ test('a tool call shows the pictures its result has, live or from the log, witho
   assert.deepEqual(tool(named), { key: 0, type: 'tool', name: 'read', args: { path: 'shot.png' }, call: 'c1', output: 'Read image file [image/png]', images: ['abcd1234/0'], failed: false, date: at(1) });
 });
 
+test('a tool picture can move from live data to a session reference without changing the text', () => {
+  const items = (image: object) => spoken([reply(1, bash('c1', 'preview')), {
+    ...result(2, ''), content: [text('Preview'), { type: 'image', ...image }],
+  }]);
+  const live = parts(items({ mimeType: 'image/png', data: 'aGk=' }));
+  const saved = parts(items({ ref: 'abcd1234/0' }), live);
+  assert.partialDeepStrictEqual(saved, [{ steps: [{ images: ['abcd1234/0'] }] }]);
+  assert.equal(parts(items({ ref: 'abcd1234/0' }), saved)[0], saved[0]);
+});
+
 test('while a reply streams only its own part is made again, so the chat above it is not drawn again', () => {
   const before = logged([entry(0, 'user', -9, 'hello'), entry(1, 'talk', -8, 'Hello.'), entry(2, 'user', -7, 'more'), entry(3, 'talk', -6, 'More.')]);
   const asked = [{ type: 'agent_start' }, ended(user(1, 'go on')), { type: 'message_start', message: reply(2) }, update({ type: 'text_start', contentIndex: 0 })];

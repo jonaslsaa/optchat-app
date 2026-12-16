@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import type { Push, WindowState } from '../src/protocol.ts';
+import { Windows } from '../src/server/windows.ts';
 import { startServer } from '../src/server/server.ts';
 import { transcript } from '../src/ui/agents.ts';
 import { building, listed, path, polled } from '../src/ui/memory.ts';
@@ -58,7 +59,9 @@ test('a server that started again numbers its records from one, and the page fol
   await app.send('work/main', 'hello');
   const before = (await answered(1)).live['work/main'].seq;
   assert.equal(await app.isFile('work/main', 'profiles/work/config.json'), false);
+  await Promise.all([app.readModels('work/main'), app.readCommands('work/main')]);
   await first.close();
+  assert.ok(app.state.models['work/main'] && app.state.commands['work/main'].length);
   await until(state => state.connection === 'lost');
   // What is asked meanwhile fails quietly: that the server is away is said once, by the connection.
   assert.equal(await app.send('work/main', 'anyone there?'), false);
@@ -67,6 +70,7 @@ test('a server that started again numbers its records from one, and the page fol
   const second = await startServer({ port: first.port, home: directory, cwd: directory, pi, token: 'again' });
   t.after(() => second.close());
   await until(state => state.connection === 'open' && state.windows.length > 0);
+  assert.deepEqual([app.state.models, app.state.commands], [{}, {}]);
   await app.send('work/main', 'hello again');
   assert.equal(await app.isFile('work/main', 'profiles/work/config.json'), true, 'same window ID, different folder');
   const after = await answered(2);
@@ -145,6 +149,34 @@ test('records the page missed are read again from the server, so it shows what a
   assert.deepEqual(caught.live, seen.live);
   assert.deepEqual(caught.logs, seen.logs);
   assert.equal(seen.live['work/main'].messages.length, 2);
+});
+
+test('a run that finishes while the page is catching up reaches both the live chat and the log', async t => {
+  const home = temporaryHome();
+  createProfile(home, 'work');
+  const server = await startServer({ home, cwd: home, pi });
+  t.after(() => server.close());
+  const first = page(t), back = page(t), window = 'work/main';
+  await first.app.start(server.url);
+  // Hold the snapshot from before the run until the other page's whole turn has gone by.
+  const records = Windows.prototype.records, taken = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  t.mock.method(Windows.prototype, 'records', async function(this: Windows, params: Parameters<typeof records>[0]) {
+    const snapshot = records.call(this, params);
+    taken.resolve();
+    await release.promise;
+    return snapshot;
+  }, { times: 1 });
+  const connecting = back.app.start(server.url);
+  await taken.promise;
+  await back.until(state => state.logs.work?.total === 0);
+  const running = back.until(state => state.windows[0]?.status === 'running');
+  await first.app.send(window, 'hello');
+  await running;
+  await back.until(state => state.windows[0]?.status === 'idle');
+  release.resolve();
+  await connecting;
+  assert.deepEqual(back.app.state.live[window].messages.map(message => message.role), ['user', 'assistant']);
+  assert.equal(back.app.state.logs.work.total, 2);
 });
 
 test('a sign-in waits for Pi to say it is done, and stops asking when you cancel', async t => {
@@ -524,6 +556,11 @@ test('a message pi-optchat does not take is not sent: what it said about it stan
   await until(state => state.live[window].notices.length === 1);
   assert.equal(await app.send(window, '/optchat'), true);
   assert.deepEqual(notices(), []);
+  // /complete is still a command with whitespace around it; a skill, like any other message, can be refused.
+  const completing = app.send(window, ' /complete ');
+  assert.equal(app.state.live[window].sent, undefined);
+  assert.equal(await completing, true);
+  assert.equal(await app.send(window, '/skill:notes hello'), false);
 });
 
 test('your message is in the chat the moment it is sent: Pi\'s copy takes its place, and one that is not sent is taken back', async t => {

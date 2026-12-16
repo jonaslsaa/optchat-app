@@ -123,15 +123,17 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   const list = state.agents[listOf(profile, under)], agents = list?.agents ?? [], active = polled(agents, outside) || handingOff(undefined, list);
   const agent = agents.find(agent => agent.id === id), chat = id === undefined ? undefined : state.chats[`${profile}/${id}`];
   const items = useMemo(() => chat ? transcript(chat, !agent || !working(agent)) : [], [chat, agent?.state]);
+  const machineConnection = agent?.machine ? state.connections?.[agent.machine] : undefined;
+  const machineEnabled = agent?.machine ? state.machines?.find(m => m.id === agent.machine)?.profiles.includes(profile) : undefined;
   const read = () => Promise.all([app.readAgents(profile, limit, under), id !== undefined && app.readAgent(profile, id)]);
   // Again once the server is back, too: what was asked while it was away got no answer.
-  useEffect(() => { if (state.connection === 'open') void read(); }, [profile, under, id, limit, pulse, state.connection]);
-  // Even a finished remote agent needs the machine's current status to enable Resume. Only refresh the list in that case.
+  // Connection and machine opt-in changes are pushed live, so finished remote agents need no 2 s poll.
+  useEffect(() => { if (state.connection === 'open') void read(); }, [profile, under, id, limit, pulse, state.connection, machineConnection, machineEnabled]);
   useEffect(() => {
-    if (!active && !agent?.machine) return;
-    const timer = setInterval(active ? read : () => void app.readAgents(profile, limit, under), EVERY);
+    if (!active) return;
+    const timer = setInterval(read, EVERY);
     return () => clearInterval(timer);
-  }, [active, agent?.machine, profile, under, id, limit]);
+  }, [active, profile, under, id, limit]);
   const running = agents.filter(agent => working(agent) && !agent.offline).length;
   // What the agent that started one is called: another in the list, or the window's own agent, which only resumes its agents.
   const owner = ({ parent }: Agent) => { const started = agents.find(other => other.id === parent); return started ? `"${named(started)}"` : parent !== undefined && parent === under ? 'This window\'s agent' : undefined; };

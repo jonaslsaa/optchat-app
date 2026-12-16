@@ -21,10 +21,13 @@ export async function offered(pi: PiRpc): Promise<Offered[]> {
   return answer.models.map(({ provider, id, name, cost, ...model }) => ({ provider, id, name, levels: levels(model),
     ...cost && { cost: { input: cost.input, output: cost.output, cacheRead: cost.cacheRead, cacheWrite: cost.cacheWrite } } }));
 }
+/** What a Pi's `get_state` answer says it runs on, or nothing when it has no model: one with no provider logged in. */
+export function chosenFrom(state: unknown): ModelChoice | undefined {
+  return Value.Check(State, state) && state.model ? { provider: state.model.provider, model: state.model.id, thinking: state.thinkingLevel } : undefined;
+}
 /** What a Pi runs on now, or nothing when it has no model: one with no provider logged in. */
 export async function chosen(pi: Pick<PiRpc, 'request'>): Promise<ModelChoice | undefined> {
-  const state = await pi.request({ type: 'get_state' });
-  return Value.Check(State, state) && state.model ? { provider: state.model.provider, model: state.model.id, thinking: state.thinkingLevel } : undefined;
+  return chosenFrom(await pi.request({ type: 'get_state' }));
 }
 /** Both, where there is no Pi to ask, of one started for the question and stopped after it: it opens no session, loads no
  * extension and goes nowhere on the network. What it runs on is Pi's own default, which a Pi started now begins on unless

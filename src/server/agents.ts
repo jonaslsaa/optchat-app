@@ -1,5 +1,7 @@
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { isMime } from 'pi-optchat/core';
-import { attachAgent, placement, profileOwner, readRuns, resumeCutOff, type AttachedAgent, type RunInfo } from 'pi-optchat/files';
+import { attachAgent, placement, profileOwner, readRun, resumeCutOff, type AttachedAgent, type RunInfo } from 'pi-optchat/files';
 import { working } from '../agent.ts';
 import type { Agent, Params, Result } from '../protocol.ts';
 import { agentRun, AgentSessions, isObject, type Message } from './agent-session.ts';
@@ -9,7 +11,8 @@ import type { Remote } from './remote/remote.ts';
 import { hungUp, profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT } from './setup.ts';
 
-const SHOWN = 30;
+const SHOWN = 30, RUN_SUFFIX = '.optchat.json';
+type CachedRun = { size: bigint; mtimeNs: bigint; ctimeNs: bigint; ino: bigint; run?: RunInfo };
 /** Only work in the local owner depends on it keeping the profile open. A machine's last reported state stands without it. */
 const workingHere = (run: RunInfo) => placement(run) === 'here' && working(run);
 /** A connected window whose handoff the main chat has not had yet (pi-optchat's `isHandingOff`): its conversation ended
@@ -38,6 +41,7 @@ function pending(messages: Message[]): Agent['doing'] {
  * the finished transcript home. Resuming clears that pointer; the previous finish is not the new live chat. */
 export class Agents {
   private readonly sessions = new AgentSessions();
+  private readonly runCache = new Map<string, Map<string, CachedRun>>();
   private readonly home: string;
   private readonly remote?: Remote;
   private readonly start?: (profile: string) => Promise<void>;
@@ -60,25 +64,56 @@ export class Agents {
       ? await this.readAgent(profile, run.machine, { id, index }) : this.sessions.image(run, index);
     if (isObject(image) && typeof image.data === 'string' && typeof image.type === 'string' && isMime(image.type)) return { type: image.type, data: Buffer.from(image.data, 'base64') };
   }
+  /** Cache parsed run metadata by (file, size, mtime, ctime, inode) so 2 s polls only parse changed records. */
+  private allRuns(directory: string) {
+    const root = join(directory, 'runs'), prev = this.runCache.get(directory), next = new Map<string, CachedRun>();
+    const runs: RunInfo[] = [], seenLocal = new Set<string>();
+    for (const folder of [root, join(root, 'remote')]) {
+      let entries: string[];
+      try { entries = readdirSync(folder); } catch { continue; }
+      const remote = folder !== root;
+      for (const file of entries) {
+        if (!file.endsWith(RUN_SUFFIX)) continue;
+        const id = file.slice(0, -RUN_SUFFIX.length);
+        if (remote && seenLocal.has(id)) continue;
+        const path = join(folder, file), info = statSync(path, { bigint: true, throwIfNoEntry: false });
+        if (!info?.isFile()) continue;
+        if (!remote) seenLocal.add(id);
+        const cached = prev?.get(path);
+        if (cached && cached.size === info.size && cached.mtimeNs === info.mtimeNs && cached.ctimeNs === info.ctimeNs && cached.ino === info.ino) {
+          next.set(path, cached);
+          if (cached.run) runs.push(cached.run);
+          continue;
+        }
+        let run: RunInfo | undefined;
+        try { run = readRun(directory, id); } catch { /* Unreadable or invalid metadata. */ }
+        if (run && !!run.machine !== remote) run = undefined;
+        next.set(path, { size: info.size, mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs, ino: info.ino, run });
+        if (run) runs.push(run);
+      }
+    }
+    if (next.size) this.runCache.set(directory, next); else this.runCache.delete(directory);
+    return runs;
+  }
   /** The profile's agents: connected windows are runs to pi-optchat too, and are windows here. */
-  private runs(profile: string) { return readRuns(profileDirectory(this.home, profile)).filter(run => !run.connected); }
+  private runs(profile: string) { return this.allRuns(profileDirectory(this.home, profile)).filter(run => !run.connected); }
   /** Whether a Pi has the profile open, the app's or one in a terminal. A holder that does not answer is there all the same. */
   private owned(profile: string) { return profileOwner(profileDirectory(this.home, profile)).then(owner => owner !== undefined, () => true); }
 
   /** Work in the owner's Pi, excluding handoffs already counted by their live window. */
   async running(profile: string, completing: ReadonlySet<string>) {
-    const count = readRuns(profileDirectory(this.home, profile)).filter(run => run.connected
+    const count = this.allRuns(profileDirectory(this.home, profile)).filter(run => run.connected
       ? handingOff(run) && !completing.has(run.id) : placement(run) === 'here' && run.state === 'running').length;
     return count > 0 && await this.owned(profile) ? count : 0;
   }
   /** Stopping the owner would also cut off agents that are paused or waiting. */
   atWork(profile: string) {
-    return readRuns(profileDirectory(this.home, profile)).some(run => run.connected ? handingOff(run) : workingHere(run));
+    return this.allRuns(profileDirectory(this.home, profile)).some(run => run.connected ? handingOff(run) : workingHere(run));
   }
 
   async list({ profile, limit = SHOWN, under }: Params<'agents'>): Promise<Result<'agents'>> {
     // A connected window's list is its own agents and theirs. Its handoff is the main chat's to write, so the profile's list has those.
-    const all = readRuns(profileDirectory(this.home, profile)), own = under === undefined ? undefined : below(all, under);
+    const all = this.allRuns(profileDirectory(this.home, profile)), own = under === undefined ? undefined : below(all, under);
     const runs = all.filter(run => !run.connected && (own?.has(run.id) ?? true)).sort((a, b) => b.started - a.started), handing = own ? [] : all.filter(handingOff);
     // A local run saved as working is at work only if a Pi has the profile open, the app's or one in a terminal: a Pi that died
     // corrects its runs' records only when the profile is next opened. A handoff, too, is only being written by a Pi that has it.
@@ -97,7 +132,7 @@ export class Agents {
    * else the first line of its task. Every run is read, not only the newest the list has. */
   titles({ profile, runs: ids }: Pick<Params<'refs'>, 'profile' | 'runs'>): Result<'refs'>['runs'] {
     const wanted = new Set(ids);
-    return readRuns(profileDirectory(this.home, profile)).flatMap(({ id, title, task }) => {
+    return this.allRuns(profileDirectory(this.home, profile)).flatMap(({ id, title, task }) => {
       const called = title?.trim() || task.trim().split('\n')[0]?.trim();
       return wanted.has(id) && called ? [{ id, title: called }] : [];
     });

@@ -269,3 +269,61 @@ test('a late get_state after close cannot send the prompt that started the attac
   await Promise.all([refused, closing]);
   assert.deepEqual(actions, ['stop']);
 });
+
+test('remote start reuses snapshot model via wake without redundant get_state/set_model RPCs, and falls back when snapshot omits model', async () => {
+  const startWith = async (snapshotModel?: { provider: string; model: string; thinking: 'low' | 'medium' | 'high' }, pick?: { provider: string; model: string; thinking: 'low' | 'medium' | 'high' }) => {
+    const home = temporaryHome();
+    createProfile(home, 'work');
+    const calls: string[] = [];
+    const windows = new Windows({ home, app: home, grace: 2000, cwd: () => home, versions: async () => ({}),
+      push: () => {}, pi: async () => assert.fail('local pi'), catalog: async () => ({ models: [] }) });
+    const host: WindowHost = {
+      machine: 'lab', directory: () => '/remote', catalog: async () => ({ models: [] }),
+      async title() { return 'Remote'; },
+      async prepare() {
+        return {
+          start(events) {
+            let online = false;
+            return {
+              get online() { return online; },
+              async wake() {
+                if (online) return;
+                events.snapshot({
+                  state: { id: 'work/lab-1', profile: 'work', role: 'connected', cwd: '/remote', status: 'idle', seq: 1, ...snapshotModel && { model: snapshotModel } },
+                  ui: [['status optchat.role', role('abc')]],
+                  records: [],
+                  dropped: 0,
+                });
+                online = true;
+                events.synced();
+              },
+              async request(command) {
+                calls.push(String(command.type));
+                if (command.type === 'get_state') return { model: { provider: pick?.provider ?? 'openai', id: pick?.model ?? 'gpt-6' }, thinkingLevel: pick?.thinking ?? 'medium' };
+                return { disposition: 'started' };
+              },
+              send() {},
+              async stop() { events.exited(); },
+              async detach() {},
+            };
+          },
+        };
+      },
+    };
+    const { window: state } = await windows.open({ profile: 'work', role: 'connected' }, { host, key: 'lab-1' });
+    if (pick) await windows.setModel({ window: state.id, model: pick });
+    await windows.prompt({ window: state.id, text: 'hello' });
+    await windows.shutdown();
+    return { calls, model: state.model };
+  };
+
+  const preset = { provider: 'openai', model: 'gpt-6', thinking: 'medium' as const };
+  // Default start: 0 get_state / set_model / set_thinking_level RPCs before prompt.
+  assert.deepEqual(await startWith(preset), { calls: ['prompt'], model: preset });
+  // Pick matching snapshot model: still 0 setup RPCs before prompt.
+  assert.deepEqual(await startWith(preset, preset), { calls: ['prompt'], model: preset });
+  // Pick changing only thinking level: skips set_model.
+  assert.deepEqual(await startWith(preset, { ...preset, thinking: 'high' }), { calls: ['set_thinking_level', 'get_state', 'prompt'], model: { ...preset, thinking: 'high' } });
+  // Older daemon omitting snapshot.state.model: falls back to a single get_state (still skips the first redundant one).
+  assert.deepEqual(await startWith(undefined), { calls: ['get_state', 'prompt'], model: preset });
+});

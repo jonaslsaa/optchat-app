@@ -15,7 +15,7 @@ import { Mux, VERSION, type Control } from './mux.ts';
 import { replicaChannel } from './replica-store.ts';
 import { agentStream } from './agent.ts';
 import { Workers } from './workers.ts';
-import { check, piCommand, probe } from './probe.ts';
+import { check, invalidateProbeCache, piCommand, probe } from './probe.ts';
 
 const file = process.argv[1] ?? '', root = dirname(file), socket = join(root, `daemon-v${VERSION}.sock`), logPath = join(root, 'daemon.log');
 const configuredLog = Number(process.env.OPTCHAT_DAEMON_LOG_MAX_BYTES);
@@ -101,9 +101,13 @@ async function bind(server: Server) {
 async function accountPackages({ pi, change }: Extract<Control, { op: 'packages' }>) {
   const command = piCommand(pi);
   if (!command) throw new Error('Pi not found. Check this machine in Settings → Machines.');
-  const result = await packages({ command, args: [] }, homedir(), change);
-  if (Buffer.byteLength(JSON.stringify(result)) > 120 * 1024) throw new Error('Too many packages to display. Run pi list on this machine.');
-  return result;
+  try {
+    const result = await packages({ command, args: [] }, homedir(), change);
+    if (Buffer.byteLength(JSON.stringify(result)) > 120 * 1024) throw new Error('Too many packages to display. Run pi list on this machine.');
+    return result;
+  } finally {
+    if (change) invalidateProbeCache();
+  }
 }
 
 /** The daemon, not the disposable bridge, owns process lifetimes. A reconnect replaces just its Home's stream. */

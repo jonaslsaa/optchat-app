@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { generateWindowTitle } from 'pi-optchat/files';
 import type { PiRecord } from '../../protocol.ts';
-import { catalog } from '../models.ts';
+import { catalog, chosenFrom } from '../models.ts';
 import { Pi, reason } from '../pi.ts';
 import { opens, project, type Projection } from '../window-records.ts';
 import { WindowWire, type FromPi, type ToPi, type WindowChannel } from './window-wire.ts';
@@ -53,11 +53,13 @@ class Hosted {
       this.wire?.send({ exited: true, error: this.view.fault ?? error }); exited();
     });
     // A Pi that couldn't join must not sit accepting prompts without a profile.
-    void this.pi.request({ type: 'get_state' }).then(() => {
+    void this.pi.request({ type: 'get_state' }).then(state => {
       if (!opens(this.view)) {
         this.view.fault ??= 'Pi did not open the remote workspace.';
         void this.pi.stop(2000);
       } else {
+        const model = chosenFrom(state);
+        if (model) this.view.state.model = model;
         this.ready = true;
         if (this.wire) this.snapshot(this.wire);
       }
@@ -99,7 +101,14 @@ class Hosted {
     }
     const complete = command.type === 'prompt' && typeof command.message === 'string' && command.message.trim() === '/complete';
     if (complete) this.view.state.completing = true;
-    void this.pi.request(command).then(data => wire.send({ id, data }), error => wire.send({ id, error: reason(error) })).finally(() => {
+    if (command.type === 'set_model' || command.type === 'set_thinking_level') delete this.view.state.model;
+    void this.pi.request(command).then(data => {
+      if (command.type === 'get_state') {
+        const model = chosenFrom(data);
+        if (model) this.view.state.model = model;
+      }
+      wire.send({ id, data });
+    }, error => wire.send({ id, error: reason(error) })).finally(() => {
       if (complete) { delete this.view.state.completing; this.wire?.send({ completing: false }); }
     });
   }

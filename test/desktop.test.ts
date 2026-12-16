@@ -147,11 +147,15 @@ test('a right click offers what can be done where it was made', () => {
   assert.deepEqual(shown({ mediaType: 'image', linkURL: 'https://example.com/' }).slice(0, 4), ['Copy Link', '-', 'Copy Image', '-']);
   for (const item of menu({ mediaType: 'image', linkURL: 'https://example.com/' }).slice(0, 3)) item.click?.(undefined as never, undefined, undefined as never);
   assert.deepEqual(did, ['replace word', 'link', 'image']);
-  // On a connected window's row: Rename and Remove first, and the text items as anywhere else (elsewhere neither, above).
-  const row = contextMenu({ misspelledWord: '', dictionarySuggestions: [], linkURL: '', mediaType: 'none', editFlags: flags }, page, { ...does, row: action => did.push(action) });
-  assert.deepEqual(row.map(item => item.label ?? item.role ?? '-'), ['Rename', 'Remove', '-', 'cut', 'copy', 'paste', 'selectAll']);
-  for (const item of row.slice(0, 2)) item.click?.(undefined as never, undefined, undefined as never);
-  assert.deepEqual(did.slice(-2), ['rename', 'remove']);
+  // Only a conversation that isn't already being titled can ask for another title.
+  const options = (regenerate?: 'ready' | 'busy') => contextMenu({ misspelledWord: '', dictionarySuggestions: [], linkURL: '', mediaType: 'none', editFlags: flags }, page, { ...does, row: action => did.push(action), regenerate });
+  assert.partialDeepStrictEqual(options()[1], { label: 'Regenerate title', enabled: false });
+  assert.partialDeepStrictEqual(options('busy')[1], { label: 'Regenerating…', enabled: false });
+  const row = options('ready');
+  assert.equal(row[1].enabled, true);
+  assert.deepEqual(row.map(item => item.label ?? item.role ?? '-'), ['Rename', 'Regenerate title', 'Remove', '-', 'cut', 'copy', 'paste', 'selectAll']);
+  for (const item of row.slice(0, 3)) item.click?.(undefined as never, undefined, undefined as never);
+  assert.deepEqual(did.slice(-3), ['rename', 'regenerate', 'remove']);
   // On a profile's tab: Rename first.
   const tab = contextMenu({ misspelledWord: '', dictionarySuggestions: [], linkURL: '', mediaType: 'none', editFlags: flags }, page, { ...does, tab: () => did.push('rename tab') });
   assert.deepEqual(tab.map(item => item.label ?? item.role ?? '-'), ['Rename', '-', 'cut', 'copy', 'paste', 'selectAll']);

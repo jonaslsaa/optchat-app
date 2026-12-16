@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
@@ -431,6 +431,99 @@ test('a connected window starts the profile\'s owner first, joins it, and Comple
   await request('close', { window: window.id });
   assert.equal((await status('closed')).window.id, window.id);
   assert.deepEqual((await windows()).map(w => w.id), ['work/main']);
+});
+
+test('the first assistant start triggers a title without waiting; after Complete a fresh conversation can get one even without a reply', async t => {
+  const directory = createProfile(home, 'titles'), file = join(directory, 'window-title');
+  writeFileSync(file, 'First title');
+  const { request, pushes } = await setup(t);
+  const { window: { id: window } } = await request('open', { profile: 'titles', role: 'connected' });
+  const state = async () => (await request('windows', {})).windows[0];
+  await assert.rejects(request('regenerateTitle', { window }), /no connected conversation/);
+  await request('commands', { window });
+  assert.ok((await state()).agent, 'typing / started Pi and assigned an id');
+  await assert.rejects(request('regenerateTitle', { window }), /no connected conversation/);
+  await request('prompt', { window, text: 'ask, then wait' }); // A dialog before the assistant starts.
+  assert.equal((await state()).titling, undefined);
+  assert.equal(existsSync(join(directory, 'title-requests')), false);
+  await request('answer', { window, id: 'dialog-1', confirmed: true });
+  while (!(await state()).title) await sleep(10);
+  assert.partialDeepStrictEqual(await state(), { status: 'running', title: 'First title' });
+  const start = pushes.findIndex(p => p.push === 'record' && p.record.type === 'message_start' && isObject(p.record.message) && p.record.message.role === 'assistant');
+  assert.ok(start >= 0 && pushes.findIndex(p => p.push === 'window' && p.window.titling) > start);
+  await request('command', { window, command: { type: 'release' } });
+  await request('prompt', { window, text: 'another turn' });
+  await request('complete', { window });
+  assert.partialDeepStrictEqual(await state(), { completed: true, title: 'First title' });
+  writeFileSync(file, 'Second title');
+  await request('prompt', { window, text: 'ask me' });
+  assert.equal((await state()).title, undefined);
+  await request('abort', { window }); // No assistant message before agent_settled.
+  while (!(await state()).title) await sleep(10);
+  assert.equal((await state()).title, 'Second title');
+  assert.deepEqual(readFileSync(join(directory, 'title-requests'), 'utf8').trim().split('\n').map(line => JSON.parse(line)), [
+    { id: 'w1', mode: 'initial' }, { id: 'w2', mode: 'initial' },
+  ]);
+});
+
+test('overlapping regeneration is refused without cancelling the first title', async t => {
+  const directory = createProfile(home, 'overlap'), file = join(directory, 'window-title');
+  writeFileSync(file, '');
+  const { request } = await setup(t);
+  const { window: { id: window } } = await request('open', { profile: 'overlap', role: 'connected' });
+  await request('rename', { window, name: 'Before' });
+  await request('prompt', { window, text: 'hello' });
+  const first = request('regenerateTitle', { window });
+  while (!existsSync(join(directory, 'title-requests'))) await sleep(10);
+  await assert.rejects(request('regenerateTitle', { window }), /Already generating a title/);
+  assert.equal((await request('windows', {})).windows[0].titling, true);
+  writeFileSync(file, 'First result');
+  await first;
+  const [done] = (await request('windows', {})).windows;
+  assert.deepEqual([done.title, done.name, done.titling], ['First result', undefined, undefined]);
+});
+
+test('a late title cannot replace a newer rename; regenerate can replace it intentionally, even after both Pis stop', async t => {
+  const directory = createProfile(home, 'retitle'), file = join(directory, 'window-title'), requests = join(directory, 'title-requests');
+  writeFileSync(file, '');
+  const { request } = await setup(t);
+  const { window: { id: window } } = await request('open', { profile: 'retitle', role: 'connected' });
+  const state = async () => (await request('windows', {})).windows[0];
+  await request('rename', { window, name: 'My notes' });
+  await request('prompt', { window, text: 'hello' });
+  assert.equal((await state()).titling, undefined, 'a named window skips its automatic title');
+  const late = request('regenerateTitle', { window });
+  while (!existsSync(requests)) await sleep(10);
+  assert.partialDeepStrictEqual(await state(), { titling: true, name: 'My notes' });
+  await request('rename', { window, name: 'Keep this' });
+  writeFileSync(file, 'Stale');
+  await late;
+  const kept = await state();
+  assert.deepEqual([kept.name, kept.title, kept.titling], ['Keep this', undefined, undefined]);
+  await request('complete', { window });
+  await assert.rejects(request('command', { window, command: { type: 'exit' } }), /Pi exited/);
+  await request('close', { window: 'retitle/main' });
+  writeFileSync(file, 'Review release notes');
+  await request('regenerateTitle', { window });
+  const done = await state();
+  assert.deepEqual([done.status, done.name, done.title], ['stopped', undefined, 'Review release notes']);
+  assert.deepEqual(readFileSync(requests, 'utf8').trim().split('\n').map(line => JSON.parse(line)), [
+    { id: 'w1', mode: 'regenerate', previousTitle: 'My notes' }, { id: 'w1', mode: 'regenerate', previousTitle: 'Keep this' },
+  ]);
+});
+
+test('older owners silently skip automatic titles; explicit regeneration explains the update and keeps the manual name', async t => {
+  const { request, pushes } = await setup(t);
+  const { window: { id: window } } = await request('open', { profile: 'work', role: 'connected' });
+  const state = async () => (await request('windows', {})).windows[0];
+  await request('prompt', { window, text: 'hello' });
+  while ((await state()).titling) await sleep(10);
+  assert.ok(pushes.some(p => p.push === 'window' && p.window.titling));
+  assert.equal((await state()).error, undefined);
+  await request('rename', { window, name: 'Keep me' });
+  await assert.rejects(request('regenerateTitle', { window }), /older pi-optchat.*update.*start that Pi again/);
+  const kept = await state();
+  assert.deepEqual([kept.name, kept.titling], ['Keep me', undefined]);
 });
 
 test('closing the server takes no more requests, stops connected windows before their owner, and kills a Pi that will not stop', async t => {

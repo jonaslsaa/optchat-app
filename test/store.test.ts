@@ -9,7 +9,7 @@ import { startServer } from '../src/server/server.ts';
 import { transcript } from '../src/ui/agents.ts';
 import { building, listed, path, polled } from '../src/ui/memory.ts';
 import { cite, citing } from '../src/ui/cite.ts';
-import { App, byName, cutOffShown, profileName, shelved, slug, title, UNTITLED, type State } from '../src/ui/store.ts';
+import { App, byName, cutOffShown, naming, profileName, shelved, slug, title, UNTITLED, type State } from '../src/ui/store.ts';
 import { chat } from '../src/ui/transcript.ts';
 // pi-optchat's own lock, which only Pi takes: here it stands for a Pi in a terminal.
 import { describeOwner, lockProfile } from 'pi-optchat/files';
@@ -347,6 +347,15 @@ test('what the chat names by number is looked up once for every row that wants i
   assert.deepEqual(app.state.refs.named, { lines: {}, runs: refs.named.runs });
   app.refer('named', { lines: [{ id: 8, n: 4 }], runs: [] });
   await until(state => state.refs.named?.lines['8+4'] !== undefined);
+  // Once the window goes, its references keep the generated title instead of reverting to the initial task.
+  const window: WindowState = { id: 'named/1', profile: 'named', agent: 'bbbbbbbb', role: 'connected', cwd: home, status: 'idle', seq: 1 };
+  const name = () => naming({ windows: app.state.windows, refs: app.state.refs.named }, 'named').run?.('bbbbbbbb');
+  app.receive({ push: 'window', window });
+  app.receive({ push: 'window', window: { ...window, title: 'Investigate test retries' } });
+  app.receive({ push: 'window', window: { ...window, title: 'Investigate test retries', name: 'My window' } });
+  assert.equal(name(), 'My window');
+  app.receive({ push: 'window', window: { ...window, status: 'closed' } });
+  assert.equal(name(), 'Investigate test retries');
 });
 
 test('the memory view opens line by line down to a message, and what is open stays open when it is read again', async t => {

@@ -1771,6 +1771,42 @@ test('Complete moves a connected window\'s row to the shelf of those being hande
   assert.equal(await page.getByRole('alert').count(), 0, 'no error for the Complete asked again, nor the one the close ended');
 });
 
+test('the sidebar and header dim while a title is generated, including a regeneration from the desktop menu', async () => {
+  const file = join(createProfile(home, 'titles'), 'window-title');
+  writeFileSync(file, '');
+  const page = await open('titles'), row = page.locator('li[data-row]'), heading = page.locator('main > header h1');
+  const visible = async (title: string, busy: boolean) => {
+    const label = row.getByText(title, { exact: true });
+    await label.waitFor();
+    assert.equal(await heading.innerText(), title);
+    for (const target of [label, heading]) assert.equal(await target.evaluate(el => getComputedStyle(el).opacity), busy ? '0.55' : '1');
+    await row.dispatchEvent('contextmenu');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.menuTitle), busy ? 'busy' : 'ready');
+  };
+  await page.getByRole('button', { name: 'New window' }).click();
+  await row.dispatchEvent('contextmenu');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.menuTitle), undefined);
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await box.pressSequentially('/');
+  await page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: '/skill:sol-loop' }).waitFor();
+  await row.dispatchEvent('contextmenu');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.menuTitle), undefined, 'looking up commands starts Pi but not the conversation');
+  await page.keyboard.press('Escape');
+  await box.fill('What changed in the latest release?');
+  await page.keyboard.press('Enter');
+  await row.locator('.opacity-55').waitFor();
+  await visible('What changed in the latest release?', true);
+  writeFileSync(file, 'Release notes');
+  await visible('Release notes', false);
+  writeFileSync(file, '');
+  await row.evaluate((row, type) => dispatchEvent(new CustomEvent(type, { detail: { window: row.getAttribute('data-row'), action: 'regenerate' } })), ROW_EVENT);
+  await row.locator('.opacity-55').waitFor();
+  await visible('Release notes', true);
+  writeFileSync(file, 'Desktop release highlights');
+  await visible('Desktop release highlights', false);
+  await page.context().close();
+});
+
 test('a connected window is renamed in place from its row or its title: Enter keeps the name, Esc what it was and the run goes on, and an empty name gives back the automatic one; the main chat keeps its own', async () => {
   const page = await open('renames'), windows = page.getByRole('navigation', { name: 'Windows' }), row = windows.getByRole('listitem').nth(1);
   const box = page.getByRole('textbox', { name: 'Window name' }), heading = page.locator('main > header h1');

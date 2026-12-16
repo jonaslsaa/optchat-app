@@ -81,7 +81,8 @@ export type Mention = Static<typeof Mention>;
  * moment it is sent until its Pi has answered, which pi-optchat does once the handoff is written and handed over.
  * `stale`, on a main window: its Pi still runs the Pi or pi-optchat it started on, older than the one installed since (named
  * with its version, as `Pi 1.5.3`), and was at work when the server looked, so it was not started again unasked (`restart`).
- * `name`, on a connected window: what you called it (`rename`), which the page shows in place of its first message.
+ * `name`, on a connected window: what you called it (`rename`), which takes precedence over the generated `title`.
+ * `title` belongs to the conversation, not the window. `titling` is set while its title is being generated.
  * `agent`, on a connected window: the conversation it is in, by the id pi-optchat gives it in the main chat (the agent's id its
  * report that the window was opened and its handoff are headed with), once its Pi has said it. A new conversation has a new one. */
 export const WindowState = Type.Object({
@@ -95,6 +96,7 @@ export const WindowState = Type.Object({
     editing: Type.Optional(Type.String()), sending: Type.Optional(Type.String()), paused: Type.Optional(Type.String()),
   })),
   model: Type.Optional(ModelChoice), stale: Type.Optional(Type.String()), name: Type.Optional(Type.String({ maxLength: NAME })), agent: Type.Optional(Type.String()),
+  title: Type.Optional(Type.String({ maxLength: NAME })), titling: Type.Optional(Type.Boolean()),
 });
 export type WindowState = Static<typeof WindowState>;
 
@@ -378,8 +380,10 @@ export const methods = {
    * a connected window leaves it. */
   close: method(target, none),
   /** Names a connected window, trimmed; an empty name gives it back its automatic one. The name lives in the server as long as
-   * the window does, and no Pi hears of it. The main chat has no name to give. */
+   * the window does, and is only sent to Pi on explicit regeneration. The main chat has no name to give. */
   rename: method(Type.Object({ window: Type.String(), name: Type.String({ maxLength: NAME }) }), none),
+  /** Generates a new title from the conversation, replacing even a manual name on success. */
+  regenerateTitle: method(target, none),
   /** For a client that connects late. `seq` is the number of the last record the window pushed. `records`: what it pushed
    * after number `after` and still keeps, which is everything since its latest run began. `complete` is false when there were
    * more before these: a main window's are in `history` by now, a connected window's only in its Pi (`command` with Pi's

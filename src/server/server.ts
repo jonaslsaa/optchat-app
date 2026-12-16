@@ -90,7 +90,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   const windows = new Windows({ home, app, grace, push, cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
   const imports = new Imports({ home, histories, app, owned: profile => windows.owned(profile) });
   // A Pi of the app's on a pi-optchat older than the one installed now is started again while nothing is at work in its
-  // profile (`Windows.current`): before what an older one may not know (resuming agents), and once
+  // profile (`Windows.current`): before what an older one may not know (resuming agents, regenerating a title), and once
   // pi-optchat may have changed (an install here, the setup's "Check again" after a pull in a checkout).
   const { current, working, keepAwake } = localWork(windows, agents, imports);
   const everywhere = () => Promise.all(windows.list().windows.filter(window => window.role === 'main').map(({ profile }) => current(profile).catch(() => {})));
@@ -135,7 +135,8 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     refs: async params => ({ lines: params.lines.length ? await profiles.spans(params) : [], runs: params.runs.length ? agents.titles(params) : [] }),
     windows: () => windows.list(), open: params => windows.open(params), prompt: params => windows.prompt(params), dequeue: params => windows.dequeue(params), abort: params => windows.abort(params),
     editQueued: (params, client) => windows.editQueued(params, client), finishEdit: (params, client) => windows.finishEdit(params, client), queueAction: params => windows.queueAction(params),
-    complete: params => windows.complete(params), close: params => windows.close(params), rename: params => windows.rename(params), records: params => windows.records(params),
+    complete: params => windows.complete(params), close: params => windows.close(params), rename: params => windows.rename(params),
+    regenerateTitle: params => windows.regenerateTitle(params, current), records: params => windows.records(params),
     command: params => windows.command(params), answer: params => windows.answer(params), commands: params => windows.commands(params), models: params => windows.models(params), setModel: params => windows.setModel(params),
     importScan: params => imports.found(params), importUpload: params => imports.receive(params), importPreview: params => imports.preview(params),
     // On a model of its own, an import needs a pi-optchat that keeps it: an idle Pi of the app's on an older one is started

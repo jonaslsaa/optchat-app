@@ -51,8 +51,8 @@ export function pair(memory: Memory, id: number): [call: number, result: number]
 /** For a request to the Pi that has a profile open, which a pi-optchat from before `since` does not know: it hangs up on it,
  * which pi-optchat can only call a lost connection, so what to do about it is said with it. The app starts its own Pi again
  * on a newer pi-optchat by itself (`Windows.current`); this is for one in a terminal, and one that was at work. */
-export const hungUp = (since: string) => (error: unknown): never => {
-  if (error instanceof Error && error.message === 'Connection to the original Pi window was lost') throw new Error(`${error.message}. If the Pi that has this profile open runs a pi-optchat older than ${since}, update it (pi update npm:pi-optchat, or a pull in its checkout) and start that Pi again.`, { cause: error });
+export const hungUp = (since?: string) => (error: unknown): never => {
+  if (error instanceof Error && error.message === 'Connection to the original Pi window was lost') throw new Error(`${error.message}. If the Pi that has this profile open runs ${since ? `a pi-optchat older than ${since}` : 'an older pi-optchat'}, update it (pi update npm:pi-optchat, or a pull in its checkout) and start that Pi again.`, { cause: error });
   throw error;
 };
 

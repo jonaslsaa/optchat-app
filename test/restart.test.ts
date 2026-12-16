@@ -50,6 +50,19 @@ test('an idle Pi of the app\'s on an older pi-optchat is started again on the ne
   assert.equal(await agent(), 'running');
 });
 
+test('regenerating a window title uses the newly installed pi-optchat when the owner is idle', async t => {
+  const { directory, pull, request, pid } = await setup(t, 'titles', '0.12.2');
+  const { window: { id: window } } = await request('open', { profile: 'titles', role: 'connected' });
+  await request('rename', { window, name: 'Draft' });
+  await request('prompt', { window, text: 'hello' });
+  const before = await pid();
+  pull('0.13.0');
+  writeFileSync(join(directory, 'window-title'), 'Release notes');
+  await request('regenerateTitle', { window });
+  assert.notEqual(await pid(), before);
+  assert.equal((await request('windows', {})).windows.find(w => w.id === window)?.title, 'Release notes');
+});
+
 test('an update of pi-optchat in the app starts an idle Pi of the app\'s again on it', async t => {
   const { request, main, pid, idle } = await setup(t, 'updated', '0.12.1', 'npm:pi-optchat');
   await request('prompt', { window: main, text: 'hello' });

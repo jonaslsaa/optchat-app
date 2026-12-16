@@ -299,6 +299,7 @@ const commands: Record<string, (command: Record<string, unknown>) => unknown> = 
     if (running) { (streamingBehavior === 'followUp' ? followUp : steering).push(expanded(text)); write({ type: 'queue_update', steering, followUp }); return { disposition: 'queued' }; }
     settled = run(text, Array.isArray(images) ? images : []); return { disposition: 'started' };
   },
+  exit: () => process.exit(0),
   release: () => { release?.({ aborted: false }); },
   clear_queue: () => {
     const cleared = { steering, followUp };

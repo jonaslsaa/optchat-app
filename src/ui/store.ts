@@ -82,11 +82,14 @@ export interface State {
 }
 type Provider = Params<'signIn'>['provider'];
 export interface Refs { lines: Record<string, Span | null>; runs: Record<string, string | null> }
-/** What the page knows of what a profile's rows name by number (`Names`): a run is called by the name you gave its connected
- * window, its title in the agents' list, or else what the server read out of its record; a line's dates are the server's. */
+/** What the page knows of what a profile's rows name by number (`Names`): a run is called by its connected window's name
+ * or title, its title in the agents' list, or else what the server read out of its record; a line's dates are the server's. */
 export function naming({ windows, agents, refs }: { windows: readonly WindowState[]; agents?: readonly Agent[]; refs?: Refs }, profile: string): Pick<Names, 'run' | 'span'> {
   return {
-    run: id => windows.find(window => window.profile === profile && window.agent === id)?.name ?? agentName(agents, id) ?? refs?.runs[id] ?? undefined,
+    run: id => {
+      const window = windows.find(window => window.profile === profile && window.agent === id);
+      return window?.name ?? window?.title ?? agentName(agents, id) ?? refs?.runs[id] ?? undefined;
+    },
     span: ({ id, n }) => refs?.lines[`${id}+${n}`] ?? undefined,
   };
 }
@@ -146,11 +149,15 @@ export function slug(name: string) {
   const plain = name.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[æøœßđðłþı]/g, letter => SPELLED[letter]);
   return plain.replace(/[^a-z0-9_]+/g, '-').replace(/^[-_]+/, '').slice(0, 64).replace(/-+$/, '');
 }
-/** What a window is called: the main chat, or a connected window by the name you gave it (`rename`), else by the first message of
+/** What a window is called: the main chat, or a connected window by the name you gave it (`rename`), its generated title, or the first message of
  * the conversation it is in, once it has one. */
 export function title(window: WindowState, state: State) {
   if (window.role === 'main') return 'Main chat';
-  if (window.name) return window.name;
+  return window.name ?? automaticTitle(window, state);
+}
+/** A manual name can be given before a conversation exists. */
+export function automaticTitle(window: WindowState, state: State) {
+  if (window.title) return window.title;
   const first = current(window, [...state.sessions[window.id] ?? [], ...state.live[window.id]?.messages ?? []]).find(message => message.role === 'user');
   return first ? called(words(first.content)) : UNTITLED;
 }
@@ -270,7 +277,13 @@ export class App {
     // So does one whose Complete began, at once: the handoff is on its way to the main chat, and that is where it arrives.
     const was = this.window(window.id), handing = window.completing && was && !was.completing;
     const selected = (gone || handing) && this.state.selected[window.profile] === window.id ? { ...this.state.selected, [window.profile]: mainOf(window.profile) } : this.state.selected;
-    if (!gone) { this.set({ windows: ordered([...others, window]), selected }); return; }
+    if (!gone) {
+      // The conversation's title outlives the window. Replace a cached first line, never with a manual name.
+      const { profile, agent, title } = window, known = this.state.refs[profile];
+      const refs = agent && title && title !== was?.title && known
+        ? { ...this.state.refs, [profile]: { ...known, runs: { ...known.runs, [agent]: title } } } : this.state.refs;
+      this.set({ windows: ordered([...others, window]), selected, refs }); return;
+    }
     // What a closed window said and asked goes with it, and what was being typed in it.
     this.keep(window.id, ''); this.attach(window.id, []);
     const { [window.id]: _run, ...live } = this.state.live, { [window.id]: _conversation, ...sessions } = this.state.sessions;
@@ -774,6 +787,7 @@ export class App {
     if (queued?.images?.length) this.attach(window, [...queued.images, ...this.state.attached[window] ?? []]);
     return queued ? [...queued.steering, ...queued.followUp] : [];
   }
+  async regenerateTitle(window: string) { await this.ask('regenerateTitle', { window }); }
   async rename(window: string, name: string) { await this.ask('rename', { window, name }); }
   async complete(window: string) { await this.ask('complete', { window }); }
   private files = new Map<string, Promise<boolean>>();

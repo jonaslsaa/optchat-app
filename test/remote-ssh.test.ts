@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
 import { Duplex, duplexPair, PassThrough } from 'node:stream';
@@ -9,6 +9,7 @@ import { text } from 'node:stream/consumers';
 import { setTimeout as wait } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { Mux, VERSION } from '../src/server/remote/mux.ts';
+import { trimLog } from '../src/server/remote/helper.ts';
 import { Transport } from '../src/server/remote/transport.ts';
 import { temporaryHome } from './support.ts';
 
@@ -19,7 +20,7 @@ const until = async (ready: () => boolean) => {
 };
 
 /** Fake ssh executes just its final argument (OpenSSH's remote shell command), with an isolated account and fake Pi. */
-function account(t: TestContext, shell = (command: string) => command) {
+function account(t: TestContext, shell = (command: string) => command, extraEnv: Record<string, string> = {}) {
   const home = temporaryHome(), root = join(home, '.optchat-remote'), bin = join(home, 'bin'), plugin = join(home, 'π-🌍');
   mkdirSync(bin);
   mkdirSync(plugin);
@@ -31,7 +32,7 @@ function account(t: TestContext, shell = (command: string) => command) {
     attempts.push(args);
     const child = spawn('/bin/sh', ['-c', "printf 'shell startup noise 😃'; " + shell(args.at(-1)!)], { cwd: home, env: {
       HOME: home, OPTCHAT_HOME: join(home, 'profiles'), OPTCHAT_APP_HOME: join(home, 'app'), PATH: bin,
-      PI_CODING_AGENT_DIR: join(home, 'pi'), OPTCHAT_DAEMON_IDLE_MS: '1500',
+      PI_CODING_AGENT_DIR: join(home, 'pi'), OPTCHAT_DAEMON_IDLE_MS: '1500', ...extraEnv,
     } });
     children.push(child);
     return child;
@@ -233,10 +234,13 @@ test('a graceful channel close flushes both chunks even when the second write is
   route(source, sink);
   const body = Buffer.concat([Buffer.alloc(48 * 1024, 1), Buffer.alloc(48 * 1024, 2)]);
   source.end(body);
-  await once(sink, 'close');
+  await once(sink, 'finish');
+  assert.equal(sink.destroyed, false);
   const delivered = Buffer.concat(received);
   assert.equal(delivered.length, body.length);
   assert.deepEqual(delivered, body);
+  sink.push(null);
+  await once(sink, 'close');
 });
 
 test('cancelling a channel does not wait for a paused receiver', async () => {
@@ -301,4 +305,116 @@ test('a stalled wire cannot accumulate unlimited control responses', () => {
   for (let id = 0; id < 24; id++) mux.send({ type: 'res', id, value: 'x'.repeat(64 * 1024) });
   assert.equal(errors.length, 1);
   assert.match(errors[0].message, /queue full/);
+});
+
+test('a half-closed channel still delivers the peer reply across multiple chunks', async () => {
+  const [source, client] = duplexPair(), [sink, server] = duplexPair();
+  route(source, sink);
+  client.end('request');
+  assert.equal(await text(server), 'request');
+  const reply = 'r'.repeat(200_000);
+  server.end(reply);
+  assert.equal(await text(client), reply);
+  await until(() => source.destroyed && sink.destroyed);
+});
+
+test('a half-closed socket with default allowHalfOpen=false still delivers the full reverse reply', async t => {
+  const [source, client] = duplexPair(), [sink, server] = duplexPair();
+  source.allowHalfOpen = false;
+  sink.allowHalfOpen = false;
+  route(source, sink);
+  client.end('request');
+  assert.equal(await text(server), 'request');
+  const reply = 'r'.repeat(200_000);
+  server.end(reply);
+  assert.equal(await text(client), reply);
+  await until(() => source.destroyed && sink.destroyed);
+
+  // Also verify with a real net.connect() socket (default allowHalfOpen: false) attached to Mux.
+  const home = temporaryHome(), sock = join(home, 'half-open.sock');
+  const srv = createServer({ allowHalfOpen: true }, peer => {
+    void text(peer).then(req => {
+      assert.equal(req, 'ping');
+      peer.end(reply);
+    });
+  });
+  srv.listen(sock);
+  await once(srv, 'listening');
+  t.after(() => srv.close());
+  const upstream = connect(sock);
+  await once(upstream, 'connect');
+  const [bridge, caller] = duplexPair();
+  bridge.allowHalfOpen = false;
+  route(bridge, upstream);
+  caller.end('ping');
+  assert.equal(await text(caller), reply);
+  await until(() => bridge.destroyed && upstream.destroyed);
+});
+
+test('destroying a half-closed channel aborts the peer stream instead of leaking it', async () => {
+  const [source, client] = duplexPair(), [sink, server] = duplexPair();
+  route(source, sink);
+  client.end('request');
+  assert.equal(await text(server), 'request');
+  source.destroy();
+  await once(sink, 'close');
+  assert.equal(sink.destroyed, true);
+});
+
+test('echo channel over SSH delivers the full payload when the caller half-closes immediately', async t => {
+  const { machine } = account(t);
+  const link = await machine().connect();
+  const [channel, caller] = duplexPair();
+  link.open(channel, 'echo');
+  const payload = 'e'.repeat(200_000);
+  caller.end(payload);
+  assert.equal(await text(caller), payload);
+});
+
+test('daemon.log stays bounded across restarts and keeps recent diagnostics', async t => {
+  const { root, machine } = account(t, undefined, { OPTCHAT_DAEMON_LOG_MAX_BYTES: '4096' });
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const log = join(root, 'daemon.log');
+  const lines = Array.from({ length: 400 }, (_, i) => `diagnostic line ${i} ${'x'.repeat(40)}`).join('\n') + '\nLATEST-DIAGNOSTIC\n';
+  writeFileSync(log, lines, { mode: 0o600 });
+  assert.ok(statSync(log).size > 4096);
+  const link = await machine().connect();
+  assert.equal(await link.ping(), 'pong');
+  const info = statSync(log);
+  assert.ok(info.size <= 4096, `expected daemon.log <= 4096 bytes, got ${info.size}`);
+  assert.equal(info.mode & 0o777, 0o600);
+  assert.match(readFileSync(log, 'utf8'), /LATEST-DIAGNOSTIC/);
+});
+
+test('trimLog skips partial multi-byte UTF-8 sequences when trimming a long line without newlines', () => {
+  const dir = temporaryHome(), log = join(dir, 'daemon.log');
+  writeFileSync(log, '🦊'.repeat(400) + 'a', { mode: 0o600 });
+  trimLog(log, 1024);
+  const content = readFileSync(log, 'utf8');
+  assert.ok(Buffer.byteLength(content) <= 1024);
+  assert.equal(content.includes('\uFFFD'), false);
+  assert.ok(content.startsWith('🦊'));
+});
+
+test('connecting prunes stale helper versions and orphaned upload temp files without touching active ones', async t => {
+  const { root, machine } = account(t);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const past = new Date(Date.now() - 60 * 60_000);
+  const oldHelper = join(root, `server-${'a'.repeat(64)}.mjs`);
+  const recentOther = join(root, `server-${'b'.repeat(64)}.mjs`);
+  const deadTemp = join(root, `server-${'c'.repeat(64)}.mjs.99999999`);
+  const liveTemp = join(root, `server-${'d'.repeat(64)}.mjs.${process.pid}`);
+  const staleTemp = join(root, `server-${'e'.repeat(64)}.mjs.${process.pid}`);
+  const unrelated = join(root, 'keep.txt');
+  for (const file of [oldHelper, recentOther, deadTemp, liveTemp, staleTemp, unrelated]) writeFileSync(file, 'placeholder', { mode: 0o600 });
+  utimesSync(oldHelper, past, past);
+  utimesSync(staleTemp, past, past);
+  const link = await machine().connect();
+  assert.equal(await link.ping(), 'pong');
+  assert.equal(existsSync(oldHelper), false);
+  assert.equal(existsSync(recentOther), true);
+  assert.equal(existsSync(deadTemp), false);
+  assert.equal(existsSync(liveTemp), true);
+  assert.equal(existsSync(staleTemp), false);
+  assert.equal(existsSync(unrelated), true);
 });

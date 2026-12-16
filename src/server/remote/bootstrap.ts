@@ -31,8 +31,15 @@ if (!fs.existsSync(file)) {
   }
   if (require('node:crypto').createHash('sha256').update(data).digest('hex') !== hash) throw Error('Invalid helper upload');
   const temp = file + '.' + process.pid;
-  fs.writeFileSync(temp, data, { mode: 0o600 });
-  fs.renameSync(temp, file);
+  try {
+    fs.writeFileSync(temp, data, { mode: 0o600 });
+    fs.renameSync(temp, file);
+  } catch (error) {
+    try { fs.unlinkSync(temp); } catch {}
+    throw error;
+  }
+} else {
+  try { const now = new Date(); fs.utimesSync(file, now, now); } catch {}
 }
 process.env.PATH = [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(':');
 process.argv = [process.execPath, file, '--bridge'];

@@ -1,16 +1,65 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, closeSync, fchmodSync, lstatSync, openSync, rmSync } from 'node:fs';
+import { chmodSync, closeSync, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readSync, rmSync, writeSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Mux, VERSION, type Control } from './mux.ts';
 import { probe } from './probe.ts';
 
-const file = process.argv[1], root = dirname(file), socket = join(root, `daemon-v${VERSION}.sock`);
-if (Buffer.byteLength(socket) > 103) throw new Error('The remote home path is too long for the daemon socket');
+const file = process.argv[1] ?? '', root = dirname(file), socket = join(root, `daemon-v${VERSION}.sock`), logPath = join(root, 'daemon.log');
+const configuredLog = Number(process.env.OPTCHAT_DAEMON_LOG_MAX_BYTES);
+const MAX_LOG = Number.isFinite(configuredLog) && configuredLog >= 1024 ? configuredLog : 512 * 1024;
+const HELPER_GRACE_MS = 5 * 60_000, TEMP_GRACE_MS = 10 * 60_000;
+const HELPER_FILE = /^server-[a-f0-9]{64}\.mjs$/;
+const TEMP_FILE = /^server-[a-f0-9]{64}\.mjs\.(\d+)$/;
+
+function pidAlive(pid: number) {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 2_147_483_647) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+}
+
+/** Keep daemon.log bounded in place (same inode and 0600 mode), retaining the newest tail on a line or UTF-8 boundary
+ * (best-effort across concurrent appends). */
+export function trimLog(path: string, max = MAX_LOG) {
+  try {
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.size <= max) return;
+    const keep = Math.floor(max / 2), tail = Buffer.alloc(keep);
+    const fd = openSync(path, 'r+');
+    try {
+      const size = fstatSync(fd).size;
+      if (size <= max) return;
+      if (readSync(fd, tail, 0, keep, size - keep) < keep) return; // Another bridge may have trimmed first.
+      const newline = tail.indexOf(10);
+      let start = newline >= 0 && newline + 1 < tail.length ? newline + 1 : 0;
+      if (!start) while (start < tail.length && (tail[start] & 0xc0) === 0x80) start++;
+      const slice = tail.subarray(start);
+      for (let at = 0; at < slice.length;) at += writeSync(fd, slice, at, slice.length - at, at);
+      ftruncateSync(fd, slice.length);
+    } finally { closeSync(fd); }
+  } catch { /* Never let log trimming break the bridge or daemon. */ }
+}
+
+/** Drop superseded helpers past a short grace window and orphaned upload temp files without disturbing active peers. */
+export function pruneHelpers(dir: string, current: string, now = Date.now()) {
+  let entries: string[];
+  try { entries = readdirSync(dir); } catch { return; }
+  for (const name of entries) {
+    if (name === current) continue;
+    const temp = TEMP_FILE.exec(name);
+    if (!temp && !HELPER_FILE.test(name)) continue;
+    const path = join(dir, name);
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info?.isFile()) continue;
+    const age = now - info.mtimeMs;
+    const stale = temp ? Number(temp[1]) !== process.pid && (!pidAlive(Number(temp[1])) || age > TEMP_GRACE_MS) : age > HELPER_GRACE_MS;
+    if (stale) try { rmSync(path, { force: true }); } catch {}
+  }
+}
 
 async function dial() {
   const client = connect(socket);
@@ -43,6 +92,12 @@ async function bind(server: Server) {
 
 /** The daemon, not the disposable bridge, owns process lifetimes. A reconnect replaces just its Home's stream. */
 async function daemon() {
+  const writeStderr = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((...args: Parameters<typeof process.stderr.write>) => {
+    const ok = writeStderr(...args);
+    trimLog(logPath);
+    return ok;
+  }) as typeof process.stderr.write;
   const boot = randomUUID(), homes = new Map<string, { gen: number; supersede: () => void }>();
   let bridges = 0, idle: NodeJS.Timeout;
   const sleep = () => {
@@ -99,12 +154,14 @@ async function daemon() {
 }
 
 async function bridge() {
+  pruneHelpers(root, basename(file));
   for (let attempt = 0; ; attempt++) {
     let client: Socket;
     try { client = await dial(); } catch (error) {
       if (attempt >= 100 || !['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       if (!attempt) {
-        const log = openSync(join(root, 'daemon.log'), 'a', 0o600);
+        trimLog(logPath);
+        const log = openSync(logPath, 'a', 0o600);
         try {
           fchmodSync(log, 0o600);
           spawn(process.execPath, [file, '--daemon'], { stdio: ['ignore', 'ignore', log], detached: true }).unref();
@@ -122,5 +179,8 @@ async function bridge() {
   }
 }
 
-if (process.argv[2] === '--daemon') await daemon();
-else if (process.argv[2] === '--bridge') await bridge();
+if (process.argv[2] === '--daemon' || process.argv[2] === '--bridge') {
+  if (Buffer.byteLength(socket) > 103) throw new Error('The remote home path is too long for the daemon socket');
+  if (process.argv[2] === '--daemon') await daemon();
+  else await bridge();
+}

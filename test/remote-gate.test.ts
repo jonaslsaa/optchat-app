@@ -532,6 +532,21 @@ test('forget releases an offline window after a failed close, but only once the 
   remote.checkWindows([], windows.list().windows);
 });
 
+test('a stopped remote window can be forgotten if close cannot reach the old machine', async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work');
+  const { account, remote, lab, bridges } = accountFor(t, home);
+  const window = `work/w-${crypto.randomUUID()}`;
+  saveWindow(queueDirectory(join(home, 'app'), home), { id: window, profile: 'work', role: 'connected', machine: lab.id, cwd: lab.cwd, agent: 'first', status: 'stopped', seq: 0 });
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  writeFileSync(join(account, 'deny'), '');
+  await assert.rejects(windows.close({ window }), /Permission denied/);
+  await windows.close({ window, forget: true });
+  assert.equal(bridges.length, 1);
+  remote.checkWindows([], windows.list().windows);
+});
+
 test('a failed first start retries with the picked model after SSH recovers', async t => {
   const home = temporaryHome(), work = await owner(t, home, 'work');
   const { account, remote, lab } = accountFor(t, home), offline = join(account, 'offline');

@@ -93,7 +93,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
     // on a shelf has neither: what is handed off stays, and a right click removes it (or a Pi that never answers Complete).
     // Offline the only action is a confirmed local removal, even for windows on a shelf.
     const clock = window.completionQueued && !window.offline;
-    const end = !connected ? undefined : window.offline ? 'forget' : canComplete(window) ? 'complete' : on ? undefined : 'close';
+    const end = !connected ? undefined : window.offline || window.closeFailed ? 'forget' : canComplete(window) ? 'complete' : on ? undefined : 'close';
     return (
       <li key={window.id} data-row={connected && !window.offline ? window.id : undefined} data-completion={clock ? window.id : undefined} data-regenerate={window.titling ? 'busy' : started ? 'ready' : undefined} className="group/row relative">
         <button type="button" aria-current={active || undefined} onClick={() => { onPick(); app.select(window.id); }}
@@ -151,7 +151,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
   );
 }
 
-/** Mounted only while offline. A reconnect dismisses the question rather than changing what the button does. */
+/** Mounted while offline or after a failed close of a stopped window. A reconnect dismisses the question rather than changing what the button does. */
 function ForgetWindow({ window, name, machine }: { window: WindowState; name: string; machine: string }) {
   const box = useRef<HTMLDialogElement>(null), inside = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   const [shown, show] = useState(false), close = () => box.current?.close();

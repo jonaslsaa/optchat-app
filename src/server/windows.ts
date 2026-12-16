@@ -290,7 +290,7 @@ export class Windows {
   async close({ window, forget }: Params<'close'>): Promise<Result<'close'>> {
     const opened = this.get(window);
     // Never turn a stale confirmation into a stop if the connection came back.
-    if (forget && !(opened.state.machine && opened.state.offline)) throw new Error('Only an offline remote window can be forgotten.');
+    if (forget && !(opened.state.machine && (opened.state.offline || opened.state.closeFailed))) throw new Error('Only an offline remote window can be forgotten.');
     if (!forget && opened.state.offline) throw offline();
     if (!isMain(opened) && opened.followUps.pending) throw new Error('Send or remove the queued messages before closing this window.');
     await (opened.closing ??= (async () => {
@@ -306,6 +306,12 @@ export class Windows {
         }
       } catch (error) {
         if (!isMain(opened)) delete opened.closed;
+        // A stopped window has no connection listener. Offer Forget without making the
+        // composer queue messages for a reconnect that isn't coming.
+        if (!opened.pi && opened.state.machine) {
+          opened.state.closeFailed = true;
+          this.changed(opened);
+        }
         throw error;
       }
       if (opened.closed && this.windows.delete(window)) { opened.state.status = 'closed'; this.changed(opened); }
@@ -566,7 +572,7 @@ export class Windows {
     });
     Object.assign(opened, { pi, loaded: prepared.loaded, records: [], dropped: state.seq, fault: undefined });
     opened.ui.clear();
-    state.status = 'starting'; delete state.error; this.changed(opened);
+    state.status = 'starting'; delete state.error; delete state.closeFailed; this.changed(opened);
     const before = state.model;
     const attached = () => {
       if (opened.closed || opened.pi !== pi) throw new Error(`${state.id} was closed while starting.`);

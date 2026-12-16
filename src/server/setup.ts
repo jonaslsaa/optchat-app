@@ -7,7 +7,10 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type Params, type Result, type Setup as State } from '../protocol.ts';
 import { catalog } from './models.ts';
+import { older } from './versions.ts';
 import { killTree } from './pi.ts';
+
+export { older };
 
 /** What a chat needs before it can run, and getting it: Pi, pi-optchat installed in that Pi, and a model provider that is logged
  * in. The shape follows T3 Code's provider checks (its `provider-pi/src/server/status.ts` and `providerMaintenanceRunner.ts`):
@@ -60,11 +63,6 @@ const ALONE: Record<Exclude<Source, 'npm'>, string> = { pinned: 'Pinned to its v
 interface Checked { found?: Found; source?: Source; state: Omit<State, 'job'> }
 /** How much of what an install printed is kept to explain its failure, and how much of one line. */
 const TAIL = 4000, LINE = 1000;
-/** Whether a version is before another, by its three numbers: a pre-release counts as its release. */
-export const older = (version: string, than: string) => {
-  const [a, b] = [version, than].map(v => /(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number) ?? [0, 0, 0]);
-  return a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2];
-};
 const Manifest = Type.Object({ name: Type.Literal('pi-optchat'), version: Type.String() });
 /** pi-optchat's `package.json` in `path`, if that is where it is. */
 const manifest = (path: string) => {

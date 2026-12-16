@@ -259,7 +259,8 @@ class Link {
     });
     socket.on('error', () => socket.destroy());
     try {
-      announce(socket, { kind: 'link', machine: machine.id });
+      const linkInfo = { kind: 'link', machine: machine.id, cwd: machine.cwd || '~' } as const;
+      announce(socket, linkInfo);
       link.open(socket, { kind: 'worker', key });
       this.wanted = false;
     } catch (error) { this.socket = undefined; socket.destroy(); throw error; }

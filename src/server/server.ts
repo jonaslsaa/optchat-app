@@ -23,6 +23,7 @@ import { sshHosts } from './remote/ssh-config.ts';
 import { appHome, isDirectory, readSettings, readThemes, writeSettings } from './settings.ts';
 import { Setup, type Launch, type SetupOptions } from './setup.ts';
 import { usage } from './usage.ts';
+import { MINIMUM_REMOTE, older } from './versions.ts';
 import { Windows, type WindowsOptions } from './windows.ts';
 
 export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'grace'>> {
@@ -128,6 +129,12 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     const found = editors();
     launcher(opening(found, preferred(found, settings.editor), file, line));
   };
+  const checkMachine = async (id: string, plan?: string): Promise<Result<'checkMachine'>> => {
+    const version = await setup.optchatVersion();
+    if (!version || older(version, MINIMUM_REMOTE)) return { status: 'error',
+      message: `Remote work needs pi-optchat ${MINIMUM_REMOTE} or newer on this computer. Update it in Settings → General, then try again.` };
+    return remote.check(machine(id), !!opener, plan);
+  };
   const handlers: { [M in Method]: (params: Params<M>, client: WebSocket) => Result<M> | Promise<Result<M>> } = {
     agents: params => agents.list(params), agent: params => agents.one(params), github: params => github.list(params),
     isFile: ({ window, path }) => { const at = folder(window); return { file: at !== undefined && inside(at, path) !== undefined }; },
@@ -170,8 +177,8 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     update: () => ({ ...updating && { update: updating } }),
     updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },
     machineMemory: params => remote.machineMemory(params), deleteMachineMemory: params => remote.deleteMachineMemory(params),
-    checkMachine: ({ id }) => remote.check(machine(id), !!opener),
-    installMachine: ({ id, plan }) => remote.check(machine(id), !!opener, plan),
+    checkMachine: ({ id }) => checkMachine(id),
+    installMachine: ({ id, plan }) => checkMachine(id, plan),
     signInMachine: async ({ id, provider }) => {
       await setup.openTerminal(`remote-${id}-${provider ?? 'pi'}`, signInCommand(machine(id), provider));
       return {};

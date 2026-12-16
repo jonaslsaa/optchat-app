@@ -2,7 +2,7 @@ import type { Check } from './probe.ts';
 import type { Duplex, Readable, Writable } from 'node:stream';
 import type { AgentChannel } from './agent.ts';
 
-export const VERSION = 10;
+export const VERSION = 11;
 export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
 export type ReplicaChannel = { kind: 'replica'; key: string } & ({ action: 'delete' } | { action: 'sync'; generation: string; used: boolean });
 export type WorkerChannel = { kind: 'worker'; key: string };

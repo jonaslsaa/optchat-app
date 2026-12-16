@@ -3,6 +3,7 @@ import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { hostname, homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
+import { MINIMUM_REMOTE, older } from '../versions.ts';
 
 const run = promisify(execFile);
 async function ask(command: string, args: string[]) {
@@ -101,7 +102,10 @@ export async function check(spec: Check): Promise<Checked> {
     await install(pi.path, ['install', 'npm:pi-optchat']);
     return check({ ...spec, install: undefined });
   }
-  try { await workerSocket(optchat, homedir(), spec.protocol); } catch (error) {
+  try {
+    if (older(optchat.version, MINIMUM_REMOTE)) throw new Error(`Remote work requires pi-optchat ${MINIMUM_REMOTE} or newer.`);
+    await workerSocket(optchat, homedir(), spec.protocol);
+  } catch (error) {
     if (!updatable) throw new Error(`Update your pinned or local pi-optchat ${optchat.version} on the machine. ${String(error)}`);
     if (spec.install !== 'update') return { ...versions, need: 'update' };
     await install(pi.path, ['update', 'npm:pi-optchat']);

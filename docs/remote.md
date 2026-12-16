@@ -51,3 +51,7 @@ The panel lists Home’s run records and sends all controls through Home. Only a
 - `ready`: the helper found a Pi, a compatible pi-optchat, and a nonempty offline model list. This does not make a paid model request or test every provider. `error` explains what to fix before retrying; e.g. verify a first host key in a terminal.
 
 A bare Linux x64/arm64 account without a suitable Node can opt into a private Node 24 with npm under `~/.optchat-remote/node`. This step alone runs before the helper, via a one-off batch SSH command. The script downloads the official archive with curl or wget and checks SHA-256. Later non-interactive connections find that Node without a login shell. Pi on PATH (or an explicit path) takes precedence over the app's private `~/.optchat-remote/pi` fallback. Pi manages its own `npm:pi-optchat` package; pinned versions and checkouts must be updated by their owner.
+
+### Versions and folder changes
+
+Machine setup requires pi-optchat 0.14.1 or later on both machines. Local-only profiles keep their existing minimum. The app sends the current folder to Home on every link, including `~` when the field was cleared. A worker uses it for new agents without moving active runs or resumed sessions.

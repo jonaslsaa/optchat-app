@@ -31,13 +31,14 @@ echo npm >> "$HOME/actions"
   script(join(home, 'fake-pi'), `case "$1" in
   --version) echo 1.10.0 ;;
   list) if [ -f "$HOME/source" ]; then /bin/cat "$HOME/source"; echo "  $HOME/plugin"; fi ;;
-  install|update) echo "$*" >> "$HOME/actions"; echo "$2" > "$HOME/source"; /bin/cp "$HOME/latest.js" "$HOME/plugin/files.js" ;;
+  install|update) echo "$*" >> "$HOME/actions"; echo "$2" > "$HOME/source"; /bin/cp "$HOME/latest.json" "$HOME/plugin/package.json"; /bin/cp "$HOME/latest.js" "$HOME/plugin/files.js" ;;
   --offline) test "$(command -v pi)" = "$0"; if [ -e "$HOME/signed-in" ]; then echo 'provider model context'; echo 'private stuff'; else echo 'No models available.'; fi ;;
   auth) echo "$*" > "$HOME/signed-in" ;;
   *) exit 1 ;;
 esac`);
   mkdirSync(join(home, 'plugin'));
-  writeFileSync(join(home, 'plugin/package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.14.0', type: 'module', exports: { './files': './files.js' } }));
+  writeFileSync(join(home, 'plugin/package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.14.1', type: 'module', exports: { './files': './files.js' } }));
+  writeFileSync(join(home, 'latest.json'), readFileSync(join(home, 'plugin/package.json')));
   writeFileSync(join(home, 'latest.js'), `export const REMOTE_PROTOCOL=${REMOTE_PROTOCOL}, profileSocket=()=>'/tmp/not-opened';`);
   const launch = (args: string[]) => spawn(join(bin, 'ssh'), args, { cwd: home, env });
   const remote = new Remote({ home, owned: async () => assert.fail(), warn: assert.fail, transport: { launch } });
@@ -65,7 +66,7 @@ test('bare machine: consent covers only this destination, private Node and Pi su
   assert.equal(installed.terminal, true);
   execFileSync('/bin/sh', ['-c', signInCommand(lab, 'github-copilot')], { cwd: home, env });
   assert.equal(readFileSync(join(home, 'signed-in'), 'utf8'), 'auth login github-copilot --no-browser\n');
-  assert.deepEqual(await check(offer.plan), { status: 'ready', message: 'Connected. Pi is ready.', node: process.versions.node, pi: '1.10.0', optchat: '0.14.0' });
+  assert.deepEqual(await check(offer.plan), { status: 'ready', message: 'Connected. Pi is ready.', node: process.versions.node, pi: '1.10.0', optchat: '0.14.1' });
   assert.equal(readFileSync(join(home, 'actions'), 'utf8'), 'npm\ninstall npm:pi-optchat\n');
 });
 
@@ -75,8 +76,11 @@ test('uses existing Pi and never replaces a pinned plugin; upgrading an unpinned
   symlinkSync(join(home, 'fake-pi'), join(bin, 'pi'));
   const missing = await check();
   assert.ok(missing.plan);
-  writeFileSync(join(home, 'plugin/files.js'), 'export const REMOTE_PROTOCOL=0;');
-  writeFileSync(join(home, 'source'), 'npm:pi-optchat@0.13.1\n');
+  // 0.14.0 speaks the same wire protocol but lacks crash-safe reports.
+  const manifest = join(home, 'plugin/package.json'), current = readFileSync(manifest, 'utf8');
+  writeFileSync(manifest, current.replace('0.14.1', '0.14.0'));
+  writeFileSync(join(home, 'plugin/files.js'), readFileSync(join(home, 'latest.js')));
+  writeFileSync(join(home, 'source'), 'npm:pi-optchat@0.14.0\n');
   const pinned = await check(missing.plan);
   assert.equal(pinned.status, 'error');
   assert.match(pinned.message, /pinned/);
@@ -84,7 +88,9 @@ test('uses existing Pi and never replaces a pinned plugin; upgrading an unpinned
   const update = await check(missing.plan);
   assert.match(update.message, /pi update/);
   assert.ok(update.plan && !existsSync(join(home, 'actions')));
-  assert.equal((await check(update.plan)).status, 'login');
+  const updated = await check(update.plan);
+  assert.equal(updated.status, 'login');
+  assert.equal(updated.optchat, '0.14.1');
   assert.equal(readFileSync(join(home, 'actions'), 'utf8'), 'update npm:pi-optchat\n');
   assert.match((await check(undefined, { ...lab, cwd: '~/missing' })).message, /folder/);
 });
@@ -95,6 +101,7 @@ test('signInMachine opens the saved destination in the local terminal, never a c
   const client = await connect(server.url);
   t.after(async () => { client.close(); await server.close(); });
   await client.request('addMachine', lab);
+  assert.match((await client.request('checkMachine', { id: lab.id })).message, /on this computer/);
   await client.request('signInMachine', { id: lab.id, provider: 'anthropic' });
   const lines = readFileSync(join(app, 'sign-in-remote-lab-anthropic.command'), 'utf8');
   assert.match(lines, /ssh -t -l alice -p 2222 -- lab-host .*auth login anthropic --no-browser/);

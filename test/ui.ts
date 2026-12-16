@@ -2413,7 +2413,9 @@ test('what a chat names by number is said in words, the number only in its toolt
   const page = await open('recalled'), hex = /\b(ce3d516d|a41f09c2|5d0e6f1b|b2c4e6f8)\b/;
   await page.getByRole('button', { name: /Worked for/ }).last().click();
   const rows = page.locator('[role=button][aria-expanded]').filter({ hasText: /^(Looked|Told)/ });
-  await rows.filter({ hasText: 'Looked back 3 messages' }).waitFor();
+  const nearby = rows.filter({ hasText: 'Looked back 3 messages' });
+  await nearby.click();
+  assert.equal(await nearby.innerText(), 'Looked back 3 messages\nOne WebSocket carrying JSON…');
   await rows.filter({ hasText: 'Looked back to last week' }).waitFor();
   await rows.filter({ hasText: 'Looked at agent “How T3 Code reconnects”' }).waitFor();
   const told = rows.filter({ hasText: 'Told “Run the shutdown test on Windows”' });

@@ -6,6 +6,7 @@ import type { Agent, WindowState } from '../protocol.ts';
 import { among, doing, named, stood } from './agents.ts';
 import { CiteButton, CiteGroup, type CiteMessage } from './Cite.tsx';
 import { asTyped, inlined, previewed, written, type Cite, type Place } from './cite.ts';
+import { lookupText } from './memory.ts';
 import { Markdown } from './Markdown.tsx';
 import { act, started, thoughtLine, took, wanted, worked, type Names, type Part, type Step, type Thinking, type Tool, type Wanted } from './transcript.ts';
 import { Button, cn, CopyButton, Spinner, StatusDot } from './ui.tsx';
@@ -134,12 +135,12 @@ function ToolRow({ step, live, running, profile }: { step: Tool; live: boolean; 
       {open && (
         <WorkLogDetails followLive={step.output === undefined}>
           {/* What the line says in words, the call named by number. */}
-          {hint && <p className="font-mono text-2xs text-secondary-label">{hint}</p>}
+          {hint && step.name !== 'zoom' && <p className="font-mono text-2xs text-secondary-label">{hint}</p>}
           {/* A diff has the whole box to scroll in, its wrapped lines under their text, and what Pi printed under it ("Successfully
               replaced…") says nothing the line does not. */}
           {detail.length > 0 && <Output className={cn(stat && 'max-h-none shrink-0')}>{detail.map((shown, index) => <span key={index} className={cn('-mx-2.5 block px-2.5', stat && 'ps-[calc(0.625rem+2ch)] -indent-[2ch]', shown.change && CHANGES[shown.change])}>{shown.text}</span>)}</Output>}
           {step.images && <div className="flex flex-wrap gap-2">{step.images.map((image, at) => <ToolImage key={at} src={source(profile, image)} />)}</div>}
-          {stat ? null : printed ? <Output>{printed}</Output> : step.images ? null : <p className="text-2xs text-secondary-label">{live && step.output === undefined ? 'No output yet.' : 'No output.'}</p>}
+          {stat ? null : printed ? <Output>{step.name === 'zoom' && !step.failed ? lookupText(step.args, printed) : printed}</Output> : step.images ? null : <p className="text-2xs text-secondary-label">{live && step.output === undefined ? 'No output yet.' : 'No output.'}</p>}
         </WorkLogDetails>
       )}
     </WorkLogRow>

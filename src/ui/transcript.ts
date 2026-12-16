@@ -582,7 +582,7 @@ export function act({ key: place, name, args, output, failed, date }: Tool, live
   }
   // Pi gives null for an argument the agent left out.
   const given = Object.fromEntries(Object.entries(args).filter(([, value]) => value != null));
-  const key = NAMED.find(key => key in given) ?? Object.keys(given)[0] ?? '', first = given[key], { path, offset, limit, n, edits, content, message } = given;
+  const key = NAMED.find(key => key in given) ?? Object.keys(given)[0] ?? '', first = given[key], { path, offset, limit, edits, content, message } = given;
   let subject = typeof first === 'string' ? first : first === undefined ? '' : JSON.stringify(first), detail: Shown[] | undefined, stat: Stat | false = false, hint: string | undefined, verbs = VERBS[name];
   const opened = name === 'zoom' ? zoomed(given) : undefined;
   // How long a command may take is nobody's news.
@@ -600,7 +600,6 @@ export function act({ key: place, name, args, output, failed, date }: Tool, live
     // Counted in messages while the line is close, unless it holds more than one day: from its last message it is close, and
     // it goes back much further.
     const { line } = opened, back = names.logged ? place - (line.id + line.n - 1) : 0, span = names.span?.(line), days = span && midnight(Date.parse(span.from)) !== midnight(Date.parse(span.to));
-    said.push('n');
     hint = `${line.id}+${line.n}`;
     subject = back > 0 && back < MESSAGES && !days ? `${back} ${back === 1 ? 'message' : 'messages'}` : span ? lookedBack(span, date === undefined ? undefined : Date.parse(date), names.now ?? Date.now()) : 'in memory';
   }
@@ -622,6 +621,11 @@ export function act({ key: place, name, args, output, failed, date }: Tool, live
     said.push('id');
     subject = title ? quoted(title) : 'an agent';
     if (typeof message === 'string') detail = [{ text: message }];
+  }
+  // Lookups open straight to the result. Keep the request in the tooltip only.
+  if (opened) {
+    detail = [];
+    if (offset !== undefined || limit !== undefined) hint += `\n${JSON.stringify(given)}`;
   }
   const [line, ...more] = subject.split('\n');
   detail ??= Object.keys(given).some(key => !said.includes(key)) ? [{ text: JSON.stringify(given, null, 2) }] : more.length ? [{ text: subject }] : [];

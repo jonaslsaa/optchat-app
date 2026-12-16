@@ -1,5 +1,5 @@
 import type { Hit, Line, Message, Result, WindowState } from '../protocol.ts';
-import { act, NOTHING_WANTED, reported, updateText, wanted, type Names, type Tool, type Wanted } from './transcript.ts';
+import { act, NOTHING_WANTED, reported, updateText, wanted, zoomed, type Names, type Tool, type Wanted } from './transcript.ts';
 
 /** A search of the memory: the `text` in its box, and the last answer: the text it was asked for (`of`), the messages found
  * so far, newest first, and how many older ones there are to ask for (`more`). While the answer for what was just typed is
@@ -64,6 +64,20 @@ const HEAD = /^(?:\[IMP ([^\]\n]+)\] )?(user|talk|tool|echo|work|note): /;
 export function leaf({ kind, text = '' }: Pick<Line, 'kind' | 'text'>): { kind?: Kind; imported?: string; text: string } {
   const [head = '', imported, said] = HEAD.exec(text) ?? [];
   return { kind: kind ?? (said as Kind | undefined), ...imported !== undefined && { imported }, text: text.slice(head.length) };
+}
+/** Only the text of a zoom result. Strip the outer memory header, never a similar line quoted inside a message.
+ * Pi ends a page with instructions for the next lookup; an ellipsis is enough when there is more. */
+export function lookupText(args: Tool['args'], text: string): string {
+  const opened = zoomed(args);
+  if (!opened) return text;
+  if ('run' in opened) return text.replace(/\n\[characters \d+-\d+ of \d+(; go on with offset \d+)?\]$/, (_, more) => more ? '…' : '');
+  const { id, n } = opened.line;
+  // A summary opens into two single-line summaries. Keep their speaker labels.
+  if (n > 1) return text.replace(/^\d+\+\d+\|/gm, '');
+  const prefix = `${id}+1|`;
+  if (!text.startsWith(prefix)) return text;
+  const body = leaf({ text: text.slice(prefix.length) }).text;
+  return body.replace(/\n\[showing characters \d+-\d+ of \d+(; next page: offset \d+)?\](?:\n\[note: this message is only [\d,]+ characters and fits in one zoom; offset\/limit are for messages over [\d,]+\])?$/, (_, more) => more ? '…' : '');
 }
 /** A tool call as the log keeps it, `name {json}` (a short one), where the text is one. */
 function parsed(text: string): Pick<Tool, 'name' | 'args'> | undefined {

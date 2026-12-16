@@ -121,7 +121,7 @@ function updateRole(opened: Projection, status: unknown, change: Change) {
   change.changed = true;
 }
 
-export type Snapshot = Omit<Projection, 'generation' | 'ui'> & { ui: [string, PiRecord][] };
+export type Snapshot = Omit<Projection, 'generation' | 'ui'> & { ui: [string, PiRecord][]; modelKnown?: boolean };
 
 /** Replace a view without playing its last run twice. Keep local sequence numbers monotone across Pi restarts. */
 export function restore(opened: Projection, snapshot: Snapshot) {

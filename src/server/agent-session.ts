@@ -12,12 +12,14 @@ interface CachedSession {
   ctimeNs: bigint;
   ino: bigint;
   offset: number;
+  head: Buffer;
+  tail: Buffer;
   id: string;
   task: string;
   messages: Message[];
   images: ImageRef[];
 }
-const KEPT = 20;
+const KEPT = 20, ANCHOR = 64;
 export const isObject = (value: unknown): value is Message => typeof value === 'object' && value !== null;
 /** A report can outlast its agent. Look up exactly that agent; never walk every run to show a single picture. */
 export function agentRun(directory: string, id: string) {
@@ -38,6 +40,27 @@ function readSlice(fd: number, offset: number, length: number) {
     read += n;
   }
   return read === length ? bytes : bytes.subarray(0, read);
+}
+
+function matchesAnchor(fd: number, prev: CachedSession) {
+  if (!prev.offset) return false;
+  if (!readSlice(fd, 0, prev.head.length).equals(prev.head)) return false;
+  if (prev.offset <= prev.head.length) return true;
+  return readSlice(fd, prev.offset - prev.tail.length, prev.tail.length).equals(prev.tail);
+}
+
+function anchors(parsed: Buffer, prev?: Pick<CachedSession, 'head' | 'tail'>) {
+  if (!prev) {
+    return {
+      head: Buffer.from(parsed.subarray(0, ANCHOR)),
+      tail: Buffer.from(parsed.subarray(Math.max(0, parsed.length - ANCHOR))),
+    };
+  }
+  const head = prev.head.length === ANCHOR ? prev.head : Buffer.concat([prev.head, parsed]).subarray(0, ANCHOR);
+  const tail = parsed.length >= ANCHOR
+    ? Buffer.from(parsed.subarray(parsed.length - ANCHOR))
+    : parsed.length ? Buffer.concat([prev.tail, parsed]).subarray(-ANCHOR) : prev.tail;
+  return { head, tail };
 }
 
 /** Index just the pictures in tool results. A chat sent to the page (and kept here) never carries their base64.
@@ -103,22 +126,25 @@ export class AgentSessions {
       const fd = openSync(file, 'r');
       try {
         const info = fstatSync(fd, { bigint: true }), size = Number(info.size);
-        const canAppend = prev !== undefined && prev.ino === info.ino && size > prev.size && prev.offset <= size && prev.id === run.id && prev.task === run.task;
-        let base = canAppend ? prev.offset : 0;
-        let messages = canAppend ? prev.messages : [];
-        let images = canAppend ? prev.images : [];
+        let canAppend = prev !== undefined && prev.ino === info.ino && size > prev.size && prev.offset <= size
+          && prev.id === run.id && prev.task === run.task && matchesAnchor(fd, prev);
+        let base = canAppend ? prev!.offset : 0;
+        let messages = canAppend ? prev!.messages : [];
+        let images = canAppend ? prev!.images : [];
         let bytes = readSlice(fd, base, size - base);
         let finalInfo = info;
         if (canAppend && bytes.length < size - base) {
           // The file shrank between fstat and read: reset and parse from the start.
           finalInfo = fstatSync(fd, { bigint: true });
-          base = 0; messages = []; images = [];
+          canAppend = false; base = 0; messages = []; images = [];
           bytes = readSlice(fd, 0, Number(finalInfo.size));
         }
         const offset = parseChunk(bytes, base, run, messages, images);
+        const parsed = bytes.subarray(0, Math.max(0, offset - base));
+        const { head, tail } = anchors(parsed, canAppend ? prev : undefined);
         const chat: CachedSession = {
           file, size: base + bytes.length, mtimeNs: finalInfo.mtimeNs, ctimeNs: finalInfo.ctimeNs, ino: finalInfo.ino,
-          offset, id: run.id, task: run.task, messages, images,
+          offset, head, tail, id: run.id, task: run.task, messages, images,
         };
         this.read.delete(file);
         this.read.set(file, chat);

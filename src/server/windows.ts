@@ -579,7 +579,7 @@ export class Windows {
       }
       if (state.status === 'idle') this.flush(opened);
     };
-    let snapshotModel: ModelChoice | undefined;
+    let snapshotModel: ModelChoice | undefined, snapshotModelKnown = false;
     const pi: WindowSession = prepared.start({
       offline: () => {
         if (opened.pi !== pi || state.offline) return;
@@ -594,8 +594,11 @@ export class Windows {
       snapshot: view => {
         if (opened.pi !== pi) return;
         snapshotModel = view.state.model;
+        snapshotModelKnown = view.modelKnown === true;
         restore(opened, view);
-        if (!opened.starting && view.state.model) state.model = view.state.model;
+        if (!opened.starting && view.modelKnown !== undefined) {
+          if (view.state.model) state.model = view.state.model; else delete state.model;
+        }
         opened.followUps.refresh(view.failed ? 'The last run failed.' : undefined);
         const cancelled = state.completionQueued && state.status !== 'running';
         if (cancelled) delete state.completionQueued;
@@ -629,7 +632,9 @@ export class Windows {
       // Pi answers once its extensions have started the session, so by now pi-optchat has the profile or has said why not.
       // Without its profile it takes every prompt and answers nothing, so such a Pi is stopped, not left looking idle.
       // A remote host runs get_state inside the daemon before sending the initial snapshot, avoiding an extra SSH round trip.
-      const initial = pi.wake ? (await pi.wake(), snapshotModel) : chosenFrom(await pi.request({ type: 'get_state' }));
+      const initial = pi.wake
+        ? (await pi.wake(), snapshotModelKnown ? { known: true, model: snapshotModel } : { known: false })
+        : { known: true, model: chosenFrom(await pi.request({ type: 'get_state' })) };
       attached();
       if (!opens(opened)) throw new Error(opened.fault ?? `pi-optchat did not open the profile. Is pi-optchat ${MINIMUM_OPTCHAT} or newer installed in this Pi? (pi install npm:pi-optchat)`);
       if (!joins) await this.options.announce?.(state.profile);
@@ -663,16 +668,21 @@ export class Windows {
   }
   /** Gives a Pi the model `wanted`, if any, and takes its word for what it then runs on. Pi's `set_model` picks a thinking
    * level of its own for the model, so the level is set after it. */
-  private async choose(opened: Opened, pi: Pick<PiRpc, 'request'>, wanted?: ModelChoice, current?: ModelChoice) {
-    const { state } = opened;
-    if (wanted && (isMain(opened) || !current || !same(wanted, current))) {
-      if (!current || current.provider !== wanted.provider || current.model !== wanted.model) {
+  private async choose(opened: Opened, pi: Pick<PiRpc, 'request'>, wanted?: ModelChoice, current?: { known: boolean; model?: ModelChoice }) {
+    const { state } = opened, known = current?.known ? current.model : undefined;
+    if (wanted && (isMain(opened) || !current?.known || !same(wanted, known))) {
+      if (!current?.known || !known || known.provider !== wanted.provider || known.model !== wanted.model) {
         await pi.request({ type: 'set_model', provider: wanted.provider, modelId: wanted.model });
       }
       await pi.request({ type: 'set_thinking_level', level: wanted.thinking });
       current = undefined;
     }
-    state.model = current ?? await chosen(pi) ?? state.model;
+    if (current?.known) {
+      if (current.model) state.model = current.model; else delete state.model;
+    } else {
+      const model = await chosen(pi);
+      if (model) state.model = model; else delete state.model;
+    }
   }
   /** Ends this attachment, including one still starting: it need not answer first. */
   private async end(opened: Opened, action: 'stop' | 'detach') {

@@ -127,8 +127,19 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   const machineEnabled = agent?.machine ? state.machines?.find(m => m.id === agent.machine)?.profiles.includes(profile) : undefined;
   const read = () => Promise.all([app.readAgents(profile, limit, under), id !== undefined && app.readAgent(profile, id)]);
   // Again once the server is back, too: what was asked while it was away got no answer.
+  useEffect(() => { if (state.connection === 'open') void read(); }, [profile, under, id, limit, pulse, state.connection]);
   // Connection and machine opt-in changes are pushed live, so finished remote agents need no 2 s poll.
-  useEffect(() => { if (state.connection === 'open') void read(); }, [profile, under, id, limit, pulse, state.connection, machineConnection, machineEnabled]);
+  // Only refresh the list on sleep/disconnect so a finished run without a local transcript never wakes a sleeping transport;
+  // refetch its chat only on an actual reconnect to online.
+  const prevMachine = useRef<{ id?: string; connection?: typeof machineConnection; enabled?: boolean }>({});
+  useEffect(() => {
+    const prev = prevMachine.current;
+    prevMachine.current = { id: agent?.machine, connection: machineConnection, enabled: machineEnabled };
+    if (state.connection !== 'open' || !agent?.machine || prev.id !== agent.machine) return;
+    if (prev.connection === machineConnection && prev.enabled === machineEnabled) return;
+    void app.readAgents(profile, limit, under);
+    if (id !== undefined && machineConnection === 'online' && prev.connection !== 'online') void app.readAgent(profile, id);
+  }, [state.connection, agent?.machine, machineConnection, machineEnabled, profile, limit, under, id]);
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(read, EVERY);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { connect } from '../src/client.ts';
@@ -238,7 +238,42 @@ test('AgentSessions tails appended bytes across partial lines and resets cleanly
   assert.equal(reset.total, 2);
   assert.deepEqual(Buffer.from(await (await img(0)).arrayBuffer()), second);
 
-  // Cached RunInfo reflects metadata updates and deletions on the very next poll.
+  // Same-inode in-place rewrite that grows larger than the previous size must also reset, never retaining old messages.
+  const before = statSync(file);
+  const third = Buffer.from('third-picture-after-growing-rewrite');
+  const header = JSON.stringify({ type: 'session', version: 3, id, cwd: '/workspace/project/with/a/long/identical/prefix' });
+  writeFileSync(file, [
+    header,
+    JSON.stringify({ type: 'message', message: user('view 3 with a much longer rewritten first line to exceed previous size', 20) }),
+    JSON.stringify({ type: 'message', message: { role: 'assistant', content: 'Rewritten reply ' + 'z'.repeat(200), timestamp: 21 } }),
+    JSON.stringify({ type: 'message', message: result('snap', 22, [{ type: 'image', data: third.toString('base64'), mimeType: 'image/png' }]) }),
+  ].join('\n') + '\n');
+  const after = statSync(file);
+  assert.equal(after.ino, before.ino);
+  assert.ok(after.size > before.size);
+  const rewritten = await client.request('agent', { profile: 'tail', id });
+  assert.equal(rewritten.total, 3);
+  assert.equal((rewritten.messages[1] as { content: string }).content.startsWith('Rewritten reply '), true);
+  assert.deepEqual(Buffer.from(await (await img(0)).arrayBuffer()), third);
+
+  // Same-inode growing rewrite keeping the exact same >64-byte header prefix (catches tail-anchor mismatch).
+  const beforeTail = statSync(file);
+  const fourth = Buffer.from('fourth-picture-same-header-prefix');
+  writeFileSync(file, [
+    header,
+    JSON.stringify({ type: 'message', message: user('view 4 same prefix', 30) }),
+    JSON.stringify({ type: 'message', message: { role: 'assistant', content: 'Updated reply ' + 'w'.repeat(400), timestamp: 31 } }),
+    JSON.stringify({ type: 'message', message: result('snap', 32, [{ type: 'image', data: fourth.toString('base64'), mimeType: 'image/png' }]) }),
+  ].join('\n') + '\n');
+  const afterTail = statSync(file);
+  assert.equal(afterTail.ino, beforeTail.ino);
+  assert.ok(afterTail.size > beforeTail.size);
+  const rewrittenTail = await client.request('agent', { profile: 'tail', id });
+  assert.equal(rewrittenTail.total, 3);
+  assert.equal((rewrittenTail.messages[1] as { content: string }).content.startsWith('Updated reply '), true);
+  assert.deepEqual(Buffer.from(await (await img(0)).arrayBuffer()), fourth);
+
+  // Metadata updates and deletions are immediately visible in the list.
   writeRun(directory, { id, state: 'completed', started: 1, ended: 20, task: 'Tail task', report: 'Finished.' });
   assert.partialDeepStrictEqual((await client.request('agents', { profile: 'tail' })).agents, [{ id, state: 'completed', headline: 'Finished.' }]);
   unlinkSync(join(directory, 'runs', `${id}.optchat.json`));

@@ -85,8 +85,15 @@ replaces the projection without invoking historical side effects. Read `records`
 after reconnect for the latest view. Unanswered calls fail on a broken connection; never replay a prompt.
 
 Quit detaches from the remote Pi. Explicit close instead awaits its exit, letting the worker deliver the
-interrupted handoff to Home; `/complete` keeps the Pi open. Changing the connection or opting the profile
-out requires first closing its windows. For an offline remote window with no queued messages, confirmed
+interrupted handoff to Home; `/complete` keeps the Pi open. Before removing a machine, changing its SSH
+address or revoking a profile’s access, `Windows.release` checks every affected window. An unfinished
+conversation, in-flight work or queued message blocks the change before any window closes. Otherwise
+completed, unused and stopped windows close against the old destination. Stop goes straight to the daemon
+without seeding the worker. Unreachable windows in this set are forgotten locally unless deletion of
+offline copies was requested, which requires a confirmed stop. `Remote.checkWindows` still rejects a
+configuration change that would leave a window bound to the wrong account.
+
+For an offline remote window with no queued messages, confirmed
 `close({ window, forget: true })` detaches and removes the local binding without sending or queuing a stop.
 It fails if the window has reconnected. Neither disconnecting nor closing deletes the Pi session.
 

@@ -4658,6 +4658,7 @@ test('checking and installing on an SSH alias never grants access; explicit cons
 test('removing a machine deletes copies only by choice and keeps the local-only option after an SSH failure', async t => {
   const at = join(home, 'remove');
   for (const profile of ['work', 'notes']) createProfile(at, profile);
+  writeRun(join(at, 'profiles', 'notes'), { id: 'b47aa961', machine: 'lab', state: 'running', started: Date.now() });
   const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, sshConfig: NO_SSH_CONFIG });
   t.after(() => own.close());
   const client = await connect(own.url);
@@ -4665,6 +4666,7 @@ test('removing a machine deletes copies only by choice and keeps the local-only 
   await client.request('addMachine', { id: 'lab', host: 'lab', profiles: ['work', 'notes'] });
   await client.request('addMachine', { id: 'away', host: 'away', profiles: ['work'] });
   await client.request('addMachine', { id: 'unused', host: 'unused', profiles: [] });
+  await client.request('open', { profile: 'work', role: 'connected', machine: 'lab' });
   const page = await browser.newPage({ viewport: WIDE, reducedMotion: 'reduce' });
   const fixture = await machinePage(page);
   await page.goto(own.page);
@@ -4676,6 +4678,8 @@ test('removing a machine deletes copies only by choice and keeps the local-only 
     await button('Remove…').click();
   };
   await confirm('lab');
+  await page.getByText('This also closes 1 connected window.').waitFor();
+  await page.getByText(/Agents may still be working on lab/).waitFor({ timeout: 3000 });
   await page.keyboard.press('Escape');
   await button('Remove…').click();
   await button('Remove and delete copies').click();
@@ -4691,12 +4695,10 @@ test('removing a machine deletes copies only by choice and keeps the local-only 
   await button('Remove').click();
   await page.getByRole('form', { name: 'New machine' }).waitFor();
   assert.deepEqual(fixture.calls.filter(call => call.method !== 'machineMemory'), [
-    { method: 'deleteMachineMemory', params: { id: 'lab', profile: 'work' } },
-    { method: 'deleteMachineMemory', params: { id: 'lab', profile: 'notes' } },
-    { method: 'removeMachine', params: { id: 'lab' } },
-    { method: 'deleteMachineMemory', params: { id: 'away', profile: 'work' } },
-    { method: 'removeMachine', params: { id: 'away' } },
-    { method: 'removeMachine', params: { id: 'unused' } },
+    { method: 'removeMachine', params: { id: 'lab', deleteCopies: true } },
+    { method: 'removeMachine', params: { id: 'away', deleteCopies: true } },
+    { method: 'removeMachine', params: { id: 'away', deleteCopies: false } },
+    { method: 'removeMachine', params: { id: 'unused', deleteCopies: false } },
   ]);
 });
 

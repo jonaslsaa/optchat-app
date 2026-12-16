@@ -7,6 +7,9 @@ export const current = <M extends { timestamp: number }>({ since }: Pick<WindowS
   since === undefined ? messages : messages.filter(message => message.timestamp >= since);
 /** A handoff can outlast the run that started it. Count the window only once. */
 export const busy = ({ status, completing }: WindowState) => status === 'starting' || status === 'running' || completing === true;
+/** A failed reconnect can show a stopped Pi even though its conversation is still live on the machine. */
+export const disposable = (window: WindowState) => !busy(window) && !window.completionQueued && !window.queue
+  && (window.completed || window.unused || (window.status === 'stopped' && !window.offline));
 /** Whether Complete has something to hand to the main chat: a connected window whose Pi is up, with a conversation that is not
  * handed off yet, nor being handed off. The server refuses Complete by this, and the UI offers it by this. */
 export const canComplete = ({ role, status, completed, completing }: WindowState) => role === 'connected' && (status === 'idle' || status === 'running') && !completed && !completing;

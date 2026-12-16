@@ -1,4 +1,5 @@
 import type { PiRecord, Result } from '../../protocol.ts';
+import { disposable } from '../../window.ts';
 import { PROMPT, type WindowEvents, type WindowHost, type WindowSession } from '../window-host.ts';
 import { workspaceKey } from './machines.ts';
 import type { Remote } from './remote.ts';
@@ -28,21 +29,24 @@ export function remoteHost(remote: Remote, profile: string, machine: string, win
   const { ssh, identity } = destination;
   const cwd = directory ?? destination.machine.cwd ?? '~';
   const base = { kind: 'window', window, key: workspaceKey(identity, profile) } as const;
-  const ready = () => {
+  const ready = (withHome = true) => {
     if (destination !== remote.destination(profile, machine)) throw new Error('The remote machine changed.');
-    return remote.ready(profile, machine);
+    return withHome ? remote.ready(profile, machine) : ssh.connect();
   };
-  const stop = async () => { if (started) await call(await ready(), { ...base, action: 'stop', grace }); };
+  // Stop belongs to the daemon. Don't seed a worker or sync a replica just to tear it down.
+  const stop = async (withHome: boolean) => { if (started) await call(await ready(withHome), { ...base, action: 'stop', grace }); };
   return {
-    machine, stop, directory: directory => directory ?? cwd,
+    machine, stop: () => stop(false), directory: directory => directory ?? cwd,
     async catalog() { return await call(await ready(), { ...base, action: 'models', pi: destination.machine.pi, cwd }) as Result<'models'>; },
     async title(_, agent, options) { return await call(await ready(), { ...base, action: 'title', agent, options }) as string | undefined; },
-    async prepare({ cwd }) {
+    async prepare(state) {
+      const { cwd } = state;
       const openChannel = (link: Connection, wire: Wire) => {
         link.open(wire, { ...base, action: 'attach', cwd, profile, pi: destination.machine.pi, prompt: PROMPT });
         started = true; // Only now could there be a Pi to stop on this host.
       };
-      return { start: events => attach(openChannel, events, ready, stop, ssh) };
+      // An explicit close of an unfinished conversation still needs Home for its interrupted handoff.
+      return { start: events => attach(openChannel, events, ready, () => stop(!disposable(state)), ssh) };
     },
   };
 }
@@ -51,7 +55,7 @@ export function remoteHost(remote: Remote, profile: string, machine: string, win
 function attach(openChannel: (link: Connection, wire: Wire) => void, events: WindowEvents, ready: () => Promise<Connection>, stop: () => Promise<void>,
   ssh: ReturnType<Remote['destination']>['ssh']): WindowSession {
   let wire: Wire | undefined, connecting: Promise<void> | undefined, connection: Connection | undefined;
-  let detached = false, online = false, next = 0, running = false, completing = false;
+  let detached = false, stopping = false, online = false, next = 0, running = false, completing = false;
   let release: (() => void) | undefined;
   const pending = new Map<number, PromiseWithResolvers<unknown>>();
   const busy = () => {
@@ -59,7 +63,7 @@ function attach(openChannel: (link: Connection, wire: Wire) => void, events: Win
     else { release?.(); release = undefined; }
   };
   const unsubscribe = ssh.onOnline(() => {
-    if (!online && !connecting) void connect().catch(() => events.offline());
+    if (!stopping && !online && !connecting) void connect().catch(() => events.offline());
   });
   const cancelled = Promise.withResolvers<void>();
   const detach = async () => { detached = true; cancelled.resolve(); unsubscribe(); wire?.destroy(); };
@@ -126,6 +130,9 @@ function attach(openChannel: (link: Connection, wire: Wire) => void, events: Win
       wire.send({ command });
     },
     detach,
-    async stop() { await stop().catch(failed); await detach(); },
+    async stop() {
+      stopping = true; // Waking SSH for the stop must not reattach and start another Pi.
+      try { await stop().catch(failed); await detach(); } finally { stopping = false; }
+    },
   };
 }

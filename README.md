@@ -43,7 +43,7 @@ In **Settings → Machines**, pick an SSH alias or enter `user@host`. OptChat ch
 
 In **Settings → Packages**, choose this computer or an SSH machine to see its Pi packages. Install from npm or Git, update or remove packages, or give a new machine the packages you use here. Pi fetches them there; OptChat doesn’t copy folders or sync settings.
 
-Choose which profiles can use it. Each one shares a full copy of its memory. Work can start while the copy catches up. To remove the copy, use the profile’s **⋯ → Delete offline copy** before turning off access. When you remove a machine, you can delete the offline copies for all profiles that still have access.
+Choose which profiles can use it. Each one shares a full copy of its memory. Work can start while the copy catches up. To remove the copy, use the profile’s **⋯ → Delete offline copy** before turning off access. When you remove a machine, you can delete the offline copies for all profiles that still have access. OptChat closes completed, unused and stopped windows for you. If a conversation is unfinished or has queued messages, it tells you which window needs attention first.
 
 Ask your agent to send work there, or click **⌄** beside **New window** to choose the machine and a folder yourself. Work keeps going when your laptop disconnects. In an existing remote window you can queue messages and images while offline. OptChat reconnects, delivers them and brings reports back to the main chat.
 

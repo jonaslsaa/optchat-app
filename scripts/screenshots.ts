@@ -1623,6 +1623,7 @@ async function pictures(browser: Browser, control: Client) {
   // Real machine list, profile access and edits, with an SSH config of our own and the remote end played by machinePage.
   const remoteHome = join(home, 'remote'), sshConfig = join(remoteHome, 'ssh-config');
   for (const name of ['work', 'notes', 'team']) createProfile(remoteHome, name);
+  writeRun(join(remoteHome, 'profiles', 'work'), { id: 'b47aa961', machine: 'lab', state: 'running', started: NOW });
   writeFileSync(sshConfig, 'Host lab gpu-box pi5\n');
   const remote = await startServer({ home: remoteHome, app: join(remoteHome, 'app'), cwd: home, pi, sshConfig, now: () => NOW + 42_000 });
   try {
@@ -1741,6 +1742,11 @@ async function pictures(browser: Browser, control: Client) {
     await shot(first, '348-machines-edit');
     await button('Remove…').click();
     await shot(first, '349-machines-remove');
+    const unused = await connect(remote.url);
+    await unused.request('open', { profile: 'work', role: 'connected', machine: 'lab' });
+    unused.close();
+    await first.getByText('This also closes 1 connected window.').waitFor();
+    await shot(first, '349-machines-remove-windows');
     fixture.deleteError = 'SSH timed out.';
     await button('Remove and delete copies').click();
     await first.getByRole('alert').waitFor();

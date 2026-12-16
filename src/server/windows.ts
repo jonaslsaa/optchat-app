@@ -6,7 +6,7 @@ import { loadConfig, profileOwner, type WindowTitleOptions } from 'pi-optchat/fi
 import type { Static, TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type FollowUp, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
-import { busy, canComplete, command, dialogTimeout } from '../window.ts';
+import { busy, canComplete, command, dialogTimeout, disposable } from '../window.ts';
 import { FollowUps, queueDirectory, recovered, remoteWindowId, type SavedQueue } from './follow-ups.ts';
 import { chosen, chosenFrom, offered } from './models.ts';
 import { type PiRpc, reason } from './pi.ts';
@@ -328,6 +328,26 @@ export class Windows {
     void handoff.catch(error => {
       if (!this.closing) this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
     });
+  }
+  /** Retire bindings before their destination goes away. Check the entire set before stopping a single Pi. */
+  async release(machine: string, profiles: string[], requireStop = false) {
+    const affected = [...this.windows.values()].filter(({ state }) => state.machine === machine && profiles.includes(state.profile));
+    const safe = (w: Opened) => disposable(w.state) && !w.starting && !w.submitting && !w.native && !w.followUps.active;
+    const blocked = affected.filter(w => !safe(w));
+    if (blocked.length) {
+      const names = blocked.map(({ state: w }) => `${w.name ?? w.title ?? w.agent ?? w.id} (${w.profile})`);
+      throw new Error(`Close ${names.join(', ')} on ${machine} first.`);
+    }
+    if (requireStop && affected.some(w => w.state.offline)) throw new Error(`Reconnect to ${machine} to close its windows and delete the offline copies, or choose “Remove only”.`);
+    await Promise.all(affected.map(async opened => {
+      const { state } = opened, window = state.id;
+      try { await this.close({ window, forget: state.offline || undefined }); }
+      catch (error) {
+        // A sleeping connection may only discover that the host is gone when asked to stop.
+        if (requireStop || !safe(opened) || !(state.offline || state.closeFailed)) throw error;
+        await this.close({ window, forget: true });
+      }
+    }));
   }
   async close({ window, forget }: Params<'close'>, replacement?: string): Promise<Result<'close'>> {
     const opened = this.get(window);

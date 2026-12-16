@@ -1,9 +1,11 @@
 import { CheckIcon, ChevronRightIcon, CornerDownLeftIcon, ServerIcon, TerminalIcon } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode } from 'react';
+import { working } from '../agent.ts';
+import { disposable } from '../window.ts';
 import type { Machine } from '../protocol.ts';
 import { escapes, walk } from './keys.ts';
 import { address, draftOf, fromAddress, machineId, machineOf, moved, needsCheck, suggested, type Draft } from './machines.ts';
-import { app } from './store.ts';
+import { app, useApp } from './store.ts';
 import { Button, cn, Kbd, Spinner } from './ui.tsx';
 
 const FIELD = 'h-7 w-full min-w-0 rounded-[var(--control-radius)] border border-input bg-popover px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-error-foreground dark:bg-input/32';
@@ -111,10 +113,13 @@ export function MachineForm({ machines, hosts, editing, onDone }: { machines: Ma
 function Remove({ machine, cancel, onDone }: { machine: Machine; cancel: () => void; onDone: () => void }) {
   const [saving, save] = useState(false), [problem, setProblem] = useState<string>();
   const name = machine.name ?? machine.host, count = machine.profiles.length;
+  const { windows, agents } = useApp();
+  const here = windows.filter(w => w.machine === machine.id);
+  const active = Object.values(agents).some(list => list.agents.some(agent => agent.machine === machine.id && working(agent)));
   const remove = async (deleteCopies: boolean) => {
     save(true);
     setProblem(undefined);
-    const issue = await app.removeMachine(machine, deleteCopies);
+    const issue = await app.editMachine('removeMachine', { id: machine.id, deleteCopies });
     if (issue) { setProblem(issue); save(false); } else onDone();
   };
   return <div onKeyDown={event => escapes(event, () => { if (!saving) cancel(); })}>
@@ -122,6 +127,10 @@ function Remove({ machine, cancel, onDone }: { machine: Machine; cancel: () => v
     <p className="mt-1 text-muted-foreground">{count ? <>
       Also delete {count === 1 ? 'the offline memory copy' : `the offline memory copies for ${count} profiles`} on {name}? Your original memory stays here. Other files on {name} stay there.
     </> : 'Files and any offline copies stay on the machine.'}</p>
+    {here.length > 0 && here.every(disposable) && <p className="mt-2 text-muted-foreground text-xs">
+      This also closes {here.length} {here.every(w => w.completed) ? 'completed' : 'connected'} {here.length === 1 ? 'window' : 'windows'}.
+    </p>}
+    {active && <p className="mt-2 text-warning-foreground text-xs">Agents may still be working on {name}. Removing it disconnects them without stopping them.</p>}
     {problem && <p role="alert" className="mt-2 text-error-foreground text-xs">{problem}</p>}
     <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
       {saving && <Spinner />}

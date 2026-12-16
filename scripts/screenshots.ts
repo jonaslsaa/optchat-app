@@ -1535,6 +1535,45 @@ async function pictures(browser: Browser, control: Client) {
   }
   await closeGroup();
 
+  // Settings → Machines, in a home of its own with an SSH config of its own: none yet, with the aliases it names; a new one
+  // from one of them; two machines, one that two profiles use (light, dark, narrow); and one edited to a new address.
+  const remoteHome = join(home, 'remote'), sshConfig = join(remoteHome, 'ssh-config');
+  for (const name of ['work', 'notes', 'team']) createProfile(remoteHome, name);
+  writeFileSync(sshConfig, 'Host lab gpu-box pi5\n');
+  const remote = await startServer({ home: remoteHome, app: join(remoteHome, 'app'), cwd: home, pi, sshConfig, now: () => NOW + 42_000 });
+  try {
+    const machines = async (page: Page) => { await page.getByRole('button', { name: 'Settings' }).click(); await page.getByRole('tab', { name: 'Machines' }).click(); };
+    const first = await open(['work'], { at: remote.page });
+    await machines(first);
+    await first.getByRole('button', { name: 'Add lab from your SSH config' }).waitFor();
+    await shot(first, '343-machines-empty');
+    await first.getByRole('button', { name: 'Add lab from your SSH config' }).click();
+    await first.getByRole('textbox', { name: 'Name' }).fill('The lab');
+    await first.getByRole('textbox', { name: 'User' }).fill('dev');
+    await shot(first, '344-machines-add');
+    await first.keyboard.press('Enter');
+    await first.getByRole('listitem', { name: 'The lab' }).waitFor();
+    const asked = await connect(remote.url);
+    await asked.request('enableMachine', { id: 'lab', profile: 'team', enabled: true });
+    await asked.request('addMachine', { id: 'studio', name: 'Studio Mac', host: 'studio.local', port: 2222, cwd: '~/code', profiles: [] });
+    asked.close();
+    await first.getByRole('listitem', { name: 'Studio Mac' }).waitFor();
+    await shot(first, '345-machines');
+    for (const [options, name] of [[{ dark: true }, '346-machines-dark'], [{ width: 420, height: 800 }, '347-machines-narrow']] as const) {
+      const page = await open(['work'], { at: remote.page, ...options });
+      await machines(page);
+      await page.getByRole('listitem', { name: 'Studio Mac' }).waitFor();
+      await shot(page, name);
+    }
+    await first.getByRole('button', { name: 'Edit The lab' }).click();
+    await first.getByRole('textbox', { name: 'Host' }).fill('lab.example.com');
+    await first.getByText('A new address starts with no profiles.', { exact: false }).waitFor();
+    await shot(first, '348-machines-edit');
+    await first.getByRole('button', { name: 'Remove…' }).click();
+    await shot(first, '349-machines-remove');
+  } finally { await remote.close(); }
+  await closeGroup();
+
   // The desktop app's update button, at the sidebar's foot, in each thing its updater does. Last: from here on the server has
   // an updater, so every page has the button.
   const updates = await open(['work'], { width: 900, height: 420 });

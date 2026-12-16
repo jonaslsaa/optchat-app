@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
-import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
+import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Machine, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
 import { command, current } from '../window.ts';
 import type { Image } from './images.ts';
 import { asTyped, yours, type Place } from './cite.ts';
@@ -67,6 +67,9 @@ export interface State {
   /** Your own themes, as the files in the app's themes folder (`folder`) are read (`themes.ts`), once the server has said. */
   themes?: { folder: string; files: (Theme | Unread)[] };
   setup?: Setup;
+  /** The machines set up for this home and the aliases your SSH config names, once the settings have read them. */
+  machines?: Machine[];
+  sshHosts?: string[];
   /** What the desktop app's updater is doing, where the app updates itself: the update button shows it. */
   update?: Updating;
   /** The provider you are signing in to in a terminal, while the page waits for Pi to say it is done. */
@@ -320,6 +323,16 @@ export class App {
   }
   /** Opens the folder your themes are in. */
   openThemes() { return this.ask('openThemes', {}); }
+  /** The machines, and the aliases of your SSH config to start a new one from, as they are now. */
+  async readMachines() {
+    const [machines, ssh] = await Promise.all([this.ask('machines', {}), this.ask('sshHosts', {})]);
+    this.set({ ...machines, ...ssh && { sshHosts: ssh.hosts } });
+  }
+  /** Adds, changes or removes a machine, or turns a profile's use of it on or off. Why not, when the server refuses: that is
+   * said beside the machine, and not above the page. */
+  async editMachine<M extends 'addMachine' | 'updateMachine' | 'removeMachine' | 'enableMachine'>(method: M, params: Params<M>) {
+    try { this.set({ machines: (await this.request(method, params)).machines }); } catch (error) { return reason(error); }
+  }
   /** A profile's settings and instructions as its files have them now. */
   async readConfig(profile: string) {
     const config = await this.ask('config', { profile });
@@ -466,6 +479,7 @@ export class App {
   receive(push: Push) {
     if (push.push === 'settings') { this.set({ settings: push.settings }); return; }
     if (push.push === 'setup') { this.set({ setup: push.setup }); return; }
+    if (push.push === 'machines') { this.set({ machines: push.machines }); return; }
     if (push.push === 'update') { this.set({ update: push.update }); return; }
     if (push.push === 'window') {
       const { window } = push, was = this.window(window.id), outside = was?.outside, live = this.state.live[window.id];

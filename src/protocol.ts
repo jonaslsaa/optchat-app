@@ -126,14 +126,16 @@ const Shown = Type.String({ minLength: 1, maxLength: PROFILE_NAME });
 export const Settings = Type.Object({ cwd: Type.Optional(Type.String()), theme: Theme, palette: Type.Optional(Palette), art: Type.Boolean(), awake: Type.Boolean(), editor: Type.Optional(Type.String()), reports: Reports, names: Type.Optional(Type.Record(Type.String(), Shown)) });
 export type Settings = Static<typeof Settings>;
 
-/** A stable name in spawn and in remote run records, distinct from the SSH alias and optional display name. */
-const MachineId = Type.String({ pattern: /^(?!main$|[0-9]+$)[a-z0-9][a-z0-9._-]*$/.source, maxLength: 64 });
-const RemotePath = Type.String({ minLength: 1, pattern: /^[^\x00-\x1f\x7f]+$/.source });
+/** What a machine's fields must be, which the settings page checks too, to say in words what is wrong before it asks. `id`: a
+ * stable name in spawn and in remote run records, distinct from the SSH alias and optional display name. */
+export const MACHINE_FIELDS = { id: /^(?!main$|[0-9]+$)[a-z0-9][a-z0-9._-]*$/, host: /^(?!-)[a-zA-Z0-9._:%-]+$/, user: /^(?!-)[a-zA-Z0-9._-]+$/, path: /^[^\x00-\x1f\x7f]+$/ };
+const MachineId = Type.String({ pattern: MACHINE_FIELDS.id.source, maxLength: 64 });
+const RemotePath = Type.String({ minLength: 1, pattern: MACHINE_FIELDS.path.source });
 const OptIns = Type.Array(Type.String({ minLength: 1, maxLength: PROFILE_NAME }), { uniqueItems: true });
 const destination = {
   id: MachineId, name: Type.Optional(Type.String({ minLength: 1, maxLength: NAME })),
-  host: Type.String({ pattern: /^(?!-)[a-zA-Z0-9._:%-]+$/.source }),
-  user: Type.Optional(Type.String({ pattern: /^(?!-)[a-zA-Z0-9._-]+$/.source })),
+  host: Type.String({ pattern: MACHINE_FIELDS.host.source }),
+  user: Type.Optional(Type.String({ pattern: MACHINE_FIELDS.user.source })),
   port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
   cwd: Type.Optional(RemotePath), node: Type.Optional(RemotePath), pi: Type.Optional(RemotePath),
 };

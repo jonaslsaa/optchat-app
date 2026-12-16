@@ -4155,3 +4155,45 @@ test('a Pi at work on an older pi-optchat has its line only in its own profile: 
   assert.deepEqual(await lines.allTextContents(), ['Started before pi-optchat 0.12.3 was installed.Restart']);
   await control.request('restart', { profile: 'back' });
 });
+
+test('a machine is added from an alias of your SSH config with Enter, Esc puts its form away and leaves the settings open, and a new address is said to turn its profiles off', async () => {
+  const at = join(home, 'machines'), sshConfig = join(at, 'ssh-config');
+  createProfile(at, 'work');
+  writeFileSync(sshConfig, 'Host lab\n');
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, sshConfig });
+  try {
+    const context = await browser.newContext({ viewport: WIDE, reducedMotion: 'reduce' });
+    await context.addInitScript(saved => localStorage.setItem('optchat-app', saved), JSON.stringify({ tabs: ['work'], profile: 'work', selected: {} }));
+    const page = await context.newPage();
+    await page.goto(own.page);
+    await page.getByRole('textbox', { name: 'Message' }).waitFor();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('tab', { name: 'Machines' }).click();
+    const suggestion = page.getByRole('button', { name: 'Add lab from your SSH config' }), form = page.getByRole('form', { name: 'New machine' });
+    await suggestion.click();
+    assert.equal(await focused(page), 'Host');
+    assert.equal(await form.getByRole('textbox', { name: 'Machine ID' }).inputValue(), 'lab');
+    // Esc is the form's: the settings stay open, on the same tab.
+    await page.keyboard.press('Escape');
+    await form.waitFor({ state: 'detached' });
+    await page.getByRole('tab', { name: 'Machines', selected: true }).waitFor();
+    // From the alias again, Enter adds it, for the profile in front.
+    await suggestion.click();
+    await page.keyboard.press('Enter');
+    const row = page.getByRole('listitem', { name: 'lab' });
+    await row.getByRole('button', { name: 'work', pressed: true }).waitFor();
+    assert.equal(await suggestion.count(), 0);
+    // Another address: the form says the profiles go, and once saved they have.
+    await row.getByRole('button', { name: 'Edit lab' }).click();
+    const edit = page.getByRole('form', { name: 'Edit lab' });
+    await edit.getByRole('textbox', { name: 'Port' }).fill('2222');
+    await edit.getByText('A new address starts with no profiles.', { exact: false }).waitFor();
+    await page.keyboard.press('Enter');
+    await row.getByRole('button', { name: 'work', pressed: false }).waitFor();
+    await row.getByText('lab:2222').waitFor();
+    // With no form open, Esc closes the settings as it always did.
+    await page.keyboard.press('Escape');
+    await page.getByRole('tab', { name: 'Machines' }).waitFor({ state: 'detached' });
+    await context.close();
+  } finally { await own.close(); }
+});

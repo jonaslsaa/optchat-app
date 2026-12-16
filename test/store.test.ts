@@ -694,3 +694,20 @@ test('the sidebar has a window on the shelf its state says, a closed shelf shows
   assert.deepEqual(shelved(live, { completing: true, completed: true }, 'work/main', handing).rows.map(({ id }) => id.slice(5)), ['main', '2', 'dead', 'done'], 'nothing for ⌥ and a digit');
   assert.deepEqual(placed({ completing: false, completed: true }, windows.slice(0, 1)), [['completing', 4, [], []]]);
 });
+
+test('a machine added on one page is on every page, and one the server refuses says why and changes nothing', async t => {
+  const home = temporaryHome(), sshConfig = join(home, 'ssh-config');
+  createProfile(home, 'work');
+  writeFileSync(sshConfig, 'Host lab box\n');
+  const server = await startServer({ home, app: join(home, 'app'), cwd: home, pi, sshConfig });
+  t.after(() => server.close());
+  const one = page(t), other = page(t);
+  await Promise.all([one.app.start(server.url), other.app.start(server.url)]);
+  await other.app.readMachines();
+  assert.deepEqual([other.app.state.machines, other.app.state.sshHosts], [[], ['box', 'lab']]);
+  const lab = { id: 'lab', host: 'lab', profiles: ['work'] };
+  assert.equal(await one.app.editMachine('addMachine', lab), undefined);
+  assert.deepEqual((await other.until(state => state.machines?.length === 1)).machines, [lab]);
+  assert.match(await one.app.editMachine('addMachine', lab) ?? '', /already exists/);
+  assert.deepEqual(one.app.state.machines, [lab]);
+});

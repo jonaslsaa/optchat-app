@@ -43,7 +43,8 @@ export function Complete({ window, compact, onHandOff }: { window: WindowState; 
       className={cn('transition duration-150 ease-out motion-reduce:transition-none',
         queued && !force && 'border-violet-500/20 bg-violet-500/10 text-violet-700 hover:bg-violet-500/15 hover:text-violet-700 dark:bg-violet-400/12 dark:text-violet-300 dark:hover:bg-violet-400/15 dark:hover:text-violet-300',
         force && 'border-destructive/25 bg-destructive/10 text-destructive-foreground hover:bg-destructive/15 hover:text-destructive-foreground dark:hover:bg-destructive/20')}
-      onMouseEnter={() => setPreview(!!queued)} onMouseLeave={() => setPreview(false)}
+      onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
+      onMouseEnter={() => setPreview(queued)} onMouseLeave={() => setPreview(false)}
       data-completion={!compact && queued ? window.id : undefined}
       onClick={event => {
         if (event.detail > 1) return; // A double-click on Complete is not consent to interrupt.

@@ -1719,7 +1719,11 @@ test('Complete queues on double-click, the menu cancels, and a deliberate second
   await main.getByRole('button', { name: 'Stop and complete now' }).click({ button: 'right' });
   await page.evaluate(type => dispatchEvent(new CustomEvent(type, { detail: { window: document.documentElement.dataset.menuCompletion, action: 'cancelCompletion' } })), ROW_EVENT);
   await page.getByRole('button', { name: 'Toggle the sidebar' }).click();
-  await main.getByRole('button', { name: 'Complete', exact: true }).click();
+  await main.getByRole('button', { name: 'Complete', exact: true }).focus();
+  await page.keyboard.down('Enter');
+  await clock.waitFor();
+  await page.keyboard.down('Enter'); // Auto-repeat isn't a second press.
+  await page.keyboard.up('Enter');
   await clock.hover();
   await clock.click();
   await page.getByRole('button', { name: /^Completed 1$/ }).waitFor();

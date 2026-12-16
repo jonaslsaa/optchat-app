@@ -1,11 +1,10 @@
-import { duplexPair } from 'node:stream';
-import { json } from 'node:stream/consumers';
 import { isMime } from 'pi-optchat/core';
 import { attachAgent, placement, profileOwner, readRuns, resumeCutOff, type AttachedAgent, type RunInfo } from 'pi-optchat/files';
 import { working } from '../agent.ts';
 import type { Agent, Params, Result } from '../protocol.ts';
 import { agentRun, AgentSessions, isObject, type Message } from './agent-session.ts';
 import { workspaceKey } from './remote/machines.ts';
+import { readReply } from './remote/reply.ts';
 import type { Remote } from './remote/remote.ts';
 import { hungUp, profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT } from './setup.ts';
@@ -47,15 +46,11 @@ export class Agents {
   }
 
   /** A read can wake a sleeping transport but never defeats its backoff or retries an SSH login failure. */
-  private async readAgent(profile: string, machine: string, request: { id: string } & ({ after: number } | { index: number })) {
+  private async readAgent(profile: string, machine: string, request: { id: string } & ({ after: number } | { index: number })): Promise<unknown> {
     const destination = this.remote?.destination(profile, machine);
     if (!destination || destination.ssh.status.status === 'offline') return;
-    const link = await destination.ssh.connect(), release = link.hold();
-    const [stream, reader] = duplexPair();
-    try {
-      link.open(stream, { kind: 'agent', key: workspaceKey(destination.identity, profile), ...request });
-      return await json(reader);
-    } finally { reader.destroy(); stream.destroy(); release(); }
+    const bytes = await readReply(await destination.ssh.connect(), { kind: 'agent', key: workspaceKey(destination.identity, profile), ...request });
+    return JSON.parse(bytes.toString());
   }
 
   async image(profile: string, id: string, index: number) {

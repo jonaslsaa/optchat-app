@@ -1,12 +1,12 @@
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { Duplex, PassThrough } from 'node:stream';
-import { finished } from 'node:stream/promises';
+import { PassThrough } from 'node:stream';
 import { isMime } from 'pi-optchat/core';
 import type { Result } from '../../protocol.ts';
 import { picture } from '../files.ts';
 import { mentions } from '../mentions.ts';
+import { readReply } from './reply.ts';
 import type { Transport } from './transport.ts';
 
 type Request = { op: 'folders'; cwd?: string } | { op: 'mentions'; cwd: string; query: string } | { op: 'picture'; path: string };
@@ -46,20 +46,9 @@ export async function remoteFiles(ssh: Transport, request: Request): Promise<Res
   if (Buffer.byteLength(JSON.stringify(request)) > 64 * 1024) throw new Error('Path too long.');
   // Autocomplete and Markdown must not override the transport's backoff on every key or image.
   if (request.op !== 'folders' && ssh.status.status === 'offline') throw new Error(ssh.status.reason);
-  const link = await ssh.connect(), release = link.hold(), chunks: Buffer[] = [];
-  let size = 0;
-  const sink = new Duplex({ read() {}, write(chunk: Buffer, _, done) {
-    size += chunk.length;
-    if (size > 11 * 1024 * 1024) return done(new Error('Remote file response too large.'));
-    chunks.push(chunk); done();
-  } });
-  try {
-    link.open(sink, { kind: 'files', request });
-    await finished(sink, { readable: false }); // Reject partial data if SSH disappears before EOF.
-    const bytes = Buffer.concat(chunks), newline = bytes.indexOf(10);
-    const { error, type, value }: { error?: string; type?: string; value?: Result<'mentions' | 'remoteFolders'> } = JSON.parse(bytes.toString('utf8', 0, newline));
-    if (error) throw new Error(error);
-    if (request.op !== 'picture') return value;
-    return type && isMime(type) ? { type, data: bytes.subarray(newline + 1) } : undefined;
-  } finally { sink.push(null); release(); }
+  const bytes = await readReply(await ssh.connect(), { kind: 'files', request }), newline = bytes.indexOf(10);
+  const { error, type, value }: { error?: string; type?: string; value?: Result<'mentions' | 'remoteFolders'> } = JSON.parse(bytes.toString('utf8', 0, newline));
+  if (error) throw new Error(error);
+  if (request.op !== 'picture') return value;
+  return type && isMime(type) ? { type, data: bytes.subarray(newline + 1) } : undefined;
 }

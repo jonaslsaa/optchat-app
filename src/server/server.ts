@@ -87,7 +87,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   let settings = readSettings(app), updating: Updating | undefined;
   const setup = new Setup({ app, cwd, pi, npm, opener, push: setup => push({ push: 'setup', setup }), installed: () => void everywhere(), latest, built });
   // A window runs in the folder the settings name, unless that folder is gone since it was kept.
-  const windows = new Windows({ home, grace, push, cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
+  const windows = new Windows({ home, app, grace, push, cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
   const imports = new Imports({ home, histories, app, owned: profile => windows.owned(profile) });
   // A Pi of the app's on a pi-optchat older than the one installed now is started again while nothing is at work in its
   // profile (`Windows.current`): before what an older one may not know (resuming agents), and once
@@ -108,7 +108,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     const found = editors();
     launcher(opening(found, preferred(found, settings.editor), file, line));
   };
-  const handlers: { [M in Method]: (params: Params<M>) => Result<M> | Promise<Result<M>> } = {
+  const handlers: { [M in Method]: (params: Params<M>, client: WebSocket) => Result<M> | Promise<Result<M>> } = {
     agents: params => agents.list(params), agent: params => agents.one(params), github: params => github.list(params),
     isFile: ({ window, path }) => { const at = folder(window); return { file: at !== undefined && inside(at, path) !== undefined }; },
     openFile: ({ window, path, line }) => {
@@ -134,6 +134,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     profiles: () => profiles.list(), createProfile: params => profiles.create(params), history: params => profiles.history(params), view: params => profiles.view(params), zoom: params => profiles.zoom(params), original: params => profiles.original(params), search: params => profiles.search(params),
     refs: async params => ({ lines: params.lines.length ? await profiles.spans(params) : [], runs: params.runs.length ? agents.titles(params) : [] }),
     windows: () => windows.list(), open: params => windows.open(params), prompt: params => windows.prompt(params), dequeue: params => windows.dequeue(params), abort: params => windows.abort(params),
+    editQueued: (params, client) => windows.editQueued(params, client), finishEdit: (params, client) => windows.finishEdit(params, client), queueAction: params => windows.queueAction(params),
     complete: params => windows.complete(params), close: params => windows.close(params), rename: params => windows.rename(params), records: params => windows.records(params),
     command: params => windows.command(params), answer: params => windows.answer(params), commands: params => windows.commands(params), models: params => windows.models(params), setModel: params => windows.setModel(params),
     importScan: params => imports.found(params), importUpload: params => imports.receive(params), importPreview: params => imports.preview(params),
@@ -162,9 +163,9 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     signIn: async params => { await setup.signIn(params); return {}; }, signedIn: params => setup.signedIn(params),
   };
   const isMethod = (method: string): method is Method => Object.hasOwn(handlers, method);
-  const call = <M extends Method>(method: M, params: unknown) => {
+  const call = <M extends Method>(method: M, params: unknown, client: WebSocket) => {
     if (!Value.Check<(typeof methods)[M]['params']>(methods[method].params, params)) throw new Error(`Invalid ${method} request: ${Value.Errors(methods[method].params, params)[0]?.message ?? 'wrong parameters'}.`);
-    return handlers[method](params);
+    return handlers[method](params, client);
   };
   /** The windows run an agent with a shell, so only the server's own page may reach it. A page anywhere can open a WebSocket to
    * any address, hence the Origin, which has to be this server's page (or one of `origins`): another program's page on this
@@ -176,6 +177,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     return loopback(`http://${host}`) && (origin === undefined || origin === `http://127.0.0.1:${port}` || origins.includes(origin));
   };
   sockets.on('connection', socket => {
+    socket.on('close', () => windows.disconnected(socket));
     socket.on('error', () => socket.terminate()); // A broken frame or a dropped connection ends that client, not the server.
     socket.on('message', async data => {
       let request: unknown;
@@ -185,7 +187,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       try {
         if (closing) throw new Error('The server is closing.');
         if (!isMethod(method)) throw new Error(`Unknown method: ${method}.`);
-        send(socket, { id, result: await call(method, params) });
+        send(socket, { id, result: await call(method, params, socket) });
       } catch (error) { send(socket, { id, error: reason(error) }); }
     });
   });

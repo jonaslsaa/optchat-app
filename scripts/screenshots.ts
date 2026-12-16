@@ -29,6 +29,7 @@ const home = realpathSync(WORKSPACE);
 process.on('exit', () => rmSync(home, { recursive: true, force: true }));
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(1));
 createProfile(home, 'empty');
+createProfile(home, 'queued');
 const team = createProfile(home, 'team');
 // Its compactor is pi-optchat's default, as a new profile's is: its settings show no test model.
 writeFileSync(join(team, 'config.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(team, 'config.json'), 'utf8')), compactor: defaults.compactor }));
@@ -247,6 +248,12 @@ async function pictures(browser: Browser, control: Client) {
   await say(work, 'Then open the pull request', 'ControlOrMeta+Enter');
   await work.getByText('Queued for after this run').waitFor();
   await shot(work, '05-queued-messages');
+  await work.getByRole('button', { name: 'Edit queued message' }).click();
+  await work.getByText('Editing queued message').waitFor();
+  await work.getByRole('textbox', { name: 'Message' }).fill('Then open the pull request and include a screenshot');
+  await shot(work, '05d-edit-queued-message');
+  await work.keyboard.press('Escape');
+  await work.getByText('Editing queued message').waitFor({ state: 'detached' });
   await control.request('prompt', { window: 'work/main', text: 'Check the Windows runner too' });
   await control.request('prompt', { window: 'work/main', text: 'Include a screenshot in the description', whenBusy: 'followUp' });
   await work.getByRole('button', { name: 'Show 2 more messages' }).waitFor();
@@ -270,6 +277,16 @@ async function pictures(browser: Browser, control: Client) {
   await work.getByText('Opened the pull request').waitFor();
   await work.getByRole('button', { name: 'Send', exact: true }).waitFor(); // The composer sends again once the agent is idle.
   await shot(work, '06-reply-finished');
+  const paused = await open(['queued'], { width: 420 });
+  await say(paused, 'Check the layout and wait for me');
+  await paused.getByRole('button', { name: 'Stop the agent' }).waitFor();
+  await say(paused, 'Verify the colours against the chart', 'ControlOrMeta+Enter');
+  await paused.getByRole('button', { name: 'Edit queued message' }).waitFor();
+  await paused.getByRole('button', { name: 'Stop the agent' }).click();
+  await paused.getByRole('button', { name: 'Resume queue' }).waitFor();
+  await shot(paused, '05e-queue-paused-narrow');
+  await paused.getByRole('button', { name: 'Remove queued message' }).click();
+  await paused.context().close();
 
   await work.getByRole('button', { name: 'New window' }).click();
   await shot(work, '07-connected-window-new');

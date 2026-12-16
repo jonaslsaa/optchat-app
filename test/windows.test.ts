@@ -136,7 +136,7 @@ test('a Pi that dies in a run leaves its window stopped with the reason, and the
 function held(t: TestContext) {
   const pushes: Push[] = [], cwd = mkdtempSync(join(home, 'cwd-'));
   let looking = Promise.withResolvers<void>(), found = Promise.withResolvers<typeof fake>();
-  const windows = new Windows({ home, grace: 2000, cwd: () => cwd, push: push => pushes.push(push), catalog: async () => ({ models: [] }), versions: async () => ({}), pi: () => { looking.resolve(); return found.promise; } });
+  const windows = new Windows({ home, app: cwd, grace: 2000, cwd: () => cwd, push: push => pushes.push(push), catalog: async () => ({ models: [] }), versions: async () => ({}), pi: () => { looking.resolve(); return found.promise; } });
   t.after(() => windows.shutdown());
   const statuses = (id: string) => pushes.flatMap(push => push.push === 'window' && push.window.id === id ? [push.window.status] : []).filter((status, k, all) => status !== all[k - 1]);
   return { windows, statuses, looking: () => looking.promise, find: () => found.resolve(fake), again: () => { looking = Promise.withResolvers(); found = Promise.withResolvers(); } };
@@ -238,17 +238,99 @@ test('a Pi that could not open the profile is stopped, and the prompt fails with
   assert.deepEqual(await request('prompt', { window: (await request('open', { profile: 'noisy' })).window.id, text: 'hello' }), { disposition: 'started' });
 });
 
-test('a message sent during a run is queued, and abort hands back what was still queued', async t => {
+test('abort returns native steering and holds editable messages until Resume', async t => {
   const { request, record } = await setup(t);
   const { window } = await request('open', { profile: 'work' });
   await request('prompt', { window: window.id, text: 'wait for me' });
   // One for after the run, then one that steers: each waits in the queue it was sent to.
   assert.deepEqual(await request('prompt', { window: window.id, text: 'later', whenBusy: 'followUp' }), { disposition: 'queued' });
   assert.deepEqual(await request('prompt', { window: window.id, text: 'and then this' }), { disposition: 'queued' });
-  assert.deepEqual((await record('queue_update', (await record('queue_update')).seq)).record, { type: 'queue_update', steering: ['and then this'], followUp: ['later'] });
-  assert.deepEqual(await request('abort', { window: window.id }), { steering: ['and then this'], followUp: ['later'] });
-  assert.equal((await record('agent_settled')).record.aborted, true);
-  assert.equal((await request('windows', {})).windows[0].status, 'idle');
+  assert.deepEqual((await record('queue_update')).record, { type: 'queue_update', steering: ['and then this'], followUp: [] });
+  assert.deepEqual(await request('abort', { window: window.id }), { steering: ['and then this'], followUp: [] });
+  const stopped = await record('agent_settled');
+  assert.equal(stopped.record.aborted, true);
+  assert.partialDeepStrictEqual((await request('windows', {})).windows[0], { status: 'idle', queue: { paused: 'Stopped.', items: [{ text: 'later' }] } });
+  await request('queueAction', { window: window.id, action: 'resume' });
+  await record('agent_settled', stopped.seq);
+  assert.equal((await request('windows', {})).windows[0].queue, undefined);
+});
+
+test('editing holds the next turn, not the agent; Send now steers only the selected message', async t => {
+  const { request, record, pushes } = await setup(t);
+  const { id: window } = (await request('open', { profile: 'work' })).window;
+  await request('prompt', { window, text: 'wait' });
+  const images = [{ type: 'image' as const, data: 'cG5n', mimeType: 'image/png' }];
+  for (const text of ['same', 'same', 'steer this', 'last']) await request('prompt', { window, text, images, whenBusy: 'followUp' });
+  const queue = async () => (await request('windows', {})).windows[0].queue;
+  const [first, second, third] = (await queue())!.items;
+  await request('queueAction', { window, id: second.id, action: 'remove' });
+  await assert.rejects(request('queueAction', { window, id: second.id, action: 'send' }), /no longer queued/);
+  await request('queueAction', { window, id: third.id, action: 'send' });
+  assert.deepEqual((await record('queue_update')).record.steering, ['steer this']);
+  const draft = await request('editQueued', { window, id: first.id });
+  assert.deepEqual(draft, { text: 'same', images });
+  await request('command', { window, command: { type: 'release' } });
+  const end = await record('agent_settled');
+  assert.equal((await queue())?.editing, first.id);
+  await request('finishEdit', { window, id: first.id, message: { ...draft, text: 'edited' } });
+  const edited = await record('agent_settled', end.seq);
+  await record('agent_settled', edited.seq);
+  const messages = pushes.flatMap(p => p.push === 'record' && p.record.type === 'message_end' && isMessage(p.record.message) && p.record.message.role === 'user' ? [p.record.message.content] : []);
+  assert.deepEqual(messages, ['wait', 'steer this', 'edited', 'last'].map((text, i) => [{ type: 'text', text }, ...i >= 2 ? images : []]));
+  assert.equal(await queue(), undefined);
+});
+
+test('an interrupted edit pauses the original, and a handoff cannot carry it into the next conversation', async t => {
+  const { server, request, record, since } = await setup(t);
+  const { id: window } = (await request('open', { profile: 'work', role: 'connected' })).window;
+  await request('prompt', { window, text: 'wait' });
+  await request('prompt', { window, text: 'unfinished', whenBusy: 'followUp' });
+  const queue = async () => (await request('windows', {})).windows.find(w => w.id === window)?.queue;
+  const { id } = (await queue())!.items[0];
+  const editor = await connect(server.url);
+  await editor.request('editQueued', { window, id });
+  await assert.rejects(request('finishEdit', { window, id }), /no longer open/);
+  editor.close();
+  while ((await queue())?.editing) await sleep(10);
+  assert.ok((await queue())?.paused);
+  await assert.rejects(request('complete', { window }), /queued messages/);
+  await assert.rejects(request('prompt', { window, text: '/complete', whenBusy: 'followUp' }), /queued messages/);
+  await request('command', { window, command: { type: 'release' } });
+  await since((await record('agent_settled')).seq);
+  assert.deepEqual(await request('dequeue', { window }), { steering: [], followUp: ['unfinished'] });
+  await request('complete', { window });
+});
+
+test('a restart restores the right connected queue paused, with attachments, never in a new window', async t => {
+  const app = mkdtempSync(join(home, 'app-'));
+  const server = await startServer({ home, app, cwd: home, pi: fake });
+  const old = await client(t, server.url);
+  const { id: window } = (await old.request('open', { profile: 'work', role: 'connected' })).window;
+  const images = [{ type: 'image' as const, data: 'b25l', mimeType: 'image/png' }];
+  await old.request('prompt', { window, text: 'wait' });
+  await old.request('prompt', { window, text: '', images, whenBusy: 'followUp' });
+  await server.close();
+  const { request } = await setup(t, { app });
+  const recovered = (await request('windows', {})).windows.find(w => w.id === window);
+  assert.equal(recovered?.status, 'stopped');
+  assert.ok(recovered?.queue?.paused);
+  assert.notEqual((await request('open', { profile: 'work', role: 'connected' })).window.id, window);
+  assert.deepEqual(await request('dequeue', { window }), { steering: [], followUp: [''], images });
+});
+
+test('a refused delivery is retained and does not run the rest, even after a new prompt', async t => {
+  const { request, record } = await setup(t, { app: mkdtempSync(join(home, 'app-')) });
+  const { id: window } = (await request('open', { profile: 'work' })).window;
+  await request('prompt', { window, text: 'wait' });
+  for (const text of ['crash', 'later']) await request('prompt', { window, text, whenBusy: 'followUp' });
+  await request('command', { window, command: { type: 'release' } });
+  const end = await record('agent_settled');
+  const queue = async () => (await request('windows', {})).windows[0].queue;
+  while ((await queue())?.sending) await sleep(10);
+  assert.ok((await queue())?.paused);
+  await request('prompt', { window, text: 'question' });
+  await record('agent_settled', end.seq);
+  assert.deepEqual((await queue())?.items.map(item => item.text), ['crash', 'later']);
 });
 
 test('a Complete under way is said in the window until its Pi answers, and asked again, by button or typed, it is no error', async t => {

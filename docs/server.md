@@ -51,9 +51,12 @@ The client sends `{ id, method, params }` and gets `{ id, result }` or `{ id, er
 | `isFile { window, path }`, `openFile { window, path, line? }` | Whether `path` is a file in the folder the window runs in, and opening it there in your editor ([Files the chat names](#files-the-chat-names)). |
 | `windows` | Every window and its state. |
 | `open { profile, role?, cwd? }` | The profile's main window (always the same one), or a new connected window. Starts nothing. `cwd` is where the window runs, set when it is first opened. |
-| `prompt { window, text, images?, whenBusy? }` | Sends your message, starting the window's Pi if it has none. In a run it is queued (`steer` by default, or `followUp`). Answers Pi's `disposition`: `started`, `queued` or `handled`. |
-| `dequeue { window }` | Takes back the messages the agent has not read yet (Pi's `clear_queue`) and returns them; the run goes on. |
-| `abort { window }` | Stops the run, and returns the messages that were still queued. |
+| `prompt { window, text, images?, whenBusy? }` | Sends your message, starting the window's Pi if it has none. In a run it is queued (`steer` by default, or `followUp`). Answers `disposition`: `started`, `queued` or `handled`. |
+| `editQueued { window, id }` | Holds the queue for this page and returns the original text and images. |
+| `finishEdit { window, id, message? }` | Replaces that message in place, or cancels the edit if omitted, then lets delivery continue. |
+| `queueAction { window, action, id? }` | `send` steers with the named follow-up, `remove` drops it, `resume` releases a paused queue (no id). |
+| `dequeue { window }` | Returns all waiting messages, including images from app-held follow-ups. The run goes on. |
+| `abort { window }` | Stops the run, returns native pending text, and pauses app-held follow-ups. |
 | `complete { window }` | A connected conversation's `/complete`: it writes its handoff and the main chat gets it. Until it has answered, the window takes no prompt; its next prompt begins a new conversation, and the window's `since` then says when the last one was handed off: pi-optchat's own cut (`after` in its `optchat.role`), the one its agent reads from. |
 | `close { window }` | Stops the window's Pi cleanly. A connected window leaves the list. |
 | `rename { window, name }` | Names a connected window (`name` in its state, 128 characters at most), trimmed; an empty name takes it away, and the page calls the window by its first message again. It is the server's, so every page sees it, and it lasts as long as the window: a connected window is gone once the app is started again, and so is its name. No Pi hears of it. The main chat's is refused. |
@@ -107,6 +110,14 @@ A run's finished messages are in `history` as soon as pi-optchat has logged them
 - **A newer Pi or pi-optchat.** A Pi keeps the Pi and the pi-optchat it loaded as it started, so each one the server starts remembers both versions (Pi's as the setup last found it, and pi-optchat's from the `package.json` in the folder `pi list` named, read as the Pi starts). Before what an older one may not know (`resumeAgents`), after an install here, and on the setup's **Check again** (`setup { fresh }`, which is what you press after a pull in a checkout), the server reads that file again and compares. A main window's Pi on an older one is stopped and started again if nothing is at work in the profile: no window of it starting (including the lookup before Pi is spawned), in a run or completing a handoff, no background handoff waiting for delivery, no agent that has not ended (a paused one too, which a stop would cut off) and no import running. That is the same stop and start as a quit and a first prompt, so the chat is read again from the profile's memory and nothing is lost; a message sent meanwhile waits for the new Pi. Whether anything is at work is looked at last, after the version and the profile's files are read, so nothing can start in between. A Pi at work is never stopped unasked: its window says `stale` (what is installed, as `Pi 1.5.3` or `pi-optchat 0.12.3`), and the page offers **Restart** (`restart`). An update you clicked ([setup.md](setup.md#updates)) is an install here like any other. Connected windows keep their Pi (their conversation lives in it), and join the new owner again by themselves. No timer looks, and no file is watched. A Pi in a terminal is yours to start again.
 - **Stopping.** The server closes Pi's stdin, which is Pi's request for an orderly shutdown, and kills it only if it has not exited after 15 seconds. A Pi that is still starting is stopped the same way.
 - **Closed before its Pi was spawned**, a window starts none: its message is refused with `… was closed before it started.` That holds for the main window's Pi too, when a connected window asked for it and nobody else waits for it. A Pi that is already spawned stays, as the main window's does when a connected window is closed later.
+
+### Queued follow-ups
+
+During a run, the server keeps follow-ups in order per window. A successful `agent_settled` sends one as a new prompt, like typing after the answer arrives. It still specifies `streamingBehavior: followUp` in case another run (e.g. a report) got there first. Steers, including **Send now**, go straight to Pi; only messages the server still holds have individual actions. Slash commands go straight to Pi too, except `/skill:` prompts. The server calls `clear_queue` only when Pi reports pending user messages: clearing it can also remove extension messages.
+
+`window.queue` shows IDs, text, image counts and whether a message is being edited or sent. Edits hold delivery until Save or Cancel. Losing the editing page releases the edit and pauses the original. A stop or failed run holds the queue until Resume or a new prompt starts a turn. Complete and closing a connected window require sending or removing the waiting messages first.
+
+The server saves the original messages and attachments in its own `queues/` folder, grouped by a hash of `OPTCHAT_HOME`, with one file per window. A message stays there until Pi acknowledges it. Restart restores queues paused, not running. A connected conversation ends with its Pi, so the recovered queue is labeled separately and resuming it starts a new conversation. If delivery was interrupted, check the chat before resuming: Pi may already have received the message.
 
 ### What the app tells an agent
 
@@ -215,4 +226,4 @@ An `@` in the composer lists files to name in the message (`mentions`, `src/serv
 
 ## From T3 Code
 
-The Pi handling follows [T3 Code](https://github.com/pingdotgg/t3code)'s Pi adapter in what it does, with none of its code: each Pi in its own process group, records split on line feeds only, prompts always sent with a queueing behaviour so one that lands as a run starts is queued instead of failing, `clear_queue` before `abort`, and numbered records for catching up.
+The Pi handling follows [T3 Code](https://github.com/pingdotgg/t3code)'s Pi adapter in what it does, with none of its code: each Pi in its own process group, records split on line feeds only, prompts always sent with a queueing behaviour so one that lands as a run starts is queued instead of failing, `clear_queue` before `abort` when Pi has waiting user messages, and numbered records for catching up.

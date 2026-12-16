@@ -1,13 +1,13 @@
-import { CircleAlertIcon, CornerUpRightIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, QuoteIcon, XIcon } from 'lucide-react';
+import { CircleAlertIcon, CornerUpRightIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, PlayIcon, QuoteIcon, XIcon } from 'lucide-react';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import type { PiRecord, WindowState } from '../protocol.ts';
-import { anchorOf, CiteCommentPopover, CiteGroup, useMarks, type CiteAnchor } from './Cite.tsx';
-import { called, cited, citing, commented, inlined, joined, paired, skillNames, yours, type Cite } from './cite.ts';
+import { anchorOf, CiteCommentPopover, useMarks, type CiteAnchor } from './Cite.tsx';
+import { called, cited, citing, commented, joined, paired, skillNames, type Cite } from './cite.ts';
 import { useCommands, useMentions, useSkills } from './Commands.tsx';
 import { skillsOf } from './commands.ts';
 import { dropped, runType } from './drop.ts';
-import { address, image, KINDS } from './images.ts';
+import { address, image, KINDS, type Image } from './images.ts';
 import { escapes, label, matches, useHeld, useShortcuts } from './keys.ts';
 import { Model } from './Model.tsx';
 import { app, type State } from './store.ts';
@@ -16,7 +16,6 @@ import { Button, cn, Kbd, Spinner } from './ui.tsx';
 import { Picture } from './Picture.tsx';
 import { conversationsIn } from './prompt.ts';
 import { Prompt, type PromptBox } from './Prompt.tsx';
-import { Skills, Typed } from './Skill.tsx';
 
 /** A question from Pi or one of its extensions (`extension_ui_request`): a choice, a yes or no, or a line of text. Esc in it
  * says no, or cancels, as its first button does and as Esc does in Pi's terminal; the run it belongs to goes on. */
@@ -73,45 +72,17 @@ function Said({ notice: { text, kind }, onDismiss }: { notice: Notice; onDismiss
   );
 }
 
-/** A waiting message's cite card sits 5px in from the dashed border it meets, so its 10px corners follow the bubble's 16px
- * ones (16 = 10 + 5 + the 1px border); the text keeps its padding. */
-const QUEUED_BLEED = '-mx-[7px] first:-mt-[3px] last:-mb-[3px]';
-/** Your messages an agent has not read yet, at the end of its chat: the last `later` of them wait for its run to end. Where ⌥↑ takes
- * them back into the box (`editable`), the first says so. A skill Pi sent with one is its chip. */
-export function Queued({ messages, later = 0, editable = false }: { messages: readonly string[]; later?: number; editable?: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-  const folds = messages.length > 3, shown = folds && !expanded ? messages.slice(0, 2) : messages;
-  return (
-    <ol data-no-find aria-label="Messages waiting for the agent" className="flex flex-col items-end gap-2 pb-1">
-      {shown.map(yours).map(({ skills, cites, text }, index) => { const { pieces, above } = inlined(text, skills); return (
-        <li key={index} className="flex min-w-0 max-w-[80%] flex-col items-end gap-0.5">
-          <span className="me-1 flex items-center gap-1 text-muted-foreground text-xs leading-none">
-            {index < messages.length - later ? <><CornerUpRightIcon className="size-3" />Steer · waiting to be read</> : <><ListPlusIcon className="size-3" />Queued for after this run</>}
-            {editable && !index && <> · <Kbd>{label('alt+↑')}</Kbd> edit</>}
-          </span>
-          <div className="flex min-w-0 flex-col gap-1.5 rounded-2xl border border-muted-foreground/40 border-dashed px-3 py-2 text-muted-foreground text-sm [overflow-wrap:anywhere]">
-            <Skills skills={above} />{cites.length > 0 && <CiteGroup cites={cites} queued className={QUEUED_BLEED} />}{text ? <Typed pieces={pieces} className="whitespace-pre-wrap" /> : !cites.length && !skills.length && <p>Image</p>}
-          </div>
-        </li>
-      ); })}
-      {folds && <li><Button variant="ghost-muted" size="xs" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {expanded ? 'Show fewer messages' : `Show ${messages.length - shown.length} more messages`}
-      </Button></li>}
-    </ol>
-  );
-}
-/** The pencil and × on a citation's chip. */
 /** How long one Esc keeps the stop armed for the next. */
 const ARMED_MS = 3000;
 const CHIP_ACTION = 'shrink-0 rounded-[5px] p-[3px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70 dark:hover:bg-white/9';
 /** The round button that sends what is typed: to an agent in a run (`steer`) it is a message on its way in, and with ⌘ or Ctrl
- * down (`queue`) one that waits for the run to end. */
-export function SendButton({ steer, queue = false, ...props }: { steer: boolean; queue?: boolean; disabled: boolean; onClick: (event: MouseEvent) => void }) {
-  const [name, keys] = queue ? ['Queue the message for after this run', `Queue (${label('mod+enter')})`] : steer ? ['Steer the agent', `Steer (${label('enter')})`] : ['Send', `Send (${label('enter')})`];
+ * down (`queue`) one that waits for the run to end. With nothing typed it can resume a paused queue instead. */
+export function SendButton({ steer, queue = false, resume = false, ...props }: { steer: boolean; queue?: boolean; resume?: boolean; disabled: boolean; onClick: (event: MouseEvent) => void }) {
+  const [name, keys] = resume ? ['Resume queue', 'Resume queued messages'] : queue ? ['Queue the message for after this run', `Queue (${label('mod+enter')})`] : steer ? ['Steer the agent', `Steer (${label('enter')})`] : ['Send', `Send (${label('enter')})`];
   return (
     <button type="button" aria-label={name} title={keys} {...props}
       className="relative isolate flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-message-action text-message-action-foreground shadow-xs transition-all duration-150 enabled:inset-shadow-control-highlight hover:scale-105 hover:bg-message-action-hover active:shadow-none disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none">
-      {queue ? <ListPlusIcon className="size-3.5" /> : steer ? <CornerUpRightIcon className="size-3.5" /> : <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" /></svg>}
+      {resume ? <PlayIcon className="size-3.5 fill-current" /> : queue ? <ListPlusIcon className="size-3.5" /> : steer ? <CornerUpRightIcon className="size-3.5" /> : <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" /></svg>}
     </button>
   );
 }
@@ -125,7 +96,8 @@ export function SendButton({ steer, queue = false, ...props }: { steer: boolean;
  * is typed (`citing`). */
 export function Composer({ state, window, live, chat, onSend, ref }: { state: State; window: WindowState; live: Live; chat: readonly Item[]; onSend?: () => void; ref?: Ref<{ cite: (cite: Cite, anchor?: CiteAnchor) => void; closeComment: () => void }> }) {
   // The message as it would be sent: what is typed, under what it cites. The box holds the one, and the chips are the other.
-  const [draft, setDraft] = useState(() => app.draft(window.id)), [sending, setSending] = useState(false), { cites, text } = useMemo(() => cited(draft), [draft]);
+  const edit = state.edits[window.id];
+  const [draft, setDraft] = useState(() => edit?.text ?? app.draft(window.id)), [sending, setSending] = useState(false), { cites, text } = useMemo(() => cited(draft), [draft]);
   // Which citation chip's comment popover is open (`fresh` removes it on Cancel/Esc; `above` opens over a chip in the composer).
   const [editing, setEditing] = useState<{ index: number; anchor: CiteAnchor; fresh: boolean; above: boolean; opener?: Element | null }>();
   const popover = useRef<ComponentRef<typeof CiteCommentPopover>>(null);
@@ -146,14 +118,20 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     popover.current?.commit();
     setEditing({ index, anchor, fresh: false, above: false });
   });
-  const images = state.attached[window.id] ?? [], [refused, setRefused] = useState<string>(), [reading, setReading] = useState(0);
+  const attached = () => (edit ? app.state.edits[window.id]?.images : app.state.attached[window.id]) ?? [];
+  const attach = (images: Image[]) => edit ? app.changeEdit(window.id, edit.id, { images }) : app.attach(window.id, images);
+  const images = attached(), [refused, setRefused] = useState<string>(), [reading, setReading] = useState(0);
   const area = useRef<PromptBox>(null), chips = useRef<HTMLUListElement>(null), picker = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null), [caret, setCaret] = useState(0);
-  const running = window.status === 'running', queued = live.queued.steering.length + live.queued.followUp.length;
-  // ⌘ or Ctrl down while it runs: the button, as ⌘↵, queues the message for after the run.
-  const queueing = useHeld(event => event.metaKey || event.ctrlKey) && running;
+  const running = window.status === 'running', queued = live.queued.steering.length + live.queued.followUp.length + (window.queue?.items.length ?? 0);
+  // ⌘ or Ctrl down: the button, as ⌘↵, queues the message for after the run or behind a paused queue.
+  const queueing = useHeld(event => event.metaKey || event.ctrlKey) && (running || !!window.queue);
   // It is kept as it is typed (`app.draft`): while you look at another window, and when the page is opened again.
-  const keep = (message: string) => { setDraft(message); app.keep(window.id, message); }, change = (typed: string) => keep(citing(cites, typed));
-  const attached = () => app.state.attached[window.id] ?? [];
+  const keep = (message: string) => {
+    setDraft(message);
+    if (edit) app.changeEdit(window.id, edit.id, { text: message });
+    else app.keep(window.id, message);
+  };
+  const change = (typed: string) => keep(citing(cites, typed));
   /** Files that were pasted, dropped or chosen go with the message as images, and others are named in it where the caret is,
    * as `@path` (in the desktop app, which knows their paths); one that can be neither says why, and the rest still go. Nothing
    * is sent while an image is being read, so a message never leaves without the image that was given first. */
@@ -164,7 +142,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     if (!taken.length) return;
     setReading(count => count + 1);
     const added = await Promise.all(taken.map(image)).finally(() => setReading(count => count - 1));
-    app.attach(window.id, [...attached(), ...added]);
+    attach([...attached(), ...added]);
   };
   useEffect(() => area.current?.place(Infinity), [window.id]);
   // An `@` where the caret is lists files, and the list of commands is then shut.
@@ -197,11 +175,18 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     },
   }));
   const empty = !text.trim() && !images.length && !cites.length;
-  const placeholder = running ? 'Steer the agent, or queue a message for later' : window.role === 'main' ? 'Message the main chat' : window.completed ? 'A message starts a new connected window' : 'Message this window';
+  const resume = empty && !!window.queue?.paused && (window.status === 'idle' || window.status === 'stopped');
+  const placeholder = edit ? 'Edit queued message' : running ? 'Steer the agent, or queue a message for later' : window.role === 'main' ? 'Message the main chat' : window.completed ? 'A message starts a new connected window' : 'Message this window';
 
   const send = async (later: boolean, override?: string) => {
     const message = override ?? citing(cites, text.trim()).trim();
     if ((!override && empty) || sending || reading) return;
+    if (edit) {
+      setSending(true);
+      await app.finishEdit(window.id, edit.id, { text: message, images });
+      setSending(false);
+      return;
+    }
     const marked = marks.current;
     setEditing(undefined); setSending(true); keep(''); app.attach(window.id, []); setRefused(undefined); onSend?.();
     // A message the server refused goes back where it was typed, with its images and marks, before what was typed since.
@@ -229,8 +214,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     setEditing(undefined);
     area.current?.focus();
   };
-  // What the agent had not read yet is back in the box, in front of what was typed since, as Pi's terminal puts it back: on
-  // Esc, which stops the run, and on ⌥↑, which lets it go on.
+  // Both stop and ⌥↑ restore Pi’s unread messages before the draft. Only ⌥↑ also takes back app-held follow-ups.
   const takeBack = async (method: 'abort' | 'dequeue') => {
     const waiting = await app.takeBack(window.id, method);
     if (!waiting.length) return;
@@ -254,7 +238,8 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   const quiet = (text?: string) => { area.current?.focus(); app.quiet(window.id, text); };
   // Esc stops the agent (twice, as above) while the keys are the chat's, as they are here: not from the panel beside it, nor
   // from the memory view. With no run to stop it takes what Pi said off the page.
-  useShortcuts((): Record<string, () => void> => running ? { escape: () => armed ? void stop() : arm(window.id) } : live.notices.length ? { escape: () => quiet() } : {}, [running, armed, window.id, live.notices.length], 'chat');
+  const cancelEdit = () => { if (edit && !sending) void app.finishEdit(window.id, edit.id); };
+  useShortcuts((): Record<string, () => void> => edit ? { escape: cancelEdit } : running ? { escape: () => armed ? void stop() : arm(window.id) } : live.notices.length ? { escape: () => quiet() } : {}, [running, armed, window.id, live.notices.length, edit?.id, sending], 'chat');
   return (
     <div data-keys="chat" className="shrink-0 px-3 pb-3 sm:px-12 sm:pb-4">
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2">
@@ -277,7 +262,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
               {images.map((picture, at) => (
                 <li key={at} className="relative">
                   <Picture src={address(picture)} className="size-14 rounded-lg object-cover" />
-                  <button type="button" aria-label="Remove the image" onClick={() => app.attach(window.id, images.filter(other => other !== picture))} className="absolute -end-1.5 -top-1.5 rounded-full border bg-popover p-0.5 text-muted-foreground shadow-xs hover:text-foreground"><XIcon className="size-3" /></button>
+                  <button type="button" aria-label="Remove the image" onClick={() => attach(images.filter(other => other !== picture))} className="absolute -end-1.5 -top-1.5 rounded-full border bg-popover p-0.5 text-muted-foreground shadow-xs hover:text-foreground"><XIcon className="size-3" /></button>
                 </li>
               ))}
             </ul>
@@ -334,9 +319,10 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
                 // Backspace in an empty box takes the last citation off, as it would the letter before the caret.
                 if (event.key === 'Backspace' && !text && cites.length) { event.preventDefault(); unmark(cites.length - 1); keep(citing(cites.slice(0, -1), '')); return; }
                 // ⌥↑ takes the messages still waiting back into the box, to be edited and sent again; the run goes on.
-                if (queued && matches(event, 'alt+arrowup') && !event.isComposing) { event.preventDefault(); void takeBack('dequeue'); return; }
+                if (queued && !window.queue?.editing && !edit && matches(event, 'alt+arrowup') && !event.isComposing) { event.preventDefault(); void takeBack('dequeue'); return; }
                 if (event.shiftKey || event.altKey || event.isComposing) return;
                 if (event.key === 'Enter') { event.preventDefault(); void send(event.metaKey || event.ctrlKey); return; }
+                if (edit) return;
                 // ↑ on the first line and ↓ on the last go through what you said; on a line between, they move in the text.
                 const up = event.key === 'ArrowUp', { start, end } = area.current?.selection() ?? { start: 0, end: 0 }, edge = !(up ? text.slice(0, start) : text.slice(end)).includes('\n');
                 const past = (up || event.key === 'ArrowDown') && edge && !event.metaKey && !event.ctrlKey ? recalled(chat, draft, up) : undefined;
@@ -346,7 +332,8 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
           </div>
           <div className="flex min-w-0 items-center gap-2 px-2 pb-2">
             <p className="min-w-0 flex-1 truncate ps-2 text-muted-foreground text-xs">
-              {window.status === 'starting' ? <span className="inline-flex items-center gap-1.5"><Spinner />Starting Pi…</span>
+              {edit ? <><PencilIcon className="me-1 inline size-3" />Editing queued message</>
+                : window.status === 'starting' ? <span className="inline-flex items-center gap-1.5"><Spinner />Starting Pi…</span>
                 : running && armed ? <span role="status" className="text-destructive-foreground"><Kbd className="text-destructive-foreground">Esc</Kbd> again to stop</span>
                 : running ? <><Kbd>{label('enter')}</Kbd> steer · <Kbd>{label('mod+enter')}</Kbd> queue · <Kbd>Esc</Kbd><Kbd className="ms-0.5">Esc</Kbd> stop</>
                 : window.status === 'stopped' ? null
@@ -354,8 +341,13 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
             </p>
             <input ref={picker} type="file" hidden multiple accept={KINDS.join()} onChange={event => { void add(event.target.files ?? []); event.target.value = ''; }} />
             <Button variant="ghost-muted" size="icon-sm" aria-label="Attach an image" title="Attach an image" onClick={() => picker.current?.click()}><ImagePlusIcon /></Button>
-            <Model state={state} window={window} />
-            {running && empty ? (
+            {!edit && <Model state={state} window={window} />}
+            {edit ? <>
+              <Button variant="ghost-muted" title="Cancel (Esc)" disabled={sending} onClick={cancelEdit}>Cancel</Button>
+              <Button title={`Save (${label('enter')})`} disabled={empty || sending || reading > 0} onClick={() => void send(false)}>Save</Button>
+            </> : resume ? (
+              <SendButton steer={false} resume disabled={!!(window.queue?.editing || window.queue?.sending || reading || sending)} onClick={() => void app.queueAction({ window: window.id, action: 'resume' })} />
+            ) : running && empty ? (
               <button type="button" aria-label="Stop the agent" title="Stop (Esc Esc)" onClick={() => void stop()} className={cn('flex size-8 shrink-0 items-center justify-center rounded-full bg-destructive/90 text-white shadow-destructive/24 shadow-xs inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:shadow-none', armed && 'outline-2 outline-destructive/45 outline-offset-2')}>
                 <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5" /></svg>
               </button>

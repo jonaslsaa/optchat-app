@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
-import { PIECE, REFS, type Agent, type Command, type Config, type ImportPreview, type ImportStatus, type Line, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
+import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
 import { current } from '../window.ts';
 import type { Image } from './images.ts';
 import { asTyped, yours, type Place } from './cite.ts';
@@ -58,6 +58,8 @@ export interface State {
   imported: Record<string, { added: number }>;
   /** The images that go with what is typed in each window, kept while you look at another one; not when the page is opened again. */
   attached: Record<string, Image[]>;
+  /** A queued message held for editing by this page, separate from the window's ordinary draft. */
+  edits: Record<string, FollowUp & { id: string }>;
   /** Why the last thing you asked for failed. */
   error?: string;
   /** The app's settings, and what a chat needs with whether it is there, once the server has said. */
@@ -163,7 +165,7 @@ export function called(text: string) {
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class App {
-  state: State = { connection: 'connecting', profiles: [], tabs: [], windows: [], selected: {}, logs: {}, live: {}, sessions: {}, agents: {}, github: {}, models: {}, commands: {}, chats: {}, refs: {}, memory: {}, config: {}, usage: {}, attached: {}, cutOff: [], dismissed: {}, scans: {}, imports: {}, imported: {}, shelves: { completing: true, completed: false }, sidebar: true };
+  state: State = { connection: 'connecting', profiles: [], tabs: [], windows: [], selected: {}, logs: {}, live: {}, sessions: {}, agents: {}, github: {}, models: {}, commands: {}, chats: {}, refs: {}, memory: {}, config: {}, usage: {}, attached: {}, edits: {}, cutOff: [], dismissed: {}, scans: {}, imports: {}, imported: {}, shelves: { completing: true, completed: false }, sidebar: true };
   private client?: Client;
   private retrying?: ReturnType<typeof setTimeout>;
   private closed = false;
@@ -189,7 +191,7 @@ export class App {
   async start(url: string) {
     const lost = (refused: boolean) => {
       this.client = undefined;
-      this.set({ connection: refused ? 'refused' : 'lost' });
+      this.set({ connection: refused ? 'refused' : 'lost', edits: {} });
       if (!this.closed && !refused) this.retrying ??= setTimeout(() => { this.retrying = undefined; void this.start(url); }, this.retry);
     };
     try {
@@ -737,7 +739,8 @@ export class App {
     this.quiet(window);
     // It is in the chat at once, as Pi will have it (`Live.sent`). Not a command, which is no message (a skill is one), and not in a run, where
     // it waits under the chat until the agent reads it (`queued`).
-    const command = text.startsWith('/') && !text.startsWith('/skill:'), shown = !command && this.window(window)?.status !== 'running';
+    const command = text.startsWith('/') && !text.startsWith('/skill:'), target = this.window(window);
+    const shown = !command && target?.status !== 'running' && !(later && target?.queue);
     if (shown) this.live(window, live => ({ ...live, sent: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }, ...images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))] } }));
     const answer = await this.ask('prompt', { window, text, images, whenBusy: later ? 'followUp' : 'steer' });
     // Taken back unless it began a run, whose first record is Pi's copy of it: it was refused, it failed, or a run that began
@@ -749,10 +752,26 @@ export class App {
   }
   /** Takes a notice off the page, or all of a window's: they stand until they are dismissed or the next message is sent. */
   quiet(window: string, text?: string) { this.live(window, live => quiet(live, text)); }
-  /** Stops the run (`abort`), or takes back what it has not read and lets it go on (`dequeue`): either gives back the messages
-   * that were still waiting, so they are not lost. */
+  /** Only the page that asked for an edit gets the images and can save it. Switching windows keeps the edit;
+   * losing the connection releases it on the server, so this page drops its copy too. */
+  async editQueued(window: string, id: string) {
+    const message = await this.ask('editQueued', { window, id });
+    if (message) this.set({ edits: { ...this.state.edits, [window]: { id, ...message } } });
+  }
+  changeEdit(window: string, id: string, change: Partial<FollowUp>) {
+    const edit = this.state.edits[window];
+    if (edit?.id === id) this.set({ edits: { ...this.state.edits, [window]: { ...edit, ...change } } });
+  }
+  async finishEdit(window: string, id: string, message?: FollowUp) {
+    if (!await this.ask('finishEdit', { window, id, message })) return;
+    const { [window]: done, ...edits } = this.state.edits;
+    if (done?.id === id) this.set({ edits });
+  }
+  queueAction(params: Params<'queueAction'>) { return this.ask('queueAction', params); }
+  /** Aborting returns Pi's waiting messages but pauses app follow-ups. ⌥↑ takes both back, including follow-up images. */
   async takeBack(window: string, method: 'abort' | 'dequeue') {
-    const queued = await this.ask(method, { window });
+    const queued: Result<'dequeue'> | undefined = await this.ask(method, { window });
+    if (queued?.images?.length) this.attach(window, [...queued.images, ...this.state.attached[window] ?? []]);
     return queued ? [...queued.steering, ...queued.followUp] : [];
   }
   async rename(window: string, name: string) { await this.ask('rename', { window, name }); }

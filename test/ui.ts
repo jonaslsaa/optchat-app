@@ -24,9 +24,9 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
-for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
+for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'editing', 'paused', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
-  if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'chart', 'arrows', 'unread', 'backlog', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
+  if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'chart', 'arrows', 'unread', 'backlog', 'editing', 'paused', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
   seed(profile, TEAM.length, Date.now(), TEAM);
   agents(profile, Date.now());
   // More that ended than the list shows at first.
@@ -375,6 +375,64 @@ test('while the agent runs, ⌘ or Ctrl held turns the send button into one that
   await box.fill('Check the tests first');
   await steer.click();
   await waiting.getByText('Steer · waiting to be read').waitFor();
+});
+
+test('editing a follow-up borrows the composer, not its draft or images; Esc cancels, Enter saves and Send now steers', async () => {
+  const page = await open('editing'), box = page.getByRole('textbox', { name: 'Message' }), waiting = page.getByLabel('Messages waiting for the agent');
+  const edit = waiting.getByRole('button', { name: 'Edit queued message' }), picture = page.getByLabel('Images to send').locator('img');
+  await run(page);
+  await box.fill('Check this chart');
+  await give(page, 'paste', [{ name: 'chart.png', type: 'image/png', data: png(64, [220, 60, 60]) }]);
+  const red = await picture.getAttribute('src');
+  await box.press('ControlOrMeta+Enter');
+  await waiting.getByText('1 image').waitFor();
+  await box.fill('Keep my draft');
+  await give(page, 'paste', [{ name: 'other.png', type: 'image/png', data: png(64, [60, 60, 220]) }]);
+  const blue = await picture.getAttribute('src');
+  assert.notEqual(red, blue);
+  await waiting.getByText('Queued for after this run').click();
+  await page.getByText('Editing queued message').waitFor();
+  assert.deepEqual([await value(box), await focused(page), await picture.getAttribute('src')], ['Check this chart', 'Message', red]);
+  await page.getByRole('button', { name: 'Remove the image' }).click();
+  await box.fill('Cancel this edit');
+  await box.press('Escape');
+  await page.getByText('Editing queued message').waitFor({ state: 'detached' });
+  assert.deepEqual([await value(box), await picture.getAttribute('src'), await armed(page).count()], ['Keep my draft', blue, 0]);
+  await edit.click();
+  await page.getByText('Editing queued message').waitFor();
+  assert.deepEqual([await value(box), await picture.getAttribute('src')], ['Check this chart', red]);
+  await box.fill('Check the red chart');
+  await box.press('Enter');
+  await waiting.getByText('Check the red chart').waitFor();
+  await waiting.getByRole('button', { name: 'Send now' }).click();
+  await waiting.getByText('waiting to be read').waitFor();
+  assert.equal(await edit.count(), 0);
+  assert.deepEqual([await value(box), await picture.getAttribute('src')], ['Keep my draft', blue]);
+  await page.context().close();
+});
+
+test('stopping leaves follow-ups paused; remove one and resume the rest', async () => {
+  const page = await open('paused', NARROW), box = page.getByRole('textbox', { name: 'Message' }), waiting = page.getByLabel('Messages waiting for the agent');
+  await run(page);
+  for (const text of ['Discard this', 'Send this']) {
+    await box.fill(text);
+    await box.press('ControlOrMeta+Enter');
+    await waiting.getByText(text).waitFor();
+  }
+  await stop(page).click();
+  await waiting.getByRole('button', { name: 'Remove queued message' }).first().click();
+  await waiting.getByText('Discard this').waitFor({ state: 'detached' });
+  const resume = page.getByRole('button', { name: 'Resume queue' });
+  await resume.waitFor();
+  await box.fill('A new draft');
+  await page.getByRole('button', { name: 'Send', exact: true }).waitFor();
+  assert.equal(await resume.count(), 0);
+  await box.fill('');
+  await resume.click();
+  await waiting.waitFor({ state: 'detached' });
+  await page.locator('.bg-message').filter({ hasText: 'Send this' }).waitFor();
+  assert.equal(await page.getByText('Discard this').count(), 0);
+  await page.context().close();
 });
 
 test('the usage page closes on Esc and the run goes on, and it reads the ledger again when the main chat changes', async () => {

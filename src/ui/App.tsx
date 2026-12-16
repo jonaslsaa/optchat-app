@@ -1,4 +1,4 @@
-import { ChartColumnIcon, PanelLeftIcon, PanelRightIcon, ServerIcon, SettingsIcon, XIcon } from 'lucide-react';
+import { ChartColumnIcon, CircleCheckIcon, PanelLeftIcon, PanelRightIcon, SettingsIcon, XIcon } from 'lucide-react';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { canComplete, current } from '../window.ts';
@@ -27,11 +27,11 @@ import { KnownSkills } from './Skill.tsx';
 import { skillsOf } from './commands.ts';
 import { UpdateButton } from './Update.tsx';
 import { updates } from './updates.ts';
-import { app, listOf, machineName, mainOf, profileName, shelved, title, UNTITLED, useApp, type State } from './store.ts';
+import { app, listOf, mainOf, profileName, shelved, title, UNTITLED, useApp, type State } from './store.ts';
 import { Timeline } from './Timeline.tsx';
 import { chat, idle, logged, spoken } from './transcript.ts';
 import { Button, Choice, cn, Spinner, useMedia } from './ui.tsx';
-import { WindowPicker } from './WindowPicker.tsx';
+import { WindowMachine, WindowPicker } from './WindowPicker.tsx';
 import { UsagePage } from './Usage.tsx';
 import { ImportLine, ImportPage, useImport } from './Import.tsx';
 import { underway, type Source } from './imports.ts';
@@ -138,7 +138,6 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
   useAgents(profile, { under: parent, closed: own && parent !== undefined && !panel, pulse, busy: polled(agents ?? [], window?.outside !== undefined), connected: state.connection === 'open' });
   const [resumeSlot, setResumeSlot] = useState<HTMLSpanElement | null>(null);
   if (!window) return <p className="m-auto text-muted-foreground text-sm">Opening {profileName(state, profile)}…</p>;
-  const machine = window.machine && machineName(state, window.machine);
   const more = !own && log?.start;
   const queued = [...live.queued.steering, ...live.queued.followUp];
   const queue = (queued.length > 0 || !!window.queue?.items.length) && <Queued resumeSlot={setResumeSlot} messages={queued} later={live.queued.followUp.length} window={window} />;
@@ -154,7 +153,7 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
       {/* The keys in this column are the chat's, or the memory view's while that stands in its place (keys.ts): its top row
           too, where the focus is right after the memory view is chosen. */}
       <main data-keys={memory ? 'memory' : 'chat'} className="flex min-w-0 flex-1 flex-col bg-background">
-        <header className={cn('flex h-(--topbar-height) shrink-0 items-center gap-2 px-3 sm:px-5', !covered && 'window-bar', sidebar ? 'max-md:window-start' : 'window-start', !(panel && delegates && !sheet) && 'window-end')}>
+        <header className={cn('@container flex h-(--topbar-height) shrink-0 items-center gap-2 px-3 sm:px-5', !covered && 'window-bar', sidebar ? 'max-md:window-start' : 'window-start', !(panel && delegates && !sheet) && 'window-end')}>
           <Button ref={opener} variant="ghost-muted" size="icon-sm" aria-label="Toggle the sidebar" aria-pressed={sidebar} onClick={toggle}><PanelLeftIcon /></Button>
           {/* The update button is at the sidebar's foot. With the sidebar closed it is here, while it has something to say; on a
               narrow page, where the row is full, only while that is for you to act on, and not while something looks or installs. */}
@@ -162,17 +161,19 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
           {state.tabs.length === 1 && <><ProfileName state={state} profile={profile} onNew={onNewProfile} onImport={onImport} /><span aria-hidden="true" className="-ms-1.5 text-muted-foreground/50 text-sm">/</span></>}
           {/* A connected window's name is renamed with a double-click, as its row in the sidebar is: so in the desktop app it is
               not what drags the window, whose title bar would take the double-click. A box is for the window it was opened on. */}
-          {own && renaming ? <Rename key={window.id} window={window.id} name={name ?? ''} done={() => setRenaming(false)} className="h-7 w-64 font-medium" />
-            : <h1 onDoubleClick={own ? () => setRenaming(true) : undefined} className={cn('min-w-0 truncate font-medium text-sm', window.titling && 'opacity-55', name === UNTITLED && 'text-muted-foreground', own && '[-webkit-app-region:no-drag]')}>{name}</h1>}
-          {machine ? <span title={`${machine} · ${window.cwd}`} className="inline-flex max-w-40 min-w-13 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs text-muted-foreground [-webkit-app-region:no-drag]">
-            <ServerIcon className="size-3 shrink-0" /><span className="truncate">{machine}{window.completed && ' · Completed'}</span>
-          </span> : own && <span className="shrink-0 rounded-full border px-2 py-0.5 text-2xs text-muted-foreground">{window.completed ? 'Completed' : 'Connected window'}</span>}
+          <div className="flex min-w-0 items-center gap-2 @max-xl:flex-col @max-xl:items-stretch @max-xl:gap-0">
+            {own && renaming ? <Rename key={window.id} window={window.id} name={name ?? ''} done={() => setRenaming(false)} className="h-7 w-64 max-w-full font-medium" />
+              : <h1 onDoubleClick={own ? () => setRenaming(true) : undefined} className={cn('min-w-0 truncate font-medium text-sm', window.titling && 'opacity-55', name === UNTITLED && 'text-muted-foreground', own && '[-webkit-app-region:no-drag]')}>{name}</h1>}
+            {window.machine && <WindowMachine machine={window.machine} cwd={window.cwd} className="max-w-40 shrink-0 [-webkit-app-region:no-drag] @max-xl:max-w-full @max-xl:border-0 @max-xl:p-0" />}
+          </div>
           <span className="flex-1" />
           {!own && (
             <Choice label="What the page shows" name={`shows-${profile}`} title={`Chat or memory view (${label('alt+m')})`} options={SHOWS} value={memory} onChange={setMemory} />
           )}
-          {window.completing ? <Button variant="outline" disabled><Spinner />Handing off…</Button>
-            : canComplete(window) && <Complete key={`complete:${window.id}`} window={window} compact={!!machine && !wide} />}
+          {window.completed ? <span title="Handed to the main chat" className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <CircleCheckIcon className="size-3.5" /><span className="@max-xl:sr-only">Completed</span>
+          </span> : window.completing ? <Button variant="outline" disabled><Spinner />Handing off…</Button>
+            : canComplete(window) && <Complete key={`complete:${window.id}`} window={window} compact={!!window.machine && !wide} />}
           {delegates && (
             <Button ref={panelButton} variant="ghost-muted" size="icon-sm" aria-label={panelLabel(parent)} title={agentsWork ? `${panelLabel(parent)}: agents are working` : panelLabel(parent)} aria-pressed={panel !== undefined}
               className="aria-pressed:bg-accent aria-pressed:text-foreground" onClick={() => setPanel(panel ? undefined : {})}>

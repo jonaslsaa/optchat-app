@@ -14,6 +14,7 @@ import { token } from './safe.ts';
 import { Picture } from './Picture.tsx';
 import { KnownSkills, Skills, Typed } from './Skill.tsx';
 import { app, called, mainOf, naming, UNTITLED } from './store.ts';
+import { WindowMachine } from './WindowPicker.tsx';
 import { WorkLogDetails, WorkLogRow } from './WorkLog.tsx';
 
 /** The rows of the chat. They only draw: what a row says is worked out in `parts` (transcript.ts). Each is drawn again only when
@@ -304,7 +305,7 @@ export const HandoffRow = memo(function HandoffRow({ part, writing }: { part: Of
     </div>
   );
 });
-const CARD = 'group/card flex min-w-0 items-center gap-1.5 rounded-xl border border-border/70 bg-card px-3 py-1 text-xs transition-colors dark:bg-card/60';
+const CARD = 'group/card @container flex min-w-0 items-center gap-1.5 rounded-xl border border-border/70 bg-card px-3 py-1 text-xs transition-colors dark:bg-card/60';
 const CARD_ROW = 'flex min-h-9 min-w-0 flex-1 select-none items-center gap-2 rounded-lg text-left outline-none';
 const CARD_ARROW = 'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/card:translate-x-0.5 group-hover/card:text-foreground';
 
@@ -330,8 +331,9 @@ function OpenedWindowCard({ item, profile, onWindow }: { item: OpenedWindow; pro
     {completed ? <CheckIcon role="img" aria-label="Handed off" className="size-3.5 shrink-0 text-muted-foreground" />
       : working || handingOff ? <StatusDot tone="working" pulse />
       : <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-    <span className="shrink-0 font-medium text-foreground/85">Connected window</span>
+    <span className="shrink-0 font-medium text-foreground/85 @max-md:sr-only">Connected window</span>
     <span className="min-w-0 flex-1 truncate text-muted-foreground">{label}</span>
+    {window?.machine && <WindowMachine machine={window.machine} cwd={window.cwd} />}
     {status && <span data-no-find className={cn('shrink-0 text-muted-foreground tabular-nums', (working || handingOff) && 'text-info-foreground')}>{status}</span>}
     {go && <ArrowRightIcon aria-hidden="true" className={CARD_ARROW} />}
   </>;
@@ -342,27 +344,27 @@ function OpenedWindowCard({ item, profile, onWindow }: { item: OpenedWindow; pro
     </div>
   );
 }
-/** A connected window opened in the main chat, as a compact clickable card: a dot while open, a mark once handed off and how
- * long it was open, its name in the sidebar, and a right arrow when the app still has it (`onWindow`). Under the chevron is
- * what pi-optchat told the main chat of it, which was for its agent. Its handoff comes as a report of its own, further down.
+/** A connected window opened in Main. A click opens it while the app still has it. The chevron reveals what
+ * pi-optchat told the main agent. Its handoff comes as a report of its own, further down.
  * `handing`: its record says the main chat's Pi is writing the handoff, which outlives the window: after a restart, the app
  * has no other word of it. */
 export const WindowRow = memo(function WindowRow({ part, window, handing: writing = false, onWindow }: { part: Of<'window'>; window?: WindowState; handing?: boolean; onWindow?: (window: string) => void }) {
   const [open, setOpen] = useState(false), toggle = () => setOpen(!open);
-  const handing = !part.ended && (window?.completed || window?.completing || writing), talking = !part.ended && !handing && window && window.status !== 'stopped' && window.status !== 'closed';
   const go = window && onWindow ? () => onWindow(window.id) : undefined, byAgent = part.by === 'agent';
-  const active = byAgent ? (window?.status === 'running' || window?.status === 'starting' ? 'Working' : 'Open') : 'Talking with you';
+  const handing = !part.ended && (writing || window?.completing || window?.completed);
+  const working = !part.ended && !window?.offline && (window?.status === 'running' || window?.status === 'starting');
+  const status = part.ended ? 'Handed off' : handing ? 'Handing off' : window?.offline ? 'Offline' : working ? 'Working' : window?.status === 'idle' ? 'Open' : undefined;
+  const Icon = part.ended ? CheckIcon : byAgent ? BotIcon : MessagesSquareIcon;
   return (
     <div className="group pt-0.5 pb-3.5">
       <div className={cn(CARD, go && 'hover:border-border hover:bg-accent/40')}>
         <button type="button" onClick={go ?? toggle} title={go ? 'Open this window' : 'What the main chat was told'} aria-expanded={go ? undefined : open} tabIndex={go ? undefined : -1}
           className={cn(CARD_ROW, 'cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/70')}>
-          {part.ended ? <CheckIcon role="img" aria-label="Handed off" className="size-3.5 shrink-0 text-muted-foreground" /> : talking || handing ? <StatusDot tone="working" pulse /> : byAgent ? <BotIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-          <span className="shrink-0 font-medium text-foreground/85">{byAgent ? 'Agent-opened window' : 'Window'}</span>
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">{window?.name ?? window?.title ?? <span className="text-foreground/80">“{called(part.task)}”</span>}</span>
-          <span data-no-find className={cn('shrink-0 text-muted-foreground tabular-nums', (talking || handing) && 'text-info-foreground')}>
-            {part.ended ? `Handed off · ${took(part.date, part.ended)}` : handing ? 'Handing off' : talking ? <>{active} · <Timer from={part.date} /></> : null}
-          </span>
+          {working || handing ? <StatusDot tone="working" pulse /> : <Icon className="size-3.5 shrink-0 text-muted-foreground" />}
+          <span className="shrink-0 text-muted-foreground @max-md:sr-only">{byAgent ? 'Opened by agent' : 'Window'}</span>
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">{window?.name ?? window?.title ?? `“${called(part.task)}”`}</span>
+          {window?.machine && <WindowMachine machine={window.machine} cwd={window.cwd} />}
+          {status && <span data-no-find title={part.ended ? `Open for ${took(part.date, part.ended)}` : undefined} className={cn('shrink-0 text-muted-foreground', (working || handing) && 'text-info-foreground')}>{status}</span>}
           {go && <ArrowRightIcon aria-hidden="true" className={CARD_ARROW} />}
         </button>
         <button type="button" onClick={toggle} aria-expanded={open} aria-label="What the main chat was told" title="What the main chat was told"

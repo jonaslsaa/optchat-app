@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import type { Browser, Locator, Page } from 'playwright-core';
 import { build } from 'vite';
-import { agents, CHANGES, DELEGATED, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, recalled, remember, seed, SEEN, SEEN_IMAGE, TEAM, windowAgents } from '../scripts/seed.ts';
+import { agents, BUILD_WINDOW, CHANGES, DELEGATED, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, recalled, remember, seed, SEEN, SEEN_IMAGE, TEAM, windowAgents } from '../scripts/seed.ts';
 import type { Launch } from '../src/server/files.ts';
 import { connect } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
@@ -29,7 +29,7 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
-createProfile(home, 'remote-window');
+seed(createProfile(home, 'remote-window'), 1, Date.now(), [[['work', BUILD_WINDOW]]]);
 createProfile(home, 'destinations');
 createProfile(home, 'remote-agent');
 for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'editing', 'paused', 'finish', 'queue-complete', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
@@ -1588,7 +1588,7 @@ test('dragging conversations adds only zoom references; badges open the right ch
   await row.click();
   await box.fill('Different conversation');
   await box.press('Enter');
-  await main.getByText('Connected window', { exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Complete', exact: true }).waitFor();
   await home.click();
   assert.equal(await sent.locator('button[disabled]').getAttribute('data-reference'), 'window zoom("w1")');
   // A second connected window can refer to the first one before it has even started a Pi.
@@ -1658,7 +1658,7 @@ test('a connected window\'s next conversation has a panel of its own: an agent l
   // The next message begins another conversation, a run of its own with no agents yet: its panel is closed, and opened it has none.
   await page.getByRole('textbox', { name: 'Message' }).fill('Something else now');
   await page.keyboard.press('Enter');
-  await main.getByText('Connected window', { exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Complete', exact: true }).waitFor();
   await button.and(page.locator('[aria-pressed=false]')).waitFor();
   assert.equal(await page.locator('aside[aria-label="Agents"]').count(), 0);
   await button.click();
@@ -1868,6 +1868,15 @@ test('the window picker owns Esc; a remote window queues only prompts offline an
   await box.fill('Check the build');
   await box.press('Enter');
   await page.getByText('The build is healthy.', { exact: false }).waitFor();
+  await sidebar.getByText('Main chat', { exact: true }).click();
+  const line = page.getByRole('main').getByRole('button', { name: /Check the Linux build/ });
+  await line.getByText('lab', { exact: true }).waitFor();
+  const notice = page.getByText(BUILD_WINDOW, { exact: true });
+  assert.equal(await notice.count(), 0);
+  await page.getByRole('button', { name: 'What the main chat was told' }).click();
+  await notice.waitFor();
+  await line.click();
+  await page.getByRole('heading', { name: 'Check the Linux build' }).waitFor();
   lab.disconnect('running');
   await page.getByText('lab is offline').waitFor();
   await sidebar.getByTitle('lab is offline').waitFor();
@@ -1914,7 +1923,7 @@ test('the window picker owns Esc; a remote window queues only prompts offline an
   await row.waitFor({ state: 'detached' });
   await choose.click();
   await page.keyboard.press('ControlOrMeta+Shift+o');
-  await page.getByRole('main').getByText('Connected window', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'New connected window' }).waitFor();
   assert.equal(await menu.count(), 0);
   await choose.click();
   await menu.getByRole('button', { name: 'Manage machines…' }).click();
@@ -3947,7 +3956,7 @@ test('the desktop app\'s menu bar asks the page for what its keys run: each is d
     await once('⌘F with the bar open', async () => await page.getByRole('search', { name: 'Find in chat' }).count() === 1 && await focused(page) === 'Find in chat');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Alt+2');
-    await page.getByText('Connected window', { exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'New connected window' }).waitFor();
     await page.keyboard.press('Alt+m');
     await once('⌥M in a connected window', () => memory.isVisible());
     await page.keyboard.press('Alt+m');
@@ -4756,7 +4765,7 @@ test('agent-opened prompts, open_window navigation cards, and server-pushed back
     await box.waitFor();
 
     // 1. No duplicate card in Main chat when open_window output matches an existing WindowRow for 7c41d2e0.
-    await page.getByText('Agent-opened window', { exact: true }).waitFor();
+    await page.getByText('Opened by agent', { exact: true }).waitFor();
     assert.equal(await page.getByRole('main').getByText('Connected window', { exact: true }).count(), 0);
 
     // 2. Server-pushed new windows in active sidebar and background tab do not steal focus or change selection.

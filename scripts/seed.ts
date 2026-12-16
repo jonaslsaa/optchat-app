@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { formatWindowOpened } from 'pi-optchat/core';
 import type { Script } from '../test/fake-pi.ts';
 import { issue, pullRequest, writeRun } from '../test/support.ts';
 
@@ -94,8 +95,9 @@ export function grouped(directory: string, end: number) {
   GROUPED_REPORTS.forEach(([id, title, report], at) => writeRun(directory, { id, title, task: `${title}.`, state: states[at], started: ago(600), ended: ago(600 - took[at]), model: models[at], report }));
 }
 
-/** pi-optchat's words to the main chat when a connected window is opened (its `agents.ts`), and when it is handed off. */
-const opened = (id: string, cwd: string, task: string) => `[${id}] User started a connected conversation in ${cwd}. That agent is handling this request with the user directly; don't do it yourself. Initial message: ${task}\n\nUse tell with this agent ID only if you know something it needs. It stays open between replies and sends a final handoff on completion or disconnect.`;
+const opened = (agent: string, cwd: string, task: string) => formatWindowOpened({ agent, cwd, task, by: 'user', external: true });
+/** The build window staged by remotePage. */
+export const BUILD_WINDOW = opened('0123abcd', '/home/dev/workspace/optchat-app', 'Could you check what’s slowing down the build on lab?');
 /** The first message of the window the screenshots open, which the fake Pi knows as `w1`. */
 export const ALERT = 'Look at why the session-api alert fires every night at 02:00, and whether we can quiet it without hiding a real outage.';
 /** A main chat that two connected windows were opened from: one has handed off, with its handoff under it, and the other is the

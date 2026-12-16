@@ -62,6 +62,7 @@ export async function remotePage(page: Page, profile: string, now = Date.now()) 
   });
   await page.reload();
   return {
+    complete() { push({ offline: undefined, completed: true }); update(); },
     disconnect: (status = window.status) => { push({ offline: true, status }); update(); },
     reconnect() {
       messages.push({ role: 'user', content: window.queue!.items[0].text, timestamp: now + 4000 }, { role: 'assistant', timestamp: now + 5000, content: [{ type: 'text', text: 'The full suite passed.' }] });

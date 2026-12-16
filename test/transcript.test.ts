@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { formatWindowOpened } from 'pi-optchat/core';
 import { cite, citing, whole } from '../src/ui/cite.ts';
 import type { Message, PiRecord } from '../src/protocol.ts';
 import { act, agentOpened, appended, apply, chat, closed, copied, failure, idle, logged, lookedBack, merged, news, openedWindow, paced, parts, plainly, quiet, quoting, recalled, reported, replay, spoken, stopped, thinking, thoughtLine, took, wanted, without, worked, LAG, type Item, type Names, type PiMessage, type Tool } from '../src/ui/transcript.ts';
@@ -197,14 +198,11 @@ test('a report is named by the title its agent was started under, once the chat 
 });
 
 test('a connected window you opened is a line of its own, which knows its conversation and when it was handed off', () => {
-  // pi-optchat's words, for a window of the app's and for a Pi in a terminal, with a first message of more than one paragraph.
-  const opened = (id: string, task: string, terminal = false) => terminal
-    ? `[${id}] User started a connected conversation in /work/env, in a Pi window of its own. That agent is handling this request with the user directly; don't do it yourself. Initial message: ${task}\n\nIt runs in another Pi process, so tell can't reach it. It sends a final handoff on completion or disconnect.`
-    : `[${id}] User started a connected conversation in /work/env. That agent is handling this request with the user directly; don't do it yourself. Initial message: ${task}\n\nUse tell with this agent ID only if you know something it needs. It stays open between replies and sends a final handoff on completion or disconnect.`;
+  const opened = (agent: string, task: string, external = false) => formatWindowOpened({ agent, cwd: '/work/env', task, by: 'user', external });
   const handoff = '[7c41d2e0] Connected conversation completed by user. This describes the conversation ending, not proof that every task succeeded.\nBumped it.\n[7c41d2e0] completed\nFull transcript: /s.jsonl\n\nFull chat: zoom("7c41d2e0")';
   const log = [entry(0, 'work', 0, opened('7c41d2e0', 'Bump it.\n\nThen check the canary.')), entry(1, 'work', 65, opened('029a986e', 'Why does it fire?', true))];
   const before = parts(logged(log));
-  assert.partialDeepStrictEqual(before, [{ type: 'window', agent: '7c41d2e0', task: 'Bump it.\n\nThen check the canary.' }, { type: 'window', agent: '029a986e', task: 'Why does it fire?' }]);
+  assert.partialDeepStrictEqual(before, [{ type: 'window', agent: '7c41d2e0', by: 'user', task: 'Bump it.\n\nThen check the canary.' }, { type: 'window', agent: '029a986e', task: 'Why does it fire?' }]);
   assert.ok(before.every(part => part.type === 'window' && part.ended === undefined));
   // Its handoff, once the chat has it, says when it ended; the handoff itself is a report as any other, and only the line it
   // ends is made again.

@@ -131,7 +131,7 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
     <>
       {items.length > 0 || queue ? <Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && agent.state !== 'paused'} profile={profile} onAgent={onAgent} footer={queue} />
         : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
-      {agent ? <Control key={id} profile={profile} agent={agent} owner={owner(agent)} onDone={read} />
+      {agent ? <Control key={`control:${id}`} profile={profile} agent={agent} owner={owner(agent)} onDone={read} />
         : <p className="shrink-0 truncate border-border/70 border-t px-4 py-2.5 text-center text-muted-foreground text-xs">{under === undefined ? 'An agent of the main chat' : 'An agent of this window'}</p>}
     </>
   );

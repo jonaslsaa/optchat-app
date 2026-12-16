@@ -143,6 +143,8 @@ class Link {
   private readonly path: string;
   private readonly warn: (message: string) => void;
   private wanted = false;
+  private confirmed = false;
+  private delay = 1000;
   private opening = false;
   private socket?: Socket;
   private connection?: Awaited<ReturnType<Transport['connect']>>;
@@ -154,7 +156,9 @@ class Link {
     this.key = workspaceKey(destination.identity, profile);
   }
   busy(active: boolean) {
-    if (this.socket) this.wanted = false;
+    // The first busy/idle confirms that the worker accepted Home's hello. Opening the mux stream does not.
+    if (!this.socket) return;
+    this.confirmed = true; this.failure = undefined; this.delay = 1000; this.wanted = false;
     if (active) this.release ??= this.connection?.hold();
     else { this.release?.(); this.release = undefined; }
   }
@@ -164,12 +168,13 @@ class Link {
     if (!this.wanted || this.opening || this.socket || this.retry || ssh.status.status === 'offline') return;
     this.opening = true;
     void this.open().catch(error => {
-      if (!this.wanted) return;
-      const message = reason(error);
-      if (this.failure !== message) this.warn(`${this.destination.machine.id}: ${message}`);
-      this.failure = message;
-      if (ssh.status.status === 'online') this.retry = setTimeout(() => { this.retry = undefined; this.online(); }, 15_000);
+      if (this.wanted) this.failed(reason(error), 15_000);
     }).finally(() => { this.opening = false; });
+  }
+  private failed(message: string, delay: number) {
+    if (this.failure !== message) this.warn(`${this.destination.machine.id}: ${message}`);
+    this.failure = message;
+    if (this.destination.ssh.status.status === 'online') this.retry = setTimeout(() => { this.retry = undefined; this.online(); }, delay);
   }
   private async open() {
     const { machine, ssh } = this.destination, key = this.key;
@@ -178,14 +183,23 @@ class Link {
     await link.ensure({ key, protocol: REMOTE_PROTOCOL, cwd: machine.cwd });
     if (!this.wanted) return;
     const socket = this.socket = connect(this.path);
-    this.connection = link; this.release = link.hold();
-    socket.once('close', () => { this.socket = undefined; this.connection = undefined; this.busy(false); this.online(); });
+    this.connection = link; this.release = link.hold(); this.confirmed = false;
+    socket.once('close', () => {
+      this.release?.(); this.release = undefined; this.connection = undefined;
+      if (this.socket !== socket) return;
+      this.socket = undefined;
+      if (!this.confirmed && ssh.status.status === 'online') {
+        this.failed('The worker disconnected before it was ready. Check the remote Pi and pi-optchat versions.', this.delay);
+        this.delay = Math.min(15_000, this.delay * 2);
+      }
+      this.online();
+    });
     socket.on('error', () => socket.destroy());
     try {
       announce(socket, { kind: 'link', machine: machine.id });
       link.open(socket, { kind: 'worker', key });
-      this.failure = undefined; this.wanted = false;
-    } catch (error) { socket.destroy(); throw error; }
+      this.wanted = false;
+    } catch (error) { this.socket = undefined; socket.destroy(); throw error; }
   }
-  close() { this.wanted = false; clearTimeout(this.retry); this.socket?.destroy(); }
+  close() { this.wanted = false; clearTimeout(this.retry); this.socket?.destroy(); this.socket = undefined; }
 }

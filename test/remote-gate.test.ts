@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -20,34 +20,40 @@ async function until(check: () => boolean) {
 }
 
 /** A stand-in Home: keep the catalog open, send one message down each new link and collect the worker's answer. */
-async function owner(t: TestContext, home: string, name: string) {
+async function owner(t: TestContext, home: string, name: string, retry = false) {
   const directory = createProfile(home, name);
   let catalog: Socket | undefined;
-  const machines: string[][] = [], links = new Map<string, Socket>();
+  const attempts: number[] = [], machines: string[][] = [], links = new Map<string, Socket>();
   const replies: { machine: string; pid: number; cwd: string; text: string }[] = [];
   const server = createServer(socket => {
     let machine: string;
-    socket.on('close', () => { if (links.get(machine) === socket) links.delete(machine); });
+    socket.on('close', () => {
+      if (links.get(machine) !== socket) return;
+      links.delete(machine);
+      if (retry && !replies.length && catalog?.writable) catalog.write(JSON.stringify({ machine, kind: 'connect' }) + '\n');
+    });
     createInterface({ input: socket }).on('line', line => {
       const frame = JSON.parse(line);
       if (frame.kind === 'machines') { catalog = socket; machines.push(frame.machines); }
       else if (frame.kind === 'link') {
-        machine = frame.machine; links.set(machine, socket);
+        machine = frame.machine; links.set(machine, socket); attempts.push(Date.now());
         socket.write(JSON.stringify({ text: `from ${name} 🌍` }) + '\n');
-      } else replies.push({ machine, ...frame });
+      } else {
+        catalog!.write(JSON.stringify({ machine, kind: 'busy' }) + '\n');
+        replies.push({ machine, ...frame });
+      }
     });
   });
   server.listen(profileSocket(directory, 'remote'));
   await once(server, 'listening');
   t.after(() => { server.close(); });
-  return { directory, machines, links, replies, send(machine: string, kind = 'connect') {
+  return { directory, machines, links, attempts, replies, send(machine: string, kind = 'connect') {
     catalog!.write(JSON.stringify({ machine, kind }) + '\n');
   } };
 }
 
-test('two profiles share SSH, two aliases on that same account keep separate workers, a dropped bridge reuses Pi', async t => {
-  const home = temporaryHome(), account = temporaryHome(), pi = join(account, 'pi');
-  const work = await owner(t, home, 'work'), personal = await owner(t, home, 'personal');
+function accountFor(t: TestContext, home: string) {
+  const account = temporaryHome(), pi = join(account, 'pi');
   const plugin = fileURLToPath(import.meta.resolve('pi-optchat/package.json'));
   mkdirSync(join(account, 'project'));
   writeFileSync(pi, `#!${process.execPath}
@@ -60,6 +66,7 @@ test('two profiles share SSH, two aliases on that same account keep separate wor
     process.stdin.on('end', () => process.exit()).resume();
     require('node:net').createServer(socket => {
       require('node:readline').createInterface({input: socket}).on('line', line => {
+        if (fs.existsSync(path.join(process.env.HOME, 'refuse'))) return socket.destroy();
         socket.write(JSON.stringify({pid: process.pid, cwd: process.cwd(), text: JSON.parse(line).text}) + '\\n');
       });
     }).listen(path.join(dir,'remote.sock'));
@@ -74,6 +81,29 @@ test('two profiles share SSH, two aliases on that same account keep separate wor
   } });
   t.after(() => remote.close());
   const lab = { id: 'lab', host: 'lab', node: process.execPath, pi, cwd: '~/project', profiles: ['work', 'personal'] };
+  return { account, remote, lab, bridges, errors };
+}
+
+test('a worker dropping hello is reported and repeated Home requests wait for a retry', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work', true);
+  const { account, remote, lab, errors } = accountFor(t, home);
+  const marker = join(account, 'refuse');
+  writeFileSync(marker, '');
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await until(() => !!work.machines.length);
+  work.send('lab');
+  await until(() => !!errors.length || work.attempts.length > 10);
+  assert.equal(work.attempts.length, 1);
+  assert.match(errors[0], /lab: .*before .*ready/i);
+  unlinkSync(marker);
+  await until(() => !!work.replies.length);
+  assert.equal(work.attempts.length, 2);
+  assert.ok(work.attempts[1] - work.attempts[0] >= 900);
+});
+
+test('two profiles share SSH, two aliases on that same account keep separate workers, a dropped bridge reuses Pi', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work'), personal = await owner(t, home, 'personal');
+  const { account, remote, lab, bridges, errors } = accountFor(t, home);
   remote.configure('home', [lab, { ...lab, id: 'other', profiles: ['work'] }]);
   await until(() => !!work.machines.length && !!personal.machines.length);
   assert.deepEqual(work.machines, [['lab', 'other']]);

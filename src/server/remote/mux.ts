@@ -1,6 +1,6 @@
 import type { Duplex, Readable, Writable } from 'node:stream';
 
-export const VERSION = 2;
+export const VERSION = 3;
 export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
 export type WorkerChannel = { kind: 'worker'; key: string };
 export type Control =

@@ -5,9 +5,8 @@ import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
 import type { WorkerSpec } from './mux.ts';
-import { packages } from './probe.ts';
+import { packages, workerSocket } from './probe.ts';
 
 async function listening(path: string) {
   const socket = connect(path);
@@ -50,11 +49,7 @@ export class Workers {
     const { pi, optchat } = await packages(command);
     if (pi && 'error' in pi) throw new Error(pi.error);
     if (!pi || !optchat) throw new Error('Install Pi and pi-optchat on this machine first.');
-    // Resolve the installed Pi package, not the copy bundled with the app. Check before Home sends any context.
-    const url = pathToFileURL(join(optchat.path, 'dist/files.js'));
-    const files: typeof import('pi-optchat/files') = await import(/* @vite-ignore */ url.href);
-    if (files.REMOTE_PROTOCOL !== protocol) throw new Error(`Remote pi-optchat ${optchat.version} uses protocol ${files.REMOTE_PROTOCOL ?? 'unknown'}; Home needs ${protocol}. Update pi-optchat.`);
-    const socket = files.profileSocket(dir, 'remote');
+    const socket = await workerSocket(optchat, dir, protocol);
     if (Buffer.byteLength(socket) > 103) throw new Error('The remote home path is too long for a worker socket');
     // A different daemon version may still own the Pi. Its own socket lock arbitrates concurrent starts.
     if (await listening(socket)) { forget(); return; }

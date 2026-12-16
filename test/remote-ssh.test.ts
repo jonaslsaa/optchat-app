@@ -74,13 +74,25 @@ test('first use uploads a private helper; reconnect reuses the artifact and the 
   assert.equal(statSync(installed).ino, first.ino);
 });
 
-test('the helper checks the installed remote protocol before launching a worker', async t => {
-  const { plugin, machine } = account(t);
-  mkdirSync(join(plugin, 'dist'));
-  writeFileSync(join(plugin, 'dist', 'files.js'), 'exports.REMOTE_PROTOCOL = 42;');
+test('a protocol mismatch clears after an in-place upgrade without restarting the daemon', async t => {
+  const { plugin, machine, root } = account(t), key = '0123456789abcdef';
+  const dist = join(plugin, 'dist'), catalog = join(dist, 'catalog.js');
+  mkdirSync(dist);
+  writeFileSync(join(dist, 'files.js'), `export { REMOTE_PROTOCOL } from './catalog.js';
+    export const profileSocket = dir => dir + '/remote.sock';`);
+  const install = (version: string, protocol: number) => {
+    writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: 'pi-optchat', version, type: 'module', exports: { './files': './dist/files.js' } }));
+    writeFileSync(catalog, `export const REMOTE_PROTOCOL = ${protocol};`);
+  };
+  install('0.13.1', 1);
   const link = await machine().connect();
-  await assert.rejects(link.ensure({ key: '0123456789abcdef', protocol: 43 }), /protocol 42; Home needs 43/);
-  assert.equal(await link.ping(), 'pong');
+  await assert.rejects(link.ensure({ key, protocol: 2 }), /protocol 1; Home needs 2/);
+  install('0.14.0', 2);
+  mkdirSync(join(root, key));
+  const worker = createServer(socket => socket.destroy()).listen(join(root, key, 'remote.sock'));
+  t.after(() => { worker.close(); });
+  await once(worker, 'listening');
+  await link.ensure({ key, protocol: 2 });
 });
 
 test('newest bridge fences only its Home, even during concurrent first installs', async t => {

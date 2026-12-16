@@ -28,7 +28,7 @@ function Actions({ window, id, busy }: { window: WindowState; id: string; busy: 
 /** Pi already has `messages`, including any native follow-ups (`later`). Only the app's follow-ups have an id and
  * can be changed one by one. The agent panel has no window and only the first kind of message. */
 export function Queued({ messages, later = 0, window }: { messages: readonly string[]; later?: number; window?: WindowState }) {
-  const [expanded, setExpanded] = useState(false), known = useContext(KnownSkills);
+  const [expanded, setExpanded] = useState(!!window?.queue?.editing), known = useContext(KnownSkills);
   const queue = window?.queue, items = queue?.items ?? [], busy = !!(queue?.editing || queue?.sending);
   const count = messages.length + items.length, folds = count > 3, shown = folds && !expanded ? 2 : count;
   return (

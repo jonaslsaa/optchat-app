@@ -150,11 +150,14 @@ test('a follow-up entered while Pi is starting stays editable and waits for the 
   await looking();
   const later = windows.prompt({ window: window.id, text: 'later', whenBusy: 'followUp' });
   const id = window.queue?.items[0]?.id;
+  const taken = await windows.dequeue({ window: window.id });
+  const next = windows.prompt({ window: window.id, text: 'next', whenBusy: 'followUp' });
   find();
-  await Promise.all([first, later]);
+  await Promise.all([first, later, next]);
   assert.ok(id);
-  assert.equal(window.queue?.items[0].id, id);
-  assert.deepEqual(await windows.dequeue({ window: window.id }), { steering: [], followUp: ['later'] });
+  assert.deepEqual(taken, { steering: [], followUp: ['later'] });
+  assert.equal(window.queue?.items[0].text, 'next');
+  assert.deepEqual(await windows.dequeue({ window: window.id }), { steering: [], followUp: ['next'] });
   assert.ok(!windows.records({ window: window.id }).records.some(({ record }) => record.type === 'queue_update'));
 });
 

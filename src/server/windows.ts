@@ -208,7 +208,8 @@ export class Windows {
   private async native(opened: Opened): Promise<Result<'abort'>> {
     // clear_queue also clears extension messages. Leave those alone when Pi has no user input to return.
     // A steer can already be in the pipe before its queue_update comes back.
-    if (!opened.native && !opened.submitting && !opened.state.queue?.sending) return { steering: [], followUp: [] };
+    const inFlight = opened.state.status === 'running' && (opened.submitting || opened.state.queue?.sending);
+    if (!opened.native && !inFlight) return { steering: [], followUp: [] };
     return answered('clear_queue', methods.abort.result, await this.running(opened.state.id).request({ type: 'clear_queue' }));
   }
   async dequeue({ window }: Params<'dequeue'>): Promise<Result<'dequeue'>> {

@@ -45,8 +45,11 @@ export function* recovered(directory: string, home: string, scope: 'local' | 're
     try {
       const saved: unknown = JSON.parse(readFileSync(file, 'utf8'));
       if (!Value.Check(Saved, saved) || fileName(saved.window) !== name) throw new Error('Invalid queue');
+      if (new Set(saved.items.map(item => item.id)).size !== saved.items.length) throw new Error('Duplicate item ID');
+      const [profile, key] = saved.window.split('/');
+      if (!('machine' in saved) && key !== 'main' && !Number.isSafeInteger(Number(key))) throw new Error('Invalid window ID');
       if (scope !== 'all' && ('machine' in saved ? 'remote' : 'local') !== scope) continue;
-      profileDirectory(home, saved.window.split('/')[0]);
+      profileDirectory(home, profile);
       yield saved;
     } catch { console.warn(`Cannot restore the queued messages in ${file}`); }
   }
@@ -63,6 +66,8 @@ export class FollowUps {
   private items: Item[] = [];
   private edit?: { id: string; client: object };
   private sending?: string;
+  private preparing = false;
+  private invalidated = false;
   private paused?: { reason: string; kind: 'manual' | 'prompt' | 'uncertain' };
   private withdrawing = false;
 
@@ -91,10 +96,14 @@ export class FollowUps {
    * identity it can call onReconnected and run its usual flush. A changed conversation permits take-back, not delivery. */
   pauseForReconnect() { this.offline = true; this.show(); }
   onReconnected() { this.offline = false; this.show(); }
+  /** Reflects a change to `state.agent` or `state.completed` in `state.queue` without emitting a duplicate push. */
+  refresh() { if (this.pending) this.sync(); }
+  /** Once a bound remote conversation has completed, keep blocking delivery even if Pi exit clears `state.completed`. */
+  conversationCompleted() { if (this.remote) { this.invalidated = true; this.sync(); } }
   private get wrongDestination() {
     const { id, machine, agent, cwd, completed } = this.state;
     const to = this.remote;
-    if (to && (id !== to.window || machine !== to.machine || agent !== to.conversation || cwd !== to.cwd || completed)) {
+    if (to && (this.invalidated || id !== to.window || machine !== to.machine || agent !== to.conversation || cwd !== to.cwd || completed)) {
       return 'The remote conversation changed. Take back the queued messages.';
     }
   }
@@ -105,16 +114,16 @@ export class FollowUps {
     return this.paused?.kind === 'uncertain' ? `${wrong} ${this.paused.reason}` : wrong;
   }
   get pending() { return this.items.length > 0; }
-  get active() { return !!this.sending || this.pending && !this.paused && !this.blocked; }
-  get next() { return this.withdrawing || this.paused || this.blocked || this.sending || this.edit ? undefined : this.items[0]; }
-  private show() {
+  get active() { return !!this.sending || this.preparing || this.pending && !this.paused && !this.blocked; }
+  get next() { return this.withdrawing || this.paused || this.blocked || this.preparing || this.sending || this.edit ? undefined : this.items[0]; }
+  private sync() {
     if (this.pending) this.state.queue = {
       items: this.items.map(({ id, text, images }) => ({ id, text, images: images?.length ?? 0 })),
       editing: this.edit?.id, sending: this.sending, paused: this.pauseReason,
     };
-    else { delete this.state.queue; this.paused = undefined; this.remote = undefined; }
-    this.changed();
+    else { delete this.state.queue; this.paused = undefined; this.remote = undefined; this.invalidated = false; }
   }
+  private show() { this.sync(); this.changed(); }
   private save(items: Item[], { sending, remote = this.remote, editing = !!this.edit }: {
     sending?: string; remote?: Static<typeof Remote>; editing?: boolean;
   } = {}) {
@@ -152,8 +161,9 @@ export class FollowUps {
     this.show();
   }
   pause(reason: string, resumeOnPrompt = false) {
-    if (!this.pending || this.paused?.kind === 'uncertain' || (resumeOnPrompt && this.paused?.kind === 'manual')) return;
+    if (!this.pending || this.paused?.kind === 'uncertain' || (resumeOnPrompt && this.paused?.kind === 'manual')) return false;
     this.setPause({ reason, kind: resumeOnPrompt ? 'prompt' : 'manual' });
+    return true;
   }
   /** A new turn resumes a stopped queue, not a recovered or unconfirmed one. A Stop during submission wins. */
   onNewPrompt() {
@@ -170,7 +180,7 @@ export class FollowUps {
   private available() {
     if (this.edit) throw new Error('Finish editing the queued message first.');
     if (this.withdrawing) throw new Error('Taking messages back into the composer.');
-    if (this.sending) throw new Error('A queued message is being sent.');
+    if (this.preparing || this.sending) throw new Error('A queued message is being sent.');
   }
   private find(id: string) {
     this.available();
@@ -218,10 +228,31 @@ export class FollowUps {
       throw error;
     } finally { this.withdrawing = false; }
   }
-  /** Don't forget it until Pi confirms. An interrupted dispatch is recovered paused, never retried on its own. */
-  async deliver(id: string, send: (message: FollowUp) => Promise<void>) {
+  /** Don't forget it until Pi confirms. An interrupted dispatch is recovered paused, never retried on its own.
+   * When `prepare` is supplied, it runs before marking the item in-flight so destination changes, reconnect waits,
+   * start failures, or a new Stop/failure pause abort without writing an uncertain send marker. */
+  async deliver(id: string, send: (message: FollowUp) => Promise<void>, { prepare, auto = false }: {
+    prepare?: () => Promise<void>;
+    auto?: boolean;
+  } = {}) {
     const item = this.find(id);
     if (this.blocked) throw new Error(this.blocked);
+    if (prepare) {
+      const pauseBefore = this.paused;
+      this.preparing = true;
+      try {
+        await prepare();
+      } catch (error) {
+        this.preparing = false;
+        if (this.blocked) this.show();
+        else if (!this.paused || this.paused === pauseBefore) {
+          this.pause((error instanceof Error ? error.message : String(error)) || 'Could not send queued message.');
+        }
+        throw error;
+      } finally { this.preparing = false; }
+      if (this.blocked) { this.show(); throw new Error(this.blocked); }
+      if (this.paused && (auto || this.paused !== pauseBefore)) { this.show(); throw new Error(this.paused.reason); }
+    }
     try {
       this.save(this.items, { sending: id }); this.show();
       await send(item);

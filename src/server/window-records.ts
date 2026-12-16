@@ -95,7 +95,7 @@ function shown(opened: Projection, record: PiRecord, change: Change) {
   } else if (typeof id === 'string' && typeof method === 'string' && DIALOGS.includes(method)) {
     keep(`dialog ${id}`);
     // Pi answers a dialog itself when its time is up.
-    if (typeof timeout === 'number' && timeout > 0) change.dialog = { key: `dialog ${id}`, timeout };
+    if (typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0) change.dialog = { key: `dialog ${id}`, timeout: Math.min(timeout, 2_147_483_647) };
   }
 }
 /** `status` is pi-optchat's role as JSON, or nothing once its Pi has no profile open. All the app needs of it is whether a

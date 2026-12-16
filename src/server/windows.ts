@@ -289,6 +289,13 @@ export class Windows {
     const opened = this.get(window);
     if (opened.state.offline) throw offline();
     if (action === 'cancel') { this.cancelCompletion(opened); return {}; }
+    // Waking an idle host can replay another run or even a different conversation. Decide
+    // whether to queue only after that replay; never force the run a tool could not see.
+    if (opened.pi?.wake && (action || opened.state.status === 'idle')) {
+      const { agent } = opened.state;
+      await opened.pi.wake();
+      if (opened.state.agent !== agent) throw new Error('The connected conversation changed. Check it before completing.');
+    }
     // Two pages asking to queue are not a force click. A stale force click after cancellation does nothing.
     if (opened.state.completing || (action === 'force' && !opened.state.completionQueued)) return {};
     if (!canComplete(opened.state)) throw new Error('Complete hands a connected conversation to the main chat. This window has none to hand off.');
@@ -298,7 +305,6 @@ export class Windows {
       this.changed(opened);
       return {};
     }
-    await opened.pi?.wake?.();
     await this.handingOff(opened, () => this.running(window).request({ type: 'prompt', message: '/complete' }), undefined);
     return {};
   }

@@ -96,7 +96,8 @@ test('replayed settlements project status and records without naming, handing of
   const { windows, events, window, actions, state, link, pushes } = await attached();
   events.record(start);
   await windows.complete({ window });
-  events.replay([user, settled]);
+  events.replay([user, { type: 'extension_ui_request', method: 'input', title: 'optchat.window', placeholder: '{"action":"open","machine":"@local"}' }, settled]);
+  assert.equal(windows.list().windows.length, 1, 'a replayed tool cannot open another window');
   assert.equal(state.completionQueued, undefined);
   assert.ok(pushes.some(p => p.push === 'window' && p.error?.includes('Queued Complete was cancelled')));
   events.record(start);

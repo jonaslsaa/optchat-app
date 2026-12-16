@@ -104,6 +104,12 @@ A run's finished messages are in `history` as soon as pi-optchat has logged them
 
 ## Windows
 
+`Windows` manages conversations; a `WindowHost` (`src/server/window-host.ts`) supplies the working directory, Pi session, model catalog and title service. The server currently opens only local windows. They keep their existing IDs (`profile/main`, `profile/1`, …). A host can supply a stable key for a connected window (lowercase letters, digits and `._-`; starts with a letter or digit, never `main` or all digits); its conversation ID changes on Complete, but its window ID does not.
+
+Closing a window asks its session to **stop**. If a host owns the Pi independently, it must confirm a stop by key even when there is no session attached; a failed stop leaves the window available to retry. Quitting asks it to **detach**: for our local child process that also means stopping it, but a host can keep its own Pi running. Only local work counts towards quit, keep-awake and restart decisions. Losing the connection to a session is not a Pi exit: its `online` flag is independent of the last known run status.
+
+`src/server/window-records.ts` projects both live and missed records into the same state. A host replays missed records in order before resuming live events. A replay never starts a title request, delivers a follow-up or sends `/complete`. A missed failure or Stop pauses the queue, and a queued Complete that would have fired during the gap is cancelled with a notice. Once the host signals `synced` after the last replay batch, an idle online session can deliver its next unpaused follow-up, even if no new turn ran. When the retained run starts after the first user message, the host can identify the existing conversation so explicit title regeneration still works.
+
 - **Main window.** `open` gives it at once; its Pi starts on the first `prompt`, with `--optchat-profile <name> --optchat-connect off`, and with the app's own instructions ([below](#what-the-app-tells-an-agent)). Until then nothing holds the profile, so a terminal Pi can still open it. The main window never joins a profile a Pi outside the app holds: it says who that is (`outside`) and takes no prompt while that Pi has it ([setup.md](setup.md)).
 - **Window titles.** Once per connected conversation (`agent`), at the first assistant start after a user message or when the run settles without one, the server asks the owner for a `title` through `generateWindowTitle` unless the window already has a name. The chat never waits for it. `titling` marks a request in flight. Failure (including an older owner) leaves the first message as the fallback; only explicit regeneration reports errors. A new conversation resets the title, not the manual name.
 - **Connected windows.** A second Pi on a profile joins the first as a connected window: its own conversation, the profile's memory read-only, and a handoff to the main chat on Complete. The server starts it with `--optchat-connect join`, after the main window's Pi if the profile has no owner yet. On a profile a Pi outside the app holds, it joins that one.
@@ -127,7 +133,7 @@ The host must keep that identity populated while offline. Call `pauseForReconnec
 
 ### What the app tells an agent
 
-One sentence, for now (`PROMPT` in `src/server/windows.ts`): when it first mentions a GitHub pull request or issue, it gives the full link. The [GitHub list](#github) finds an item by its address, and an agent left to itself writes "#12".
+One sentence, for now (`PROMPT` in `src/server/window-host.ts`): when it first mentions a GitHub pull request or issue, it gives the full link. The [GitHub list](#github) finds an item by its address, and an agent left to itself writes "#12".
 
 The server hands it to every Pi it starts for a window with Pi's own `--append-system-prompt`. Pi puts it in the system prompt as an `<addendum>` section, and pi-optchat, which replaces Pi's preamble and adds the profile's instructions, leaves that section as it is. The live test reads what Pi sends to the model and finds the sentence there, beside pi-optchat's own prompt, in the main window and in a connected one.
 

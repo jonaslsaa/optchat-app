@@ -86,7 +86,7 @@ export type Mention = Static<typeof Mention>;
  * `agent`, on a connected window: the conversation it is in, by the id pi-optchat gives it in the main chat (the agent's id its
  * report that the window was opened and its handoff are headed with), once its Pi has said it. A new conversation has a new one. */
 export const WindowState = Type.Object({
-  id: Type.String(), profile: Type.String(), role: Type.Enum(['main', 'connected']), cwd: Type.String(),
+  id: Type.String(), profile: Type.String(), role: Type.Enum(['main', 'connected']), cwd: Type.String(), machine: Type.Optional(Type.String()),
   status: Type.Enum(['stopped', 'starting', 'idle', 'running', 'closed']), seq: id,
   completionQueued: Type.Optional(Type.Boolean()), completed: Type.Optional(Type.Boolean()), completing: Type.Optional(Type.Boolean()), since: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
   outside: Type.Optional(Type.Union([Type.Object({ pid: Type.Integer(), host: Type.String(), cwd: Type.String() }), Type.Literal('unknown')])),

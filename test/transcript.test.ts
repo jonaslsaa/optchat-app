@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { cite, citing, whole } from '../src/ui/cite.ts';
 import type { Message, PiRecord } from '../src/protocol.ts';
-import { act, apply, chat, closed, copied, failure, idle, logged, lookedBack, merged, news, paced, parts, plainly, quiet, quoting, recalled, reported, replay, spoken, stopped, thinking, thoughtLine, took, wanted, without, worked, LAG, type Item, type Names, type PiMessage, type Tool } from '../src/ui/transcript.ts';
+import { act, agentOpened, apply, chat, closed, copied, failure, idle, logged, lookedBack, merged, news, openedWindow, paced, parts, plainly, quiet, quoting, recalled, reported, replay, spoken, stopped, thinking, thoughtLine, took, wanted, without, worked, LAG, type Item, type Names, type PiMessage, type Tool } from '../src/ui/transcript.ts';
 
 const T = Date.UTC(2026, 0, 1), at = (seconds: number) => new Date(T + seconds * 1000).toISOString();
 const user = (seconds: number, text: string): PiMessage => ({ role: 'user', timestamp: T + seconds * 1000, content: [{ type: 'text', text }] });
@@ -592,4 +592,88 @@ test('what a streaming reply has opened and not closed on its end is held back, 
   // More than a short stretch is more likely a lone mark than an opened one, and shows as written.
   const long = `A lone * or $HOME ${'and on '.repeat(15)}`;
   assert.equal(closed(long), long);
+});
+
+test('an auto-sent first user message from an agent is parsed as a prompt part, preserves leading skills, and stays out of ↑ recall', () => {
+  const fromMain = '[Opened by Main chat agent, not the user]\n\nCheck why the canary alert fires.';
+  const fromWindow = '[Opened by connected window 1234abcd agent, not the user]\n\nReview the palette contrast.';
+  const skill = '<skill name="sol-loop" location="/s/SKILL.md">\n# Sol loop\n</skill>';
+  const withSkill = `${skill}\n\n[Opened by Main chat agent, not the user]\n\nRun /skill:sol-loop on the diff.`;
+
+  // Main chat agent and connected window (8 lowercase hex) as first user message.
+  const mainParts = parts(spoken([user(1, fromMain), reply(2, text('On it.')), user(3, fromMain)]));
+  assert.partialDeepStrictEqual(mainParts, [
+    { type: 'prompt', by: { kind: 'main' }, text: 'Check why the canary alert fires.', skills: [] },
+    { type: 'reply', answer: { text: 'On it.' } },
+    // A subsequent user message with the exact same wire text remains a normal user bubble.
+    { type: 'user', text: fromMain },
+  ]);
+  // Cache stability: re-running parts() reuses the prompt part.
+  assert.equal(parts(spoken([user(1, fromMain), reply(2, text('On it.')), user(3, fromMain)]), mainParts)[0], mainParts[0]);
+
+  const winParts = parts(spoken([user(1, fromWindow)]));
+  assert.partialDeepStrictEqual(winParts, [{ type: 'prompt', by: { kind: 'window', agent: '1234abcd' }, text: 'Review the palette contrast.', skills: [] }]);
+
+  // Leading <skill> blocks expanded by Pi/pi-optchat before the attribution line stay as skills and keep agent attribution.
+  const skilledParts = parts(spoken([user(1, withSkill)]));
+  assert.partialDeepStrictEqual(skilledParts, [
+    { type: 'prompt', by: { kind: 'main' }, text: 'Run /skill:sol-loop on the diff.', skills: [{ name: 'sol-loop', path: '/s/SKILL.md', body: '# Sol loop' }] },
+  ]);
+
+  // Exact wire grammar only: uppercase hex, wrong hex length, single newline, leading space, or cited prefix do not match.
+  for (const invalid of [
+    '[Opened by connected window 1234ABCD agent, not the user]\n\nBad case.',
+    '[Opened by connected window 1234abc agent, not the user]\n\nToo short.',
+    '[Opened by connected window 1234abcde agent, not the user]\n\nToo long.',
+    '[Opened by Main chat agent, not the user]\nSingle newline.',
+    ' [Opened by Main chat agent, not the user]\n\nLeading space.',
+    citing([cite('quote')], fromMain),
+  ]) {
+    assert.equal(agentOpened(invalid), undefined, invalid);
+    assert.equal(parts(spoken([user(1, invalid)]))[0].type, 'user', invalid);
+  }
+  // Paged log items not starting at key 0 stay normal user bubbles.
+  assert.equal(parts(logged([entry(40, 'user', 0, fromMain)]))[0].type, 'user');
+  // Pending optimistic user messages are not misclassified.
+  const pending = parts(chat([], { ...idle(), sent: user(1, fromMain) }));
+  assert.equal(pending[0].type, 'user');
+
+  // ↑ recall skips the auto-sent first message and only recalls messages the user actually sent.
+  const convo = spoken([user(1, fromMain), reply(2, text('Done.')), user(3, 'Thanks, check staging too')]);
+  assert.equal(recalled(convo, '', true), 'Thanks, check staging too');
+  assert.equal(recalled(convo, 'Thanks, check staging too', true), undefined);
+  assert.equal(recalled(spoken([user(1, withSkill)]), '', true), undefined);
+});
+
+test('agent-opened window notices, completed handoffs without "by user", and window tool labels', () => {
+  const agentOpenedNotice = '[7c41d2e0] An agent started a connected conversation in /work/env. That agent is handling this request with the user directly; don\'t do it yourself. Initial message: [Opened by Main chat agent, not the user]\n\nCheck the canary.\n\nUse tell with this agent ID only if you know something it needs. It stays open between replies and sends a final handoff on completion or disconnect.';
+  const completedNew = '[7c41d2e0] Connected conversation completed. This describes the conversation ending, not proof that every task succeeded.\nFixed the timeout.\n[7c41d2e0] completed\nFull transcript: /s.jsonl\n\nFull chat: zoom("7c41d2e0")';
+  const completedLegacy = '[029a986e] Connected conversation completed by user. This describes the conversation ending, not proof that every task succeeded.\nLegacy summary.\n[029a986e] completed\nFull transcript: /l.jsonl\n\nFull chat: zoom("029a986e")';
+
+  const result = parts(logged([entry(0, 'work', 0, agentOpenedNotice), entry(1, 'work', 120, completedNew)]));
+  assert.partialDeepStrictEqual(result, [
+    { type: 'window', agent: '7c41d2e0', by: 'agent', ended: at(120) },
+    { type: 'work', reports: [{ agent: '7c41d2e0' }] },
+  ]);
+  assert.equal(copied(reported(completedNew)[0].body), 'Fixed the timeout.');
+  assert.equal(copied(reported(completedLegacy)[0].body), 'Legacy summary.');
+  assert.deepEqual(plainly('Connected conversation completed. Or did it?'), { text: 'Connected conversation completed. Or did it?' });
+
+  // Tool call verbs & name lookup for open_window and complete_window.
+  const call = (name: string, args: Record<string, unknown>, output?: string): Tool => ({ key: 0, type: 'tool', name, args, failed: false, ...output !== undefined && { output } });
+  const names: Names = { run: id => id === '7c41d2e0' ? 'Canary check' : undefined };
+  assert.partialDeepStrictEqual(act(call('open_window', { title: 'Canary check', prompt: 'Look.' }), true), { verb: 'Opening window', subject: 'Canary check' });
+  assert.partialDeepStrictEqual(act(call('open_window', { title: 'Canary check', prompt: 'Look.' }, 'Opened window 7c41d2e0.'), false), { verb: 'Opened window', subject: 'Canary check' });
+  assert.partialDeepStrictEqual(act(call('complete_window', { id: '7c41d2e0' }), true, names), { verb: 'Requesting handoff', subject: '“Canary check”', hint: '7c41d2e0' });
+  assert.partialDeepStrictEqual(act(call('complete_window', { id: '7c41d2e0' }, 'Complete queued.'), false, names), { verb: 'Requested handoff', subject: '“Canary check”', hint: '7c41d2e0' });
+  assert.partialDeepStrictEqual(act(call('complete_window', {}, 'Complete queued.'), false), { verb: 'Requested handoff', subject: '' });
+  assert.deepEqual(wanted(call('complete_window', { id: '7c41d2e0' })), { lines: [], runs: ['7c41d2e0'] });
+
+  // open_window output parsing for inline navigation cards (prompted conversation, empty tab, failed/pending ignored).
+  assert.deepEqual(openedWindow(call('open_window', { title: 'Canary', prompt: 'Look.' }, 'Opened conversation 7c41d2e0. Opening message started.')), { kind: 'agent', agent: '7c41d2e0', label: 'Canary' });
+  assert.deepEqual(openedWindow(call('open_window', { prompt: 'Inspect logs.' }, 'Opened conversation 7c41d2e0. Opening message queued.')), { kind: 'agent', agent: '7c41d2e0', label: 'Inspect logs.' });
+  assert.deepEqual(openedWindow(call('open_window', { title: 'Scratchpad' }, 'Opened empty tab (app window ID: work/1). No conversation to complete yet.')), { kind: 'empty', id: 'work/1', label: 'Scratchpad' });
+  assert.deepEqual(openedWindow(call('open_window', {}, 'Opened empty tab (app window ID: work/2). No conversation to complete yet.')), { kind: 'empty', id: 'work/2', label: undefined });
+  assert.equal(openedWindow(call('open_window', { title: 'Canary' })), undefined);
+  assert.equal(openedWindow({ ...call('open_window', { title: 'Canary' }, 'Opened a tab (app window ID: work/1), but could not confirm the first message: failed'), failed: true }), undefined);
 });

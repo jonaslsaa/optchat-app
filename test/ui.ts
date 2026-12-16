@@ -4623,3 +4623,111 @@ test('Packages only installs the missing portable sources after confirming the d
   assert.deepEqual(changes().map(call => call.params), ['npm:pi-web-access', 'npm:@penumbral-labs/pi-copy-code'].map(source => ({ machine: 'lab', change: { action: 'install', source } })));
   assert.equal(await page.getByRole('list', { name: 'Installed packages' }).getByRole('listitem').count(), 3);
 });
+
+test('agent-opened prompts, open_window navigation cards, and server-pushed background windows', async () => {
+  const at = join(home, 'window-tools-ui'), script = join(at, 'script.json');
+  const workDir = createProfile(at, 'work'), notesDir = createProfile(at, 'notes');
+  writeRun(workDir, { id: '1234abcd', title: 'Design review', task: 'Review contrast', state: 'completed', started: Date.now() - 60_000, ended: Date.now() - 10_000, connected: true });
+  // Main chat already has both an open_window tool call and the matching [7c41d2e0] window notice: must show only one card.
+  seed(workDir, 1, Date.now(), [[
+    ['user', 'Open a canary check window.'],
+    ['tool', `open_window ${JSON.stringify({ title: 'Canary check', prompt: 'Check canary.' })}`],
+    ['echo', 'open_window: Opened conversation 7c41d2e0. Opening message started.'],
+    ['talk', 'Opened a connected window for the canary check.'],
+    ['work', `[7c41d2e0] An agent started a connected conversation in ${at}. That agent is handling this request with the user directly; don't do it yourself. Initial message: [Opened by Main chat agent, not the user]\n\nCheck canary.\n\nUse tell with this agent ID only if you know something it needs.`],
+  ]]);
+  seed(notesDir, 1, Date.now());
+  const ownPi = { command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] };
+  const writeScript = (replies: Record<string, unknown>) => writeFileSync(script, JSON.stringify({ replies }));
+  writeScript({});
+  const prior = process.env.FAKE_PI_SCRIPT;
+  process.env.FAKE_PI_SCRIPT = script;
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: at, pi: ownPi });
+  const control = await connect(own.url);
+  const context = await browser.newContext({ viewport: WIDE, reducedMotion: 'reduce' });
+  try {
+    await context.addInitScript(saved => localStorage.setItem('optchat-app', saved), JSON.stringify({ tabs: ['work', 'notes'], profile: 'work', selected: {} }));
+    const page = await context.newPage();
+    await page.goto(own.page);
+    const box = page.getByRole('textbox', { name: 'Message' });
+    await box.waitFor();
+
+    // 1. No duplicate card in Main chat when open_window output matches an existing WindowRow for 7c41d2e0.
+    await page.getByText('Agent-opened window', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('main').getByText('Connected window', { exact: true }).count(), 0);
+
+    // 2. Server-pushed new windows in active sidebar and background tab do not steal focus or change selection.
+    await box.click();
+    await box.fill('Drafting in Main');
+    const bgWork = (await control.request('open', { profile: 'work', role: 'connected' })).window;
+    await control.request('rename', { window: bgWork.id, name: 'Canary triage' });
+    const bgNotes = (await control.request('open', { profile: 'notes', role: 'connected' })).window;
+    await control.request('rename', { window: bgNotes.id, name: 'Notes triage' });
+    await page.getByRole('navigation', { name: 'Windows' }).getByText('Canary triage', { exact: true }).waitFor();
+    assert.equal(await value(box), 'Drafting in Main');
+    assert.equal(await box.evaluate(el => document.activeElement === el), true);
+    await page.getByRole('heading', { name: 'Main chat' }).waitFor();
+
+    // 3. Agent-opened first message with leading skill block renders as AgentPromptRow (not user bubble) & stays out of ↑ recall.
+    await control.request('prompt', { window: bgWork.id, text: '/skill:sol-loop [Opened by connected window 1234abcd agent, not the user]\n\nInspect `src/ui/Rows.tsx`.' });
+    await page.getByRole('navigation', { name: 'Windows' }).getByText('Canary triage', { exact: true }).click();
+    await page.getByText('Opened by “Design review” agent', { exact: false }).waitFor();
+    await page.getByRole('main').getByText('sol-loop', { exact: true }).waitFor();
+    await page.getByRole('main').getByText('Inspect', { exact: false }).waitFor();
+    await box.click();
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await value(box), '');
+
+    // 4. Sibling connected window calls open_window for both a prompted window and an empty tab: cards appear without expanding
+    // tool calls, navigate on click, and the empty-tab card stops navigating once that tab is used.
+    const wTarget = (await control.request('open', { profile: 'work', role: 'connected' })).window;
+    await control.request('rename', { window: wTarget.id, name: 'Target window' });
+    await control.request('close', { window: bgWork.id });
+    await control.request('prompt', { window: wTarget.id, text: '[Opened by Main chat agent, not the user]\n\nSay hello from target.' });
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const targetState = (await control.request('windows', {})).windows.find(w => w.id === wTarget.id)!;
+    const wEmpty = (await control.request('open', { profile: 'work', role: 'connected' })).window;
+    await control.request('rename', { window: wEmpty.id, name: 'Empty scratchpad' });
+    const wOrigin = (await control.request('open', { profile: 'work', role: 'connected' })).window;
+    await control.request('rename', { window: wOrigin.id, name: 'Origin sibling' });
+    writeScript({
+      'open both': {
+        turns: [{
+          content: [
+            { type: 'toolCall', id: 'ow-1', name: 'open_window', arguments: { title: 'Target window', prompt: 'Say hello from target.' } },
+            { type: 'toolCall', id: 'ow-2', name: 'open_window', arguments: { title: 'Empty scratchpad' } },
+          ],
+          results: [
+            `Opened conversation ${targetState.agent}. Opening message started.`,
+            `Opened empty tab (app window ID: ${wEmpty.id}). No conversation to complete yet.`,
+          ],
+        }],
+        answer: 'Opened both windows.',
+      },
+    });
+    await control.request('prompt', { window: wOrigin.id, text: 'Please open both windows.' });
+    await page.getByRole('navigation', { name: 'Windows' }).getByText('Origin sibling', { exact: true }).click();
+    await page.getByText('Opened both windows.', { exact: true }).waitFor();
+    const targetCard = page.getByRole('main').getByRole('button', { name: /Connected window.*Target window/ });
+    const emptyCard = page.getByRole('main').getByRole('button', { name: /Connected window.*Empty scratchpad/ });
+    await targetCard.waitFor();
+    await emptyCard.waitFor();
+    // Clicking the prompted-window card navigates straight to Target window.
+    await targetCard.click();
+    await page.getByRole('heading', { name: 'Target window' }).waitFor();
+    await page.getByText('Opened by Main chat agent', { exact: false }).waitFor();
+    // Back in Origin sibling, clicking the empty-tab card navigates to Empty scratchpad; once used, the card stops linking to it.
+    await page.getByRole('navigation', { name: 'Windows' }).getByText('Origin sibling', { exact: true }).click();
+    await emptyCard.click();
+    await page.getByRole('heading', { name: 'Empty scratchpad' }).waitFor();
+    await control.request('prompt', { window: wEmpty.id, text: 'Start using scratchpad' });
+    await page.getByRole('navigation', { name: 'Windows' }).getByText('Origin sibling', { exact: true }).click();
+    await page.getByText('Opened both windows.', { exact: true }).waitFor();
+    assert.equal(await emptyCard.count(), 0);
+  } finally {
+    if (prior === undefined) delete process.env.FAKE_PI_SCRIPT; else process.env.FAKE_PI_SCRIPT = prior;
+    await context.close();
+    control.close();
+    await own.close();
+  }
+});

@@ -646,7 +646,40 @@ test('the profiles whose agents were cut off are offered: Resume resumes the one
 test('a connected window is called by what its first message says, and by what that cites when it says nothing else', t => {
   const { app } = page(t), window: WindowState = { id: 'work/1', profile: 'work', role: 'connected', cwd: '/tmp', status: 'idle', seq: 0 };
   const called = (text: string) => title(window, { ...app.state, sessions: { [window.id]: [{ role: 'user', timestamp: 1, content: [{ type: 'text', text }] }] } });
-  assert.deepEqual([called(citing([cite('the banner', { id: 9, n: 1 })], 'Which colour?\nThe hex.')), called(citing([cite('the banner\nof the release')], '').trim()), called(citing([cite('the banner', undefined, 'make it darker\nplease')], '').trim()), title(window, app.state)], ['Which colour?', 'the banner', 'make it darker', UNTITLED]);
+  const skill = '<skill name="sol-loop" location="/s/SKILL.md">\n# Sol loop\n</skill>';
+  assert.deepEqual([
+    called(citing([cite('the banner', { id: 9, n: 1 })], 'Which colour?\nThe hex.')),
+    called(citing([cite('the banner\nof the release')], '').trim()),
+    called(citing([cite('the banner', undefined, 'make it darker\nplease')], '').trim()),
+    called('[Opened by Main chat agent, not the user]\n\nCheck the canary alert\nDetails.'),
+    called(`${skill}\n\n[Opened by connected window 1234abcd agent, not the user]\n\nReview the diff`),
+    title(window, app.state),
+  ], ['Which colour?', 'the banner', 'make it darker', 'Check the canary alert', 'Review the diff', UNTITLED]);
+});
+
+test('server-pushed connected windows appear in active and background profiles without changing selection or active tab', async t => {
+  const home = temporaryHome();
+  createProfile(home, 'work');
+  createProfile(home, 'notes');
+  const server = await startServer({ home, app: join(home, 'app'), cwd: home, pi, token: 'bg-open' });
+  t.after(() => server.close());
+  const viewer = page(t), other = page(t);
+  await Promise.all([viewer.app.start(server.url), other.app.start(server.url)]);
+  await viewer.app.openProfile('work');
+  await viewer.app.openProfile('notes');
+  await viewer.app.openProfile('work');
+  assert.equal(viewer.app.state.profile, 'work');
+  const beforeWork = viewer.app.state.selected.work, beforeNotes = viewer.app.state.selected.notes;
+  // Another client (standing in for a server-side open_window tool call) opens connected windows in both profiles.
+  await other.app.openProfile('work');
+  await other.app.newWindow('work');
+  await other.app.openProfile('notes');
+  await other.app.newWindow('notes');
+  const workWin = other.app.state.selected.work, notesWin = other.app.state.selected.notes;
+  await viewer.until(state => state.windows.some(w => w.id === workWin) && state.windows.some(w => w.id === notesWin));
+  assert.equal(viewer.app.state.profile, 'work');
+  assert.equal(viewer.app.state.selected.work, beforeWork);
+  assert.equal(viewer.app.state.selected.notes, beforeNotes);
 });
 
 test('a connected window renamed is called by its name on every page, an empty name gives back the automatic one, and the main chat keeps its own', async t => {

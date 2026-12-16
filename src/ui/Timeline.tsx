@@ -6,9 +6,9 @@ import { cite, type Cite, type Place } from './cite.ts';
 import { Find } from './Find.tsx';
 import { jump, located } from './find.ts';
 import type { Agent, Handing, WindowState } from '../protocol.ts';
-import { AgentsInChat, Doing, HandoffRow, InLog, NoteRow, ReplyRow, UserRow, WindowRow, type Working } from './Rows.tsx';
+import { AgentPromptRow, AgentsInChat, Doing, HandoffRow, InLog, NoteRow, ReplyRow, UserRow, WindowRow, type Working } from './Rows.tsx';
 import { ReportRow } from './Reports.tsx';
-import { parts, quoting, thinking, type Item, type Live, type Part, type Report } from './transcript.ts';
+import { openedWindow, parts, quoting, thinking, type Item, type Live, type Part, type Report } from './transcript.ts';
 import { useTimelineScroll } from './useTimelineScroll.ts';
 import { Button, cn } from './ui.tsx';
 
@@ -48,6 +48,7 @@ export function Timeline({ items, live, running, starting = false, profile, olde
   const last = blocks.at(-1), latest = last?.type === 'handoff' ? blocks.at(-2) : last;
   const scroll = useTimelineScroll(scroller, content, items[0]?.key, last?.type === 'user' ? last.key : undefined);
   const inChat = useMemo(() => ({ agents, onAgent }), [agents, onAgent]);
+  const listed = useMemo(() => new Set(blocks.flatMap(part => part.type === 'window' ? [part.agent] : [])), [blocks]);
   const working = useMemo((): Working => ({ thinking: thinking(live), activity: live.activity, tools: live.tools }), [live]);
   // A message cited whole keeps its place only where the log has it, as a selection does. The rows are drawn again only when
   // their part changes, so they are given one function for good, which reads what is current when it is pressed.
@@ -95,11 +96,13 @@ export function Timeline({ items, live, running, starting = false, profile, olde
           {/* The main chat is the log (`logged`); a connected window's rows and an agent's are numbered in their own conversation. */}
           <InLog value={logged !== undefined}><AgentsInChat value={inChat}>
             {blocks.length > 0 && <ChatPages blocks={blocks} scroller={scroller} ref={pages}>{part => part.type === 'user' ? <UserRow key={part.key} part={part} profile={profile} onPlace={onPlace} onFollow={follow} onCite={citeWhole} />
+              : part.type === 'prompt' ? <AgentPromptRow key={part.key} part={part} profile={profile} onWindow={onWindow} onCite={citeWhole} />
               : part.type === 'work' ? <ReportRow key={part.key} part={part} profile={profile} onAgent={onAgent} onCite={citeWhole} />
               : part.type === 'note' ? <NoteRow key={part.key} part={part} />
               : part.type === 'window' ? <WindowRow key={part.key} part={part} window={windows.find(window => window.agent === part.agent)} handing={handing.some(({ id }) => id === part.agent)} onWindow={onWindow} />
               : part.type === 'handoff' ? <HandoffRow key={part.key} part={part} writing={running && part === last} />
-              : <ReplyRow key={part.key} part={part} working={running && part === last ? working : undefined} latest={part === latest} profile={profile} onCite={citeWhole} />}</ChatPages>}
+              : <ReplyRow key={part.key} part={part} working={running && part === last ? working : undefined} latest={part === latest} profile={profile} onCite={citeWhole} onWindow={onWindow}
+                  skipWindows={listed.size ? part.steps.flatMap(step => { const made = openedWindow(step); return made?.kind === 'agent' && listed.has(made.agent) ? [made.agent] : []; }).join(' ') || undefined : undefined} />}</ChatPages>}
           </AgentsInChat></InLog>
           {/* What the agent is doing: under your message until it says something, and then under its reply, as one line. Your
               message is in the chat before Pi has it (`live.sent`), and the agent is at work on it from then: its Pi may still be

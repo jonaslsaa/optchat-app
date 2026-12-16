@@ -1,4 +1,4 @@
-import { BotIcon, CheckIcon, ChevronRightIcon, CircleSlashIcon, EyeIcon, GlobeIcon, HistoryIcon, MessagesSquareIcon, SearchIcon, SquarePenIcon, StickyNoteIcon, TerminalIcon, WifiOffIcon, WrenchIcon, XIcon, type LucideIcon } from 'lucide-react';
+import { ArrowRightIcon, BotIcon, CheckIcon, ChevronRightIcon, CircleSlashIcon, EyeIcon, GlobeIcon, HistoryIcon, MessagesSquareIcon, SearchIcon, SquarePenIcon, StickyNoteIcon, TerminalIcon, WifiOffIcon, WrenchIcon, XIcon, type LucideIcon } from 'lucide-react';
 import { createContext, memo, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { working as agentWorks } from '../agent.ts';
@@ -8,12 +8,12 @@ import { CiteButton, CiteGroup, type CiteMessage } from './Cite.tsx';
 import { asTyped, inlined, previewed, written, type Cite, type Place } from './cite.ts';
 import { lookupText } from './memory.ts';
 import { Markdown, useImageFailure } from './Markdown.tsx';
-import { act, started, thoughtLine, took, wanted, worked, type Names, type Part, type Step, type Thinking, type Tool, type Wanted } from './transcript.ts';
+import { act, NOTHING_WANTED, openedWindow, started, thoughtLine, took, wanted, worked, type Names, type OpenedWindow, type Part, type Step, type Thinking, type Tool, type Wanted } from './transcript.ts';
 import { Button, cn, CopyButton, Spinner, StatusDot } from './ui.tsx';
 import { token } from './safe.ts';
 import { Picture } from './Picture.tsx';
 import { KnownSkills, Skills, Typed } from './Skill.tsx';
-import { app, called, naming } from './store.ts';
+import { app, called, mainOf, naming, UNTITLED } from './store.ts';
 import { WorkLogDetails, WorkLogRow } from './WorkLog.tsx';
 
 /** The rows of the chat. They only draw: what a row says is worked out in `parts` (transcript.ts). Each is drawn again only when
@@ -75,6 +75,42 @@ export const UserRow = memo(function UserRow({ part, profile, onPlace, onFollow,
     </div>
   );
 });
+/** An opening prompt sent by another agent (Main chat or a sibling connected window), never a user bubble: left-aligned
+ * card with clear sender attribution, Markdown body, and Copy/Cite controls. */
+export const AgentPromptRow = memo(function AgentPromptRow({ part, profile, onWindow, onCite }: { part: Of<'prompt'>; profile: string; onWindow?: (window: string) => void; onCite?: CiteMessage }) {
+  const { by } = part;
+  const wants = useMemo(() => by.kind === 'window' ? { lines: [], runs: [by.agent] } : NOTHING_WANTED, [by]);
+  const names = useNames(profile, wants), known = by.kind === 'window' ? names.run?.(by.agent) : undefined;
+  const target = useSyncExternalStore(onWindow ? app.subscribe : UNFOLLOWED, () => !onWindow ? undefined
+    : (by.kind === 'main' ? app.state.windows.find(w => w.id === mainOf(profile)) : app.state.windows.find(w => w.profile === profile && w.agent === by.agent))?.id);
+  const label = by.kind === 'main' ? 'Main chat agent'
+    : known ? `“${known}” agent`
+    : <>connected window <span className="font-mono">{by.agent}</span> agent</>;
+  const tip = by.kind === 'main' ? (target ? 'Open Main chat' : undefined)
+    : target ? `Open ${known ? `“${known}”` : 'source window'} (${by.agent})` : `Connected window ${by.agent}`;
+  const sender = target && onWindow
+    ? <button type="button" title={tip} onClick={() => onWindow(target)} className="cursor-pointer rounded-sm font-medium text-foreground/85 outline-none hover:text-foreground hover:underline hover:underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring/70">{label}</button>
+    : <span title={tip} className="font-medium text-foreground/85">{label}</span>;
+  return (
+    <div data-gallery="" className="group pt-2 pb-4">
+      <div className="rounded-xl border border-border/70 bg-card px-3.5 py-3 dark:bg-card/60">
+        <div className="mb-1.5 flex min-w-0 items-center gap-1.5 text-secondary-label text-xs">
+          <BotIcon className="size-3.5 shrink-0 text-info-foreground" />
+          <span className="min-w-0 truncate">Opened by {sender}</span>
+          <span className="flex-1" />
+          <span className="-my-1 flex items-center opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">
+            {part.text && <CopyButton text={part.text} label="Copy opening prompt" />}
+            {onCite && part.text && <CiteButton label="Cite opening prompt" onCite={anchor => onCite(part.text, { id: part.key, n: 1 }, anchor)} />}
+          </span>
+          <Time date={part.date} />
+        </div>
+        <Skills skills={part.skills} className={cn((part.text || part.images.length > 0) && 'mb-2')} />
+        {part.images.length > 0 && <div className={cn(part.text && 'mb-2', 'flex flex-wrap gap-2')}>{part.images.map((image, at) => <Picture key={at} src={source(profile, image)} className="max-h-48 rounded-sm" />)}</div>}
+        {part.text && <div data-cite={part.key}><Clamp text={part.text} lines={14}><Markdown text={part.text} /></Clamp></div>}
+      </div>
+    </div>
+  );
+});
 export const NoteRow = memo(function NoteRow({ part }: { part: Of<'note'> }) {
   return (
     <div className="flex gap-2 pb-4 text-secondary-label">
@@ -84,7 +120,7 @@ export const NoteRow = memo(function NoteRow({ part }: { part: Of<'note'> }) {
   );
 });
 
-const ICONS: [RegExp, LucideIcon][] = [[/bash|shell|exec/, TerminalIcon], [/read|view|cat/, EyeIcon], [/write|edit|patch/, SquarePenIcon], [/grep|find|search|ls|glob/, SearchIcon], [/web|fetch|http/, GlobeIcon], [/spawn|tell|agent/, BotIcon], [/zoom|date/, HistoryIcon]];
+const ICONS: [RegExp, LucideIcon][] = [[/bash|shell|exec/, TerminalIcon], [/read|view|cat/, EyeIcon], [/write|edit|patch/, SquarePenIcon], [/grep|find|search|ls|glob/, SearchIcon], [/web|fetch|http/, GlobeIcon], [/window/, MessagesSquareIcon], [/spawn|tell|agent/, BotIcon], [/zoom|date/, HistoryIcon]];
 /** A tool's icon, by its name: the chat's rows and the memory's lines have the same. */
 export const toolIcon = (name: string) => ICONS.find(([pattern]) => pattern.test(name))?.[1] ?? WrenchIcon;
 const Output = ({ children, className }: { children: ReactNode; className?: string }) => <pre className={cn('max-h-64 cursor-text select-text overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-secondary px-2.5 py-2 font-mono text-2xs text-secondary-label leading-relaxed dark:border-transparent dark:bg-input/32', className)}>{children}</pre>;
@@ -219,11 +255,13 @@ export function Doing({ from, activity, thinking }: { from: string; activity?: s
 /** The agent's reply: its work, folded once it is done, and then its answer. While it works (`working`) the steps stay open, and
  * the chat says under them what it is doing (`Doing`). The chat's `latest` reply always shows what can be done with it; the others on hover.
  * An answer cited whole (`onCite`) is all of it, at the place of its first message. */
-export const ReplyRow = memo(function ReplyRow({ part, working, latest, profile, onCite }: { part: Of<'reply'>; working?: Working; latest: boolean; profile: string; onCite?: CiteMessage }) {
+export const ReplyRow = memo(function ReplyRow({ part, working, latest, profile, onCite, onWindow, skipWindows }: { part: Of<'reply'>; working?: Working; latest: boolean; profile: string; onCite?: CiteMessage; onWindow?: (window: string) => void; skipWindows?: string }) {
   const [open, setOpen] = useState(false);
   const { steps, answer } = part, tools = steps.filter(step => step.type === 'tool'), failed = tools.filter(step => step.failed).length;
   // Why a reply failed is said outside the fold too, or a failed turn would look like one that answered nothing.
   const faults = part.stopped ? [] : steps.filter(step => step.type === 'fault'), spawned = steps.flatMap(started);
+  const skipped = skipWindows ? new Set(skipWindows.split(' ')) : undefined;
+  const opened = steps.flatMap(step => { const made = openedWindow(step); return made && (made.kind !== 'agent' || !skipped?.has(made.agent)) ? [made] : []; });
   return (
     <div data-gallery="" className="group/reply pb-2">
       {!working && steps.length > 0 && (
@@ -244,6 +282,11 @@ export const ReplyRow = memo(function ReplyRow({ part, working, latest, profile,
           <CopyButton text={answer.text} label="Copy reply" />{onCite && <CiteButton label="Cite reply" onCite={anchor => onCite(answer.text, { id: answer.said[0].key, n: 1 }, anchor)} />}<Time date={part.to} />
         </div>
       )}
+      {opened.length > 0 && (
+        <div className="mt-2 mb-1.5 flex flex-col gap-1.5">
+          {opened.map(item => <OpenedWindowCard key={item.kind === 'agent' ? `agent:${item.agent}` : `empty:${item.id}`} item={item} profile={profile} onWindow={onWindow} />)}
+        </div>
+      )}
     </div>
   );
 });
@@ -261,26 +304,65 @@ export const HandoffRow = memo(function HandoffRow({ part, writing }: { part: Of
     </div>
   );
 });
-/** A connected window you opened, in the main chat, as one line: the line the agents a `spawn` started have, for a window. A dot
- * while you talk with it, a mark once it is handed off and how long it was open, and its name in the sidebar; the line opens it
- * (`onWindow`) while the app has it (`window`, the one whose conversation this is), and under the chevron is what pi-optchat
- * told the main chat of it, which was for its agent. Its handoff comes as a report of its own, further down. `handing`: its
- * record says the main chat's Pi is writing the handoff, which outlives the window: after a restart, the app has no other word of it. */
+const CARD = 'group/card flex min-w-0 items-center gap-1.5 rounded-xl border border-border/70 bg-card px-3 py-1 text-xs transition-colors dark:bg-card/60';
+const CARD_ROW = 'flex min-h-9 min-w-0 flex-1 select-none items-center gap-2 rounded-lg text-left outline-none';
+const CARD_ARROW = 'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/card:translate-x-0.5 group-hover/card:text-foreground';
+
+/** Card shown in the originating chat right after a successful `open_window` tool call (without expanding the tool call).
+ * Reads only its own window from the store so unrelated replies in history never rerender on window updates.
+ * Prompted windows match by conversation id (`agent`); empty tabs require `window.unused` so a reused `work/1` after a
+ * restart or once used never navigates to the wrong window. */
+function OpenedWindowCard({ item, profile, onWindow }: { item: OpenedWindow; profile: string; onWindow?: (window: string) => void }) {
+  const wants = useMemo(() => item.kind === 'agent' ? { lines: [], runs: [item.agent] } : NOTHING_WANTED, [item]);
+  const names = useNames(profile, wants), known = item.kind === 'agent' ? names.run?.(item.agent) : undefined;
+  const window = useSyncExternalStore(app.subscribe, () => item.kind === 'agent'
+    ? app.state.windows.find(w => w.profile === profile && w.role === 'connected' && w.agent === item.agent && w.status !== 'closed')
+    : app.state.windows.find(w => w.profile === profile && w.id === item.id && w.role === 'connected' && w.unused && w.status !== 'closed'));
+  const writing = useSyncExternalStore(item.kind === 'agent' ? app.subscribe : UNFOLLOWED, () =>
+    item.kind === 'agent' && !!app.state.agents[profile]?.handing?.some(({ id }) => id === item.agent));
+  const completed = !!window?.completed, handingOff = !completed && !!(window?.completing || writing);
+  const working = !completed && !handingOff && (window?.status === 'running' || window?.status === 'starting');
+  const go = window && onWindow ? () => onWindow(window.id) : undefined;
+  const label = window?.name ?? window?.title ?? known ?? (item.label ? <span className="text-foreground/80">“{called(item.label)}”</span> : UNTITLED);
+  const status = completed ? 'Handed off' : handingOff ? 'Handing off' : working ? 'Working' : window ? (item.kind === 'empty' ? 'Ready' : 'Open') : undefined;
+  const body = <>
+    {completed ? <CheckIcon role="img" aria-label="Handed off" className="size-3.5 shrink-0 text-muted-foreground" />
+      : working || handingOff ? <StatusDot tone="working" pulse />
+      : <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+    <span className="shrink-0 font-medium text-foreground/85">Connected window</span>
+    <span className="min-w-0 flex-1 truncate text-muted-foreground">{label}</span>
+    {status && <span data-no-find className={cn('shrink-0 text-muted-foreground tabular-nums', (working || handingOff) && 'text-info-foreground')}>{status}</span>}
+    {go && <ArrowRightIcon aria-hidden="true" className={CARD_ARROW} />}
+  </>;
+  return (
+    <div className={cn(CARD, go && 'hover:border-border hover:bg-accent/40')}>
+      {go ? <button type="button" onClick={go} title="Open this window" className={cn(CARD_ROW, 'cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/70')}>{body}</button>
+        : <div className={CARD_ROW}>{body}</div>}
+    </div>
+  );
+}
+/** A connected window opened in the main chat, as a compact clickable card: a dot while open, a mark once handed off and how
+ * long it was open, its name in the sidebar, and a right arrow when the app still has it (`onWindow`). Under the chevron is
+ * what pi-optchat told the main chat of it, which was for its agent. Its handoff comes as a report of its own, further down.
+ * `handing`: its record says the main chat's Pi is writing the handoff, which outlives the window: after a restart, the app
+ * has no other word of it. */
 export const WindowRow = memo(function WindowRow({ part, window, handing: writing = false, onWindow }: { part: Of<'window'>; window?: WindowState; handing?: boolean; onWindow?: (window: string) => void }) {
   const [open, setOpen] = useState(false), toggle = () => setOpen(!open);
   const handing = !part.ended && (window?.completed || window?.completing || writing), talking = !part.ended && !handing && window && window.status !== 'stopped' && window.status !== 'closed';
-  const go = window && onWindow ? () => onWindow(window.id) : undefined;
+  const go = window && onWindow ? () => onWindow(window.id) : undefined, byAgent = part.by === 'agent';
+  const active = byAgent ? (window?.status === 'running' || window?.status === 'starting' ? 'Working' : 'Open') : 'Talking with you';
   return (
     <div className="group pt-0.5 pb-3.5">
-      <div className="flex h-7 min-w-0 items-center gap-2 rounded-md px-1.5 text-xs transition-colors hover:bg-accent">
+      <div className={cn(CARD, go && 'hover:border-border hover:bg-accent/40')}>
         <button type="button" onClick={go ?? toggle} title={go ? 'Open this window' : 'What the main chat was told'} aria-expanded={go ? undefined : open} tabIndex={go ? undefined : -1}
-          className="flex h-7 min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/70">
-          {part.ended ? <CheckIcon role="img" aria-label="Handed off" className="size-3.5 shrink-0 text-muted-foreground" /> : talking || handing ? <StatusDot tone="working" pulse /> : <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-          <span className="shrink-0 text-foreground/75">Window</span>
+          className={cn(CARD_ROW, 'cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/70')}>
+          {part.ended ? <CheckIcon role="img" aria-label="Handed off" className="size-3.5 shrink-0 text-muted-foreground" /> : talking || handing ? <StatusDot tone="working" pulse /> : byAgent ? <BotIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+          <span className="shrink-0 font-medium text-foreground/85">{byAgent ? 'Agent-opened window' : 'Window'}</span>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{window?.name ?? window?.title ?? <span className="text-foreground/80">“{called(part.task)}”</span>}</span>
-          <span data-no-find className={cn('shrink-0 text-muted-foreground tabular-nums', talking && 'text-info-foreground')}>
-            {part.ended ? `Handed off · ${took(part.date, part.ended)}` : handing ? 'Handing off' : talking ? <>Talking with you · <Timer from={part.date} /></> : null}
+          <span data-no-find className={cn('shrink-0 text-muted-foreground tabular-nums', (talking || handing) && 'text-info-foreground')}>
+            {part.ended ? `Handed off · ${took(part.date, part.ended)}` : handing ? 'Handing off' : talking ? <>{active} · <Timer from={part.date} /></> : null}
           </span>
+          {go && <ArrowRightIcon aria-hidden="true" className={CARD_ARROW} />}
         </button>
         <button type="button" onClick={toggle} aria-expanded={open} aria-label="What the main chat was told" title="What the main chat was told"
           className="flex size-5.5 shrink-0 cursor-pointer items-center justify-center rounded-[5px] text-muted-foreground opacity-0 outline-none transition hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/70 group-hover:opacity-100 aria-expanded:opacity-100">
@@ -288,7 +370,7 @@ export const WindowRow = memo(function WindowRow({ part, window, handing: writin
         </button>
         <Time date={part.date} />
       </div>
-      {open && <div data-cite={part.key} className="enter ms-6.5 mt-1 cursor-text select-text whitespace-pre-wrap rounded-lg border border-border/60 bg-secondary px-2.5 py-2 text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere] dark:border-transparent dark:bg-input/32">{part.items[0].text}</div>}
+      {open && <div data-cite={part.key} className="enter ms-4 mt-1.5 cursor-text select-text whitespace-pre-wrap rounded-lg border border-border/60 bg-secondary px-2.5 py-2 text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere] dark:border-transparent dark:bg-input/32">{part.items[0].text}</div>}
     </div>
   );
 });

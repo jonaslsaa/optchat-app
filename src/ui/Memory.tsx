@@ -6,7 +6,7 @@ import { whole, type Cite, type Place } from './cite.ts';
 import { escapes, label } from './keys.ts';
 import { asks, called, isOpen, key, leaf, listed, polled, printed, reports, since, size, spawned, started, tagged, WHO, type Kind, type Search, type Tree } from './memory.ts';
 import { ReportRow } from './Reports.tsx';
-import { InLog, NoteRow, ReplyRow, StepRow, toolIcon, useNames, UserRow } from './Rows.tsx';
+import { AgentPromptRow, InLog, NoteRow, ReplyRow, StepRow, toolIcon, useNames, UserRow } from './Rows.tsx';
 import { app } from './store.ts';
 import { logged, parts, type Names } from './transcript.ts';
 import { Button, cn, Spinner } from './ui.tsx';
@@ -33,6 +33,7 @@ const kilobytes = (bytes: number) => Math.round(bytes / 1000).toLocaleString();
 const Original = memo(function Original({ messages, profile }: { messages: Message[]; profile: string }) {
   const drawn = useMemo(() => parts(logged(messages)), [messages]), show = useCallback((at: Place) => void app.find(profile, at.id, at.n), [profile]);
   return drawn.map(part => part.type === 'user' ? <UserRow key={part.key} part={part} profile={profile} onPlace={show} />
+    : part.type === 'prompt' ? <AgentPromptRow key={part.key} part={part} profile={profile} />
     : part.type === 'work' ? <ReportRow key={part.key} part={part} profile={profile} />
     : part.type === 'note' ? <NoteRow key={part.key} part={part} />
     : part.type !== 'reply' ? null

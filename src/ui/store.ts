@@ -9,7 +9,7 @@ import type { Scans, Source } from './imports.ts';
 import { parseTheme, type Theme, type Unread } from './themes.ts';
 import { updates } from './updates.ts';
 import { calling, key, NO_TREE, path, read, toggled, type Tree } from './memory.ts';
-import { apply, idle, isMessage, isObject, merged, quiet, replay, stopped, without, words, type Live, type Names, type PiMessage, type Span, type Wanted } from './transcript.ts';
+import { agentOpened, apply, idle, isMessage, isObject, merged, quiet, replay, stopped, without, words, type Live, type Names, type PiMessage, type Span, type Wanted } from './transcript.ts';
 import { named } from './agents.ts';
 
 /** Everything the page knows, kept outside React: the connection to the server, and what it said. Components read it with
@@ -170,10 +170,10 @@ export function automaticTitle(window: WindowState, state: State) {
   const first = current(window, [...state.sessions[window.id] ?? [], ...state.live[window.id]?.messages ?? []]).find(message => message.role === 'user');
   return first ? called(words(first.content)) : UNTITLED;
 }
-/** A message in a line: its first. One that only cites something is called by its first comment or what it cites, and one that
- * runs a skill as it was typed. */
+/** A message in a line: its first. One that only cites something is called by its first comment or what it cites, one that
+ * runs a skill as it was typed, and an agent-opened first prompt without its attribution header. */
 export function called(text: string) {
-  const said = yours(text);
+  const said = yours(agentOpened(text)?.text ?? text);
   return (asTyped({ ...said, cites: [] }) || said.cites[0]?.comment || said.cites[0]?.text || '').split('\n')[0];
 }
 

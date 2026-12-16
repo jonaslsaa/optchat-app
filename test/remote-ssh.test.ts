@@ -107,6 +107,25 @@ test('newest bridge fences only its Home, even during concurrent first installs'
   assert.equal(await separate.ping(), 'pong');
 });
 
+test('an unblocked wire waits for credit instead of rearming readable on buffered data', async () => {
+  const input = new PassThrough(), wire = new PassThrough({ objectMode: true }), [source, sender] = duplexPair();
+  // A fast pipe accepts both 48 KiB frames synchronously. The next two writes fill the readable high water mark.
+  const frames: string[] = [];
+  wire.on('data', chunk => frames.push(JSON.parse(chunk).type));
+  const mux = new Mux(input, wire, () => assert.fail(), assert.fail);
+  mux.open(source, 'echo');
+  // A nextTick loop would starve even the test runner's timeout.
+  let notifications = 0;
+  source.on('readable', () => { if (++notifications > 20) source.destroy(); });
+  for (let i = 0; i < 6; i++) sender.write(Buffer.alloc(32 * 1024));
+  await wait(0);
+  assert.equal(source.destroyed, false, 'readable kept firing while waiting for credit');
+  assert.deepEqual(frames, ['open', 'data', 'data']);
+  input.write(JSON.stringify({ type: 'credit', ch: 1, n: 48 * 1024 }) + '\n');
+  assert.deepEqual(frames, ['open', 'data', 'data', 'data']);
+  mux.close();
+});
+
 test('a paused stream cannot stall control or another stream; credit resumes without losing bytes', async t => {
   const { machine } = account(t);
   const link = await machine().connect();
@@ -201,7 +220,8 @@ test('a daemon reclaims a stale socket and removes its own when empty', async t 
 });
 
 test('a control call already waiting on a full wire goes before the next bulk chunk', async () => {
-  const wire = new PassThrough({ highWaterMark: 1 }), source = new PassThrough();
+  // Inspect one write at a time: a byte stream may coalesce several frames in read().
+  const wire = new PassThrough({ highWaterMark: 1, objectMode: true }), source = new PassThrough();
   const mux = new Mux(new PassThrough(), wire, () => assert.fail(), assert.fail);
   const next = async (): Promise<unknown> => {
     if (!wire.readableLength) await once(wire, 'readable');
@@ -333,7 +353,7 @@ test('a half-closed channel still delivers the peer reply across multiple chunks
   const [source, client] = duplexPair(), [sink, server] = duplexPair();
   route(source, sink);
   client.end('request');
-  assert.equal(await text(server), 'request');
+  assert.equal(await text(server.iterator({ destroyOnReturn: false })), 'request');
   const reply = 'r'.repeat(200_000);
   server.end(reply);
   assert.equal(await text(client), reply);
@@ -346,7 +366,7 @@ test('a half-closed socket with default allowHalfOpen=false still delivers the f
   sink.allowHalfOpen = false;
   route(source, sink);
   client.end('request');
-  assert.equal(await text(server), 'request');
+  assert.equal(await text(server.iterator({ destroyOnReturn: false })), 'request');
   const reply = 'r'.repeat(200_000);
   server.end(reply);
   assert.equal(await text(client), reply);
@@ -355,7 +375,7 @@ test('a half-closed socket with default allowHalfOpen=false still delivers the f
   // Also verify with a real net.connect() socket (default allowHalfOpen: false) attached to Mux.
   const home = temporaryHome(), sock = join(home, 'half-open.sock');
   const srv = createServer({ allowHalfOpen: true }, peer => {
-    void text(peer).then(req => {
+    void text(peer.iterator({ destroyOnReturn: false })).then(req => {
       assert.equal(req, 'ping');
       peer.end(reply);
     });
@@ -377,7 +397,7 @@ test('destroying a half-closed channel aborts the peer stream instead of leaking
   const [source, client] = duplexPair(), [sink, server] = duplexPair();
   route(source, sink);
   client.end('request');
-  assert.equal(await text(server), 'request');
+  assert.equal(await text(server.iterator({ destroyOnReturn: false })), 'request');
   source.destroy();
   await once(sink, 'close');
   assert.equal(sink.destroyed, true);

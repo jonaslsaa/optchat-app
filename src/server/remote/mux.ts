@@ -4,7 +4,7 @@ import type { FileChannel } from './files.ts';
 import type { AgentChannel } from './agent.ts';
 import type { WindowChannel } from './window-wire.ts';
 
-export const VERSION = 13;
+export const VERSION = 14;
 export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
 export type ReplicaChannel = { kind: 'replica'; key: string } & ({ action: 'delete' } | { action: 'sync'; generation: string; used: boolean });
 export type WorkerChannel = { kind: 'worker'; key: string };
@@ -123,6 +123,8 @@ export class Mux {
   private pump(ch: number, channel: Channel) {
     const { stream } = channel;
     while (!this.blocked && !channel.sendEnded && !stream.destroyed && this.channels.has(ch)) {
+      // With buffered bytes, read(0) can rearm readable forever and starve the credit frame.
+      if (!channel.send && stream.readableLength) break;
       // A delayed EOF notifies us with an empty readable buffer. read(0) lets Node emit end without spending credit.
       const bytes: Buffer | null = stream.read(Math.min(CHUNK, channel.send, stream.readableLength));
       if (!bytes) break;

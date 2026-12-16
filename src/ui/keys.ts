@@ -112,10 +112,10 @@ export function useOverlay(open: boolean, close: () => void, root: RefObject<HTM
     return () => { overlays.splice(overlays.indexOf(me), 1); removeEventListener('pointerdown', away); removeEventListener('keydown', pressed, true); };
   }, [open]);
 }
-/** The arrows walk a list's buttons, round its ends. */
+/** The arrows walk a list's buttons and inputs, round its ends. */
 export function walk(event: ReactKeyboardEvent) {
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-  const all = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')], here = all.findIndex(button => button === document.activeElement);
+  const all = [...event.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled')], here = all.findIndex(item => item === document.activeElement);
   event.preventDefault();
   all[(here + (event.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
 }

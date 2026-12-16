@@ -1672,7 +1672,12 @@ test('the window picker owns Esc; a remote window queues only prompts offline an
   assert.equal(await choose.evaluate(button => document.activeElement === button), true);
   await choose.click();
   await menu.getByRole('button', { name: 'Choose folder on lab' }).click();
-  await menu.getByRole('button', { name: 'optchat-app' }).click();
+  const docs = menu.getByRole('button', { name: 'docs' });
+  await docs.waitFor();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await docs.evaluate(item => item === document.activeElement), true);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
   await menu.getByRole('button', { name: 'Open here' }).click();
   await page.getByTitle('lab · /home/dev/workspace/optchat-app').waitFor();
   const sidebar = page.getByRole('navigation', { name: 'Windows' });

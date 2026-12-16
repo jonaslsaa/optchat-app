@@ -36,7 +36,7 @@ export function Complete({ window, compact, onHandOff }: { window: WindowState; 
       <Icon />{!compact && label}
     </span>
   );
-  const title = queued ? `Completion queued · Click to stop and complete now · ${globalThis.optchat ? 'Right-click' : 'Shift-click'} to cancel`
+  const title = window.offline ? 'Reconnect to complete this window' : queued ? `Completion queued · Click to stop and complete now · ${globalThis.optchat ? 'Right-click' : 'Shift-click'} to cancel`
     : running ? 'Complete when the agent finishes' : 'Complete: hand this conversation to the main chat';
   return (
     <Button variant={compact ? 'ghost-muted' : 'outline'} size={compact ? 'icon-xs' : 'sm'} disabled={window.offline} title={title}

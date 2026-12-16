@@ -132,7 +132,7 @@ test('chat pages skip imported blocks while keeping the log numbers that Memory 
   const older = await profiles.history({ profile, before: newest.start, limit: 1 });
   assert.deepEqual([older.start, older.messages.map(m => m.i)], [0, [2]]);
   assert.equal((await profiles.view({ profile })).total, 16);
-  assert.partialDeepStrictEqual((await profiles.search({ profile, text: 'imported 15' })).hits, [{ id: 15, imported: true }]);
+  assert.partialDeepStrictEqual((await profiles.search({ profile, text: 'imported' })).hits.slice(0, 2), [{ id: 15, imported: true }, { id: 14, imported: true }]);
 });
 
 test('a profile\'s images are served over HTTP', async t => {

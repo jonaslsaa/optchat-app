@@ -9,6 +9,7 @@ const PAGE = 50;
 const FOUND = 20;
 /** How much of a found message is shown, in characters: this much before the match and after it. */
 const LEAD = 40, REST = 160;
+const imported = ({ origin, receipt }: Memory['root'][number]) => !!origin || receipt?.startsWith('import:');
 /** The directory of a profile that exists: pi-optchat reads a missing one as an empty memory. */
 export function profileDirectory(home: string, name: string) {
   const directory = profilePath(name, home);
@@ -102,7 +103,7 @@ export class Profiles {
     let start = Math.min(before ?? total, total);
     while (start > 0) {
       const message = memory.root[start - 1];
-      if (!message.origin && !message.receipt?.startsWith('import:')) {
+      if (!imported(message)) {
         if (messages.length === limit) break;
         messages.push({ ...message, text: memory.text(message.i) });
       }
@@ -142,10 +143,11 @@ export class Profiles {
     const memory = await this.memory(profile), found = memory.search(text, before), needle = text.toLowerCase();
     // Half of a character that is two units long is not shown.
     const whole = (cut: string) => cut.replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '');
-    const hits = found.slice(0, FOUND).map(({ i, kind, date, origin }) => {
+    const hits = found.slice(0, FOUND).map(message => {
+      const { i, kind, date } = message;
       const said = memory.text(i), lower = said.toLowerCase(), at = lower.indexOf(needle), exact = lower.length === said.length;
       const from = Math.max(0, at - LEAD), to = exact ? at + needle.length : at, end = Math.min(said.length, to + REST);
-      return { id: i, kind, date, ...origin && { imported: true }, lead: `${from ? '…' : ''}${whole(said.slice(from, at))}`, match: said.slice(at, to), rest: `${whole(said.slice(to, end))}${end < said.length ? '…' : ''}` };
+      return { id: i, kind, date, ...imported(message) && { imported: true }, lead: `${from ? '…' : ''}${whole(said.slice(from, at))}`, match: said.slice(at, to), rest: `${whole(said.slice(to, end))}${end < said.length ? '…' : ''}` };
     });
     return { hits, more: found.length - hits.length };
   }

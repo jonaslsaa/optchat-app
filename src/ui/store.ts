@@ -211,7 +211,7 @@ export class App {
   private readonly listeners = new Set<() => void>();
   private readonly loading = new Map<string, { seq: number }>();
   private readonly staleSessions = new Set<string>();
-  private readonly sessionRequests = new Map<string, number>();
+  private readonly sessionRequests = new Map<string, symbol>();
   private readonly deadlines = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly storage: () => Pick<Storage, 'getItem' | 'setItem'>;
   private readonly retry: number;
@@ -297,7 +297,8 @@ export class App {
     const sessions = kept(this.state.sessions);
     for (const window of windows.windows) {
       if (window.role !== 'connected') continue;
-      if (window.seq > 0) this.invalidateSession(window.id);
+      // Sequence zero means this server saw no records, not that a running Pi has no history.
+      if (window.seq > 0 || window.status !== 'stopped') this.invalidateSession(window.id);
       else { sessions[window.id] ??= []; this.staleSessions.delete(window.id); }
     }
     this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, sidebarWidth, windows: ordered(windows.windows),
@@ -589,7 +590,7 @@ export class App {
    * cannot overwrite newer state or clear a newer invalidation. */
   private invalidateSession(id: string) {
     this.staleSessions.add(id);
-    this.sessionRequests.set(id, (this.sessionRequests.get(id) ?? 0) + 1);
+    this.sessionRequests.delete(id);
   }
   /** Replay the latest run, catching up to any pushes that overtook the snapshot. Even a push covered by the
    * snapshot may have ended a turn since we read the log. */
@@ -620,10 +621,11 @@ export class App {
   private async session(id: string) {
     const window = this.window(id);
     if (window?.role !== 'connected' || window.offline || window.status === 'stopped') return;
-    const token = (this.sessionRequests.get(id) ?? 0) + 1;
+    const token = Symbol(id);
     this.sessionRequests.set(id, token);
     const answer = await this.client?.request('command', { window: id, command: { type: 'get_messages' } }).catch(() => undefined);
     if (this.sessionRequests.get(id) !== token) return;
+    this.sessionRequests.delete(id);
     const messages = isObject(answer?.data) && Array.isArray(answer.data.messages) ? answer.data.messages.filter(isMessage) : undefined;
     const current = this.window(id);
     if (!messages || !current) return;
@@ -674,6 +676,7 @@ export class App {
     if (record.type === 'agent_settled') {
       const target = this.window(window), existing = target?.role === 'connected' ? this.state.sessions[window] : undefined;
       if (target?.role === 'connected' && before?.running && existing !== undefined && !this.staleSessions.has(window)) {
+        this.sessionRequests.delete(window); // An older snapshot cannot include this turn.
         this.set({ live: { ...this.state.live, [window]: next }, sessions: { ...this.state.sessions, [window]: appended(existing, next.messages) } });
         return;
       }

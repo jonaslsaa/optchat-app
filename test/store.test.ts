@@ -769,6 +769,39 @@ test('connected windows append settled turns locally instead of refetching get_m
   assert.equal(fetches, 2);
 });
 
+for (const machine of [undefined, 'lab']) test(`a first turn overtaking sync keeps the ${machine ? 'remote Pi’s prior conversation' : 'new conversation'} at sequence zero`, async t => {
+  const home = temporaryHome(), id = 'work/1';
+  createProfile(home, 'work');
+  const server = await startServer({ home, cwd: home, pi });
+  t.after(() => server.close());
+  const window: WindowState = { id, profile: 'work', role: 'connected', cwd: home, machine, status: 'idle', seq: 0 };
+  t.mock.method(Windows.prototype, 'list', () => ({ windows: [window] }));
+  t.mock.method(Windows.prototype, 'records', () => ({ seq: 0, complete: true, records: [], ui: [] }));
+
+  const turn = (at: number) => [{ role: 'user', timestamp: at, content: 'question' }, { role: 'assistant', timestamp: at + 1, content: 'answer' }];
+  const prior = machine ? turn(1) : [], latest = turn(3);
+  const asked = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let fetches = 0;
+  t.mock.method(Windows.prototype, 'command', async () => {
+    if (++fetches > 1) return { data: { messages: [...prior, ...latest] } };
+    asked.resolve();
+    await release.promise;
+    return { data: { messages: prior } };
+  });
+
+  const { app, until } = page(t), syncing = app.start(server.url);
+  await asked.promise;
+  let seq = 0;
+  const push = (record: PiRecord) => app.receive({ push: 'record', window: id, seq: ++seq, record });
+  push({ type: 'agent_start' });
+  for (const message of latest) push({ type: 'message_end', message });
+  push({ type: 'agent_settled' });
+  await until(state => !!state.sessions[id]?.length);
+  release.resolve(); // The snapshot from before the turn arrives last.
+  await syncing;
+  assert.deepEqual(app.state.sessions[id], [...prior, ...latest]);
+});
+
 test('in-flight get_messages never clears newer invalidations or appends stale run messages on status updates', async t => {
   const home = temporaryHome();
   createProfile(home, 'work');

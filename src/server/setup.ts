@@ -1,15 +1,13 @@
-import { spawn } from 'node:child_process';
 import { accessSync, constants, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stripVTControlCharacters } from 'node:util';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type Params, type Result, type Setup as State } from '../protocol.ts';
 import { packages } from './packages.ts';
 import { catalog } from './models.ts';
 import { older } from './versions.ts';
-import { killTree } from './pi.ts';
+import { run } from './command.ts';
 
 export { older };
 
@@ -63,7 +61,7 @@ const ALONE: Record<Exclude<Source, 'npm'>, string> = { pinned: 'Pinned to its v
  * asks reads the same look. */
 interface Checked { found?: Found; source?: Source; state: Omit<State, 'job'> }
 /** How much of what an install printed is kept to explain its failure, and how much of one line. */
-const TAIL = 4000, LINE = 1000;
+const TAIL = 4000;
 const Manifest = Type.Object({ name: Type.Literal('pi-optchat'), version: Type.String() });
 /** pi-optchat's `package.json` in `path`, if that is where it is. */
 const manifest = (path: string) => {
@@ -106,32 +104,6 @@ export function missingLogin(pi: Launch, terminal: boolean): State['login'] {
   return { state: 'missing', providers: [], terminal, message: `No model provider is logged in. ${instructions}`, command: shown(pi, ['auth', 'login', 'anthropic']) };
 }
 
-/** Runs a command to its end, without a terminal: in its own session it cannot ask one a question, and is killed with what it
- * started when its time is up, or when `signal` says so. `missing`: there is no such command. `output` is everything it
- * printed, or with `tail` only that much of its end, for a command that may print without end. `onLine` gets each line as it
- * is printed. */
-function run({ command, args }: Launch, more: readonly string[], { cwd, timeout, signal, tail, onLine }: { cwd: string; timeout: number; signal: AbortSignal; tail?: number; onLine?: (line: string) => void }) {
-  return new Promise<{ code: number | null; missing: boolean; output: string }>(resolve => {
-    const child = spawn(command, [...args, ...more], { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
-    let output = '', rest = '';
-    const say = (text: string) => { const line = stripVTControlCharacters(text).replace(/\s+/g, ' ').trim(); if (line) onLine?.(line); };
-    const read = (chunk: Buffer) => {
-      output += chunk.toString();
-      if (tail !== undefined) output = output.slice(-tail);
-      // A progress bar redraws its line with a carriage return: each redraw is a line here.
-      const lines = (rest + chunk.toString()).split(/\r\n|\r|\n/);
-      rest = (lines.pop() ?? '').slice(-LINE); // A line that never ends is not kept whole.
-      for (const line of lines) say(line);
-    };
-    child.stdout.on('data', read); child.stderr.on('data', read);
-    // Its output is let go of as well: something it started and left behind may hold that open after it is gone itself.
-    const end = () => { killTree(child); child.stdout.destroy(); child.stderr.destroy(); }, kill = setTimeout(end, timeout);
-    if (signal.aborted) end(); else signal.addEventListener('abort', end);
-    const done = (code: number | null, missing = false) => { clearTimeout(kill); signal.removeEventListener('abort', end); say(rest); resolve({ code, missing, output: stripVTControlCharacters(output).trim() }); };
-    child.once('error', error => done(null, 'code' in error && error.code === 'ENOENT'));
-    child.once('close', code => done(code));
-  });
-}
 /** Why Pi cannot be installed here, if it cannot: there is no npm, or the Node.js on the PATH is older than Pi runs on (`node`,
  * its version, if there is one), as the one a Linux distribution installs often is. Said with what to do instead. */
 export function unrunnable(npm: boolean, node: string | undefined): string | undefined {
@@ -195,7 +167,7 @@ export class Setup {
   async packages(change: Params<'packages'>['change']) {
     if (this.busy) throw new Error('An install is already running.');
     if (change) this.busy = true;
-    try { return await packages(await this.launch(), this.options.cwd, change); }
+    try { return await packages(await this.launch(), this.options.cwd, change, this.closing.signal); }
     finally { if (change) this.busy = false; }
   }
   /** The versions of Pi and pi-optchat a Pi started now runs: Pi's as last checked, which an install here checks again. */

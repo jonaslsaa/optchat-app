@@ -1,14 +1,13 @@
-import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
-import { promisify, stripVTControlCharacters } from 'node:util';
+import { run } from './command.ts';
 import type { PackageChange, PiPackage } from '../protocol.ts';
 import type { Launch } from './setup.ts';
 
 // Only portable sources, never arbitrary Pi flags, local paths, or URLs with credentials.
-const npm = /^npm:((?:@[\w~-][\w.~-]*\/)?[\w~][\w.~-]*)(?:@([\w.+~^-]+))?$/;
+const npm = /^npm:((?:@[\w~-][\w.~-]*\/)?[\w~][\w.~-]*)(?:@([\w~^][\w.+~^-]*))?$/;
 // Pi identifies a Git checkout by host and path, not its manifest name, transport, or ref.
-const git = /^([\w.-]+)\/((?:\w[\w.-]*\/)+\w[\w.-]*)(?:@([\w./-]+))?$/;
+const git = /^([\w.-]+)\/((?:\w[\w.-]*\/)+\w[\w.-]*)(?:@(\w[\w./-]*))?$/;
 function portable(source: string) {
   const registry = npm.exec(source);
   if (registry) return { kind: 'npm' as const, name: registry[1], identity: `npm:${registry[1]}`, pinned: /^v?\d+\.\d+\.\d+(?:[-+].+)?$/.test(registry[2] ?? '') };
@@ -16,7 +15,7 @@ function portable(source: string) {
   // Only SSH accepts a user, and only the literal git user. Never forward HTTPS userinfo.
   const url = source.replace(/^git:git@([\w.-]+):/, '$1/').replace(/^git:/, '').replace(/^(https:\/\/|ssh:\/\/git@)/, '');
   const repo = git.exec(url);
-  if (!repo || !/^[a-z0-9]/i.test(repo[1])) return;
+  if (!repo || !/^[a-z0-9]/i.test(repo[1]) || repo[3]?.includes('..')) return;
   const path = repo[2].replace(/\.git$/, '');
   return { kind: 'git' as const, name: basename(path), identity: `git:${repo[1].toLowerCase()}/${path}`, pinned: !!repo[3] };
 }
@@ -51,14 +50,15 @@ export function inventory(output: string): PiPackage[] {
   return rows;
 }
 
-const run = promisify(execFile);
 /** Same commands on either side of SSH. Recheck the selected source before changing Pi's user settings. */
-export async function packages({ command, args }: Launch, cwd: string, change?: PackageChange) {
+export async function packages(pi: Launch, cwd: string, change?: PackageChange, signal?: AbortSignal) {
   const ask = async (verb: 'list' | PackageChange['action'], source?: string) => {
-    const job = run(command, [...args, verb, ...source ? [source] : [], '--no-approve'], { cwd, timeout: verb === 'list' ? 20_000 : 180_000 });
-    job.child.stdin?.end();
-    try { return stripVTControlCharacters((await job).stdout); }
-    catch { throw new Error(`pi ${verb} failed. Check Pi and the package source on this machine, then refresh.`); }
+    signal?.throwIfAborted();
+    const { code, output } = await run(pi, [verb, ...source ? [source] : [], '--no-approve'], {
+      cwd, signal, stdoutOnly: true, timeout: verb === 'list' ? 20_000 : 180_000, tail: verb === 'list' ? undefined : 4000,
+    });
+    if (code !== 0) throw new Error(`pi ${verb} failed. Check Pi and the package source on this machine, then refresh.`);
+    return output;
   };
   const before = inventory(await ask('list'));
   if (!change) return { packages: before };

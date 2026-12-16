@@ -20,11 +20,11 @@ const day = (date: string, now: number) => new Date(date).toLocaleDateString('en
 /** A project's folder, with its last part, which names it, in front. */
 const folder = (project: string) => { const at = project.replace(/\/$/, '').lastIndexOf('/'); return at < 0 ? ['', project] : [project.slice(0, at + 1), project.slice(at + 1)]; };
 
-/** The browser's own box, which can also say that part of a project is picked. */
-function Box({ label, state, onChange }: { label: string; state: 'all' | 'some' | 'none'; onChange: () => void }) {
-  const box = useRef<HTMLInputElement>(null);
+/** The browser's own box, including its half state for a partial pick. */
+function Box({ label, rows, picks, onPicks }: { label: string; rows: Project[]; picks: Set<string>; onPicks: (picks: Set<string>) => void }) {
+  const box = useRef<HTMLInputElement>(null), state = picked(rows, picks);
   useEffect(() => { if (box.current) box.current.indeterminate = state === 'some'; }, [state]);
-  return <input ref={box} type="checkbox" aria-label={label} checked={state === 'all'} onChange={onChange} className="size-3.5 shrink-0 cursor-pointer accent-foreground" />;
+  return <input ref={box} type="checkbox" aria-label={label} checked={state === 'all'} onChange={() => onPicks(toggled(rows, picks))} className="size-3.5 shrink-0 cursor-pointer accent-foreground" />;
 }
 /** A row of a long list: drawn only once it comes near the screen, so thousands scroll as smoothly as ten. */
 const LONG = '[content-visibility:auto] [contain-intrinsic-size:auto_2rem]';
@@ -157,7 +157,7 @@ function ProjectRow({ project, several, picks, now, onPicks }: { project: Projec
   return (
     <li className={cn(!open && LONG)}>
       <div className="flex h-9 items-center gap-2.5 rounded-md px-2 text-sm hover:bg-accent/60">
-        <Box label={`All of ${project.project}`} state={picked(project, picks)} onChange={() => onPicks(toggled(project, picks))} />
+        <Box label={`All of ${project.project}`} rows={[project]} picks={picks} onPicks={onPicks} />
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <ChevronRightIcon className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
           <span title={project.project} className="min-w-0 truncate"><span className="text-muted-foreground">{path}</span><span className="font-medium">{name}</span></span>
@@ -175,10 +175,9 @@ function ProjectRow({ project, several, picks, now, onPicks }: { project: Projec
 function Projects({ scans, sources, range, picks, now, onRange, onPicks }: { scans: Scans; sources: Source[]; range: Range; picks: Set<string>; now: number; onRange: (range: Range) => void; onPicks: (picks: Set<string>) => void }) {
   const [filter, setFilter] = useState(''), typed = useDeferredValue(filter);
   const rows = useMemo(() => projects(scans, sources, range, now, typed), [scans, sources, range, now, typed]);
-  const all = () => onPicks(new Set([...picks, ...rows.flatMap(row => row.conversations.map(found => key(row.source, found.id)))]));
   return (
     <section aria-label="Projects" className="flex min-w-0 flex-1 flex-col md:min-h-0">
-      <div className="flex flex-wrap items-center gap-2 pb-3">
+      <div className="flex flex-wrap items-center gap-2 pb-2">
         <label className="flex h-7 min-w-40 flex-1 items-center gap-2 rounded-[var(--control-radius)] border border-input bg-popover px-2.5 text-sm focus-within:ring-2 focus-within:ring-ring dark:bg-input/32">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <input aria-label="Filter projects and conversations" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter projects and conversations" spellCheck={false} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
@@ -187,10 +186,12 @@ function Projects({ scans, sources, range, picks, now, onRange, onPicks }: { sca
       </div>
       {!sources.length ? <p className="m-auto py-12 text-center text-muted-foreground text-sm">Choose a source to see its projects.</p>
         : !rows.length ? <p className="m-auto py-12 text-center text-muted-foreground text-sm">{typed ? `Nothing here says “${typed}”.` : `Nothing from the last ${range.toLowerCase()}.`}</p> : <>
-          <div className="flex items-center gap-2 border-b px-2 pb-1.5 text-muted-foreground text-xs">
-            <span className="flex-1">{rows.length.toLocaleString('en-US')} {rows.length === 1 ? 'project' : 'projects'}, busiest first</span>
-            <button type="button" onClick={all} className="rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Pick all shown</button>
-            {picks.size > 0 && <button type="button" onClick={() => onPicks(new Set())} className="rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Clear</button>}
+          <div className="flex items-center justify-between gap-2 border-b px-2 pb-1 text-muted-foreground text-xs">
+            <label title="Select all shown projects" className="flex cursor-pointer items-center gap-2.5 py-1 hover:text-foreground">
+              <Box label="Select all shown projects" rows={rows} picks={picks} onPicks={onPicks} />
+              {rows.length.toLocaleString('en-US')} {rows.length === 1 ? 'project' : 'projects'}, busiest first
+            </label>
+            {picks.size > 0 && <button type="button" title="Clear all picks, including hidden ones" onClick={() => onPicks(new Set())} className="rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Clear all</button>}
           </div>
           <ul className="py-1 md:min-h-0 md:flex-1 md:overflow-y-auto">{rows.map(row => <ProjectRow key={row.key} project={row} several={sources.length > 1} picks={picks} now={now} onPicks={onPicks} />)}</ul>
         </>}

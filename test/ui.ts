@@ -515,6 +515,29 @@ test('the Import page opens from the memory view and closes on Esc, and the run 
   assert.ok(await stop(page).isVisible(), 'Esc on the Import page stopped the run.');
 });
 
+test('the Import header selects and clears just the shown projects with Space', async () => {
+  const page = await open('priced');
+  await page.getByRole('button', { name: 'Open a profile' }).click();
+  await page.getByRole('button', { name: 'Import history…' }).click();
+  await page.getByRole('navigation', { name: 'Sources' }).getByText('Claude Code', { exact: true }).click();
+  const all = page.getByRole('checkbox', { name: 'Select all shown projects' });
+  const scratch = page.getByRole('checkbox', { name: 'All of ~/tmp/scratch' });
+  const filter = page.getByRole('textbox', { name: 'Filter projects and conversations' });
+  assert.equal(await all.isChecked(), false);
+  await scratch.check();
+  assert.ok(await all.evaluate(box => box.matches(':indeterminate')));
+  await all.press('Space');
+  assert.ok(await all.isChecked());
+  await filter.fill('scratch');
+  await page.getByText('1 project, busiest first').waitFor();
+  await all.press('Space');
+  assert.equal(await scratch.isChecked(), false);
+  assert.equal(await all.evaluate(box => box.matches(':indeterminate')), false);
+  await filter.fill('');
+  assert.ok(await page.getByRole('checkbox', { name: 'All of ~/code/garden-planner' }).isChecked());
+  assert.ok(await all.evaluate(box => box.matches(':indeterminate')));
+});
+
 test('an import runs from the Import page with the chat waiting under it, says when it is done, and a discard, here or anywhere, is not called done', async () => {
   const page = await open('brought'), heading = page.getByRole('heading', { name: 'Import into brought' });
   const pick = async () => {

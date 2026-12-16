@@ -1457,6 +1457,11 @@ async function pictures(browser: Browser, control: Client) {
     await source(into, 'Claude Code');
     await source(into, 'Codex');
     await shot(into, '172-import-projects');
+    const all = into.getByRole('checkbox', { name: 'Select all shown projects' });
+    await all.check();
+    await counted(into);
+    await shot(into, '172a-import-all');
+    await all.uncheck();
     await source(into, 'Claude Code');
     await source(into, 'Codex');
     await pickSome(into);

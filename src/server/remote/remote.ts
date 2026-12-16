@@ -94,7 +94,7 @@ export class Remote {
     this.closing.signal.addEventListener('abort', stop);
     try {
       const result = await checkMachine(machine, ssh, terminal, this.closing.signal, plan, this.options.transport?.launch);
-      if (active && result.status === 'ready') for (const catalog of this.catalogs.values()) catalog.online(ssh, true);
+      if (active && result.status === 'ready') for (const catalog of this.catalogs.values()) catalog.checked(ssh);
       return result;
     } finally {
       this.checking.delete(id);
@@ -175,8 +175,15 @@ class Catalog {
     const link = this.link(machine);
     if (kind === 'connect') link?.request(); else link?.busy(kind === 'busy', useMemory);
   }
-  online(ssh: Transport, checked = false) {
-    for (const link of this.links.values()) if (link.destination.ssh === ssh) link.online(checked);
+  online(ssh: Transport) {
+    for (const link of this.links.values()) if (link.destination.ssh === ssh) link.online();
+  }
+  checked(ssh: Transport) {
+    const destination = this.destinations.find(d => d.ssh === ssh);
+    if (!destination) return;
+    this.links.get(destination.machine.id)?.clearCooldown();
+    // Home asks only once for an overnight drain. Let it decide whether the work still needs a link.
+    if (this.socket && !this.socket.connecting) this.send();
   }
   close() {
     clearTimeout(this.retry);
@@ -217,9 +224,10 @@ class Link {
     else { this.release?.(); this.release = undefined; }
   }
   request() { this.wanted = true; this.online(); }
-  online(checked = false) {
-    // An explicit successful check lifts the cooldown after a rejected login or failed setup.
-    if (checked) { clearTimeout(this.retry); this.retry = undefined; this.failure = undefined; this.delay = 1000; }
+  clearCooldown() {
+    clearTimeout(this.retry); this.retry = undefined; this.failure = undefined; this.delay = 1000;
+  }
+  online() {
     const { ssh } = this.destination;
     if (!this.wanted || this.opening || this.socket || this.retry || (ssh.status.status === 'offline' && ssh.status.retry)) return;
     this.opening = true;

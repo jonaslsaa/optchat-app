@@ -44,7 +44,7 @@ The panel lists Home’s run records and sends all controls through Home. Only a
 
 ## Checking a machine
 
-`checkMachine({ id })` tries the saved SSH destination, even after an earlier login failure. It uses the existing transport where possible. It works before any profile has access; in that case the temporary connection closes after the check. It never starts a worker or grants a profile access. The result describes setup, **not** an always-on connection:
+`checkMachine({ id })` tries the saved SSH destination, even after an earlier login failure. It uses the existing transport where possible. It works before any profile has access; in that case the temporary connection closes after the check. Checking grants no profile access. After a successful retry the app announces the catalog again so Home can reconnect for pending work, including an overnight report. The result describes setup, **not** an always-on connection:
 
 - `install`: show `message` and ask for confirmation. Only `installMachine({ id, plan })` may install anything. The server checks the destination and what is still missing again before acting. A new plan needs a new confirmation. Neither check nor install changes a shell profile or uses sudo.
 - `login`: `signInMachine({ id, provider })` opens the same local terminal launcher as setup, running SSH with a TTY and Pi's own `auth login <provider> --no-browser`. Omit `provider` for interactive Pi (`/login`). `command` is the copyable fallback when the app cannot open a terminal. Check again after signing in. The app never opens a credential file, copies credentials between machines or sees the sign-in session.

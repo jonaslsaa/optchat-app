@@ -20,7 +20,7 @@ async function until(check: () => boolean) {
 }
 
 /** A stand-in Home: keep the catalog open, send one message down each new link and collect the worker's answer. */
-async function owner(t: TestContext, home: string, name: string, retry = false, ready = 'busy') {
+async function owner(t: TestContext, home: string, name: string, mode?: 'retry' | 'drain', ready = 'busy') {
   const directory = createProfile(home, name);
   let catalog: Socket | undefined;
   const attempts: number[] = [], machines: string[][] = [], links = new Map<string, Socket>();
@@ -30,12 +30,15 @@ async function owner(t: TestContext, home: string, name: string, retry = false, 
     socket.on('close', () => {
       if (links.get(machine) !== socket) return;
       links.delete(machine);
-      if (retry && !replies.length && catalog?.writable) catalog.write(JSON.stringify({ machine, kind: 'connect' }) + '\n');
+      if (mode === 'retry' && !replies.length && catalog?.writable) catalog.write(JSON.stringify({ machine, kind: 'connect' }) + '\n');
     });
     createInterface({ input: socket }).on('line', line => {
       const frame = JSON.parse(line);
-      if (frame.kind === 'machines') { catalog = socket; machines.push(frame.machines); }
-      else if (frame.kind === 'link') {
+      if (frame.kind === 'machines') {
+        catalog = socket; machines.push(frame.machines);
+        // Home rechecks overnight work on each announcement. No pending RPC is polling for a connection.
+        if (mode === 'drain' && !replies.length && frame.machines.includes('lab')) socket.write('{"kind":"connect","machine":"lab"}\n');
+      } else if (frame.kind === 'link') {
         machine = frame.machine; links.set(machine, socket); attempts.push(Date.now());
         socket.write(JSON.stringify({ text: `from ${name} 🌍` }) + '\n');
       } else {
@@ -109,23 +112,20 @@ for (const failure of ['SSH login', 'worker setup']) test(`failed ${failure} wai
   assert.equal(bridges.length, 2);
 });
 
-test('a successful manual check lifts the SSH cooldown without starting a worker', async t => {
-  const home = temporaryHome(), work = await owner(t, home, 'work');
+test('a successful manual check revives a one-shot overnight drain after SSH login failed', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work', 'drain');
   const { account, remote, lab, bridges, errors } = accountFor(t, home);
   const deny = join(account, 'deny');
   writeFileSync(deny, '');
   remote.configure('home', [{ ...lab, profiles: ['work'] }]);
-  await until(() => !!work.machines.length);
-  work.send('lab');
   await until(() => !!errors.length);
   const failure = await remote.check(lab, false);
   assert.equal(failure.command, 'ssh -- lab');
   unlinkSync(deny);
   const checked = await remote.check(lab, false);
   assert.equal(checked.status, 'ready', checked.message);
-  assert.equal(work.attempts.length, 0);
-  work.send('lab');
   await until(() => !!work.replies.length);
+  assert.deepEqual(work.machines, [['lab'], ['lab']]);
   assert.equal(bridges.length, 3, 'reused the successful check');
 });
 
@@ -157,7 +157,7 @@ test('a stopped Home does not trigger a warning banner', async t => {
 });
 
 test('a worker dropping hello is reported and repeated Home requests wait for a retry', async t => {
-  const home = temporaryHome(), work = await owner(t, home, 'work', true);
+  const home = temporaryHome(), work = await owner(t, home, 'work', 'retry');
   const { account, remote, lab, errors } = accountFor(t, home);
   const marker = join(account, 'refuse');
   writeFileSync(marker, '');
@@ -227,7 +227,7 @@ test('server startup announces to an outside owner, starts only opted-in profile
 });
 
 test('memory follows a ready but idle link; Delete leaves the worker intact and an idle reconnect cannot undo it', async t => {
-  const home = temporaryHome(), work = await owner(t, home, 'work', false, 'idle');
+  const home = temporaryHome(), work = await owner(t, home, 'work', undefined, 'idle');
   const { account, remote, lab, bridges } = accountFor(t, home);
   const target = { id: 'lab', profile: 'work' }, state = () => remote.machineMemory(target).state;
   const workspace = join(account, '.optchat-remote', workspaceKey('home:lab', 'work')), dir = join(workspace, 'replica');
@@ -349,7 +349,7 @@ test('a staging error reaches Home during a large transfer; Delete cancels the r
 });
 
 test('an idle window retries a failed copy on a later Home edit without reconnecting', async t => {
-  const home = temporaryHome(), work = await owner(t, home, 'work', false, 'idle');
+  const home = temporaryHome(), work = await owner(t, home, 'work', undefined, 'idle');
   const { account, remote, lab, bridges } = accountFor(t, home, 15_000);
   const target = { id: 'lab', profile: 'work' };
   const dir = join(account, '.optchat-remote', workspaceKey('home:lab', 'work'), 'replica');

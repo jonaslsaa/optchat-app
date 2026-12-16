@@ -479,6 +479,22 @@ async function pictures(browser: Browser, control: Client) {
     await shot(small, '27-agents-narrow');
   } finally { await working(); }
 
+  // Remote agents remain listed across an SSH drop, and finished chats are available from Home's copy.
+  const lab = createProfile(home, 'remote-agents');
+  seed(lab, TEAM.length, NOW, TEAM);
+  writeRun(lab, { id: 'a41f09c2', machine: 'lab', title: 'Run the shutdown test on Windows', state: 'running', started: NOW - 54_000, sessionFile: undefined });
+  writeRun(lab, { id: 'ce3d516d', machine: 'build-box', title: 'How T3 Code reconnects', task: 'Check how T3 Code catches up after a disconnect.', state: 'completed', started: NOW - 378_000, ended: NOW - 276_000, report: 'The client sends the last sequence number it saw.' }, [
+    { role: 'user', content: 'Task', timestamp: NOW - 378_000 },
+    { role: 'assistant', content: [{ type: 'text', text: 'The client sends the last sequence number it saw.' }], timestamp: NOW - 276_000 },
+  ]);
+  const remote = await open(['remote-agents']);
+  await remote.getByRole('button', { name: 'Agents and GitHub' }).click();
+  await remote.getByRole('complementary').getByText('Offline · Last seen running').waitFor();
+  await shot(remote, '27b-remote-agents');
+  await remote.getByRole('complementary').getByText('How T3 Code reconnects').click();
+  await remote.getByText('Check how T3 Code catches up after a disconnect.').waitFor();
+  await shot(remote, '27c-remote-agent-finished');
+
   const agentUpdates = await open(['updates']);
   await agentUpdates.getByText('Windows took four seconds').waitFor();
   await shot(agentUpdates, '26b-subagent-update');

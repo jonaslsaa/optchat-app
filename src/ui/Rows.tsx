@@ -1,4 +1,4 @@
-import { BotIcon, CheckIcon, ChevronRightIcon, CircleSlashIcon, EyeIcon, GlobeIcon, HistoryIcon, MessagesSquareIcon, SearchIcon, SquarePenIcon, StickyNoteIcon, TerminalIcon, WrenchIcon, XIcon, type LucideIcon } from 'lucide-react';
+import { BotIcon, CheckIcon, ChevronRightIcon, CircleSlashIcon, EyeIcon, GlobeIcon, HistoryIcon, MessagesSquareIcon, SearchIcon, SquarePenIcon, StickyNoteIcon, TerminalIcon, WifiOffIcon, WrenchIcon, XIcon, type LucideIcon } from 'lucide-react';
 import { createContext, memo, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { working as agentWorks } from '../agent.ts';
@@ -163,7 +163,8 @@ export const Took = ({ agent }: { agent: Agent }) => agentWorks(agent) ? <Timer 
 /** The colours an agent's state is said in, and the only ones it has: at work (the dot's blue), done, failed. */
 export const TONES = { working: 'text-info-foreground', done: 'text-success-foreground', failed: 'text-error-foreground' };
 /** How an agent stands: a dot while it works, a mark for how it ended. */
-export function Mark({ agent }: { agent: Pick<Agent, 'state'> }) {
+export function Mark({ agent }: { agent: Pick<Agent, 'state' | 'offline'> }) {
+  if (agentWorks(agent) && agent.offline) return <WifiOffIcon aria-label="Offline" className="size-3.5 shrink-0 text-muted-foreground" />;
   if (agentWorks(agent)) return <StatusDot tone="working" pulse={agent.state !== 'paused'} />;
   const Icon = agent.state === 'completed' ? CheckIcon : agent.state === 'failed' ? XIcon : CircleSlashIcon, { tone } = stood(agent);
   return <Icon role="img" aria-label={agent.state} className={cn('size-3.5 shrink-0 text-muted-foreground/70', tone && TONES[tone])} />;

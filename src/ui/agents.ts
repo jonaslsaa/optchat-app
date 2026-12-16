@@ -38,7 +38,8 @@ export function listed(agents: readonly Agent[]): { agent: Agent; depth: number 
 }
 /** What an agent is doing now, or how it ended, in a line: the tool call it waits on, in the words of the chat's tool rows, or
  * what its state means, or the first line of what it reported. */
-export function doing({ state, doing: [call, ...more], headline: said }: Agent): string {
+export function doing({ state, machine, offline, doing: [call, ...more], headline: said }: Agent): string {
+  if (offline && working({ state })) return `Offline · Last seen ${state}`;
   // A report is Markdown, and a line of the list is not: its marks are left out.
   const headline = said?.replace(/^#+ |\*\*|`/g, '');
   if (working({ state }) && call) {
@@ -46,7 +47,7 @@ export function doing({ state, doing: [call, ...more], headline: said }: Agent):
     return `${[verb, subject].filter(Boolean).join(' ')}${more.length ? ` and ${more.length} more` : ''}`;
   }
   switch (state) {
-    case 'running': return 'Thinking';
+    case 'running': return machine ? 'Working' : 'Thinking';
     case 'waiting': return 'Waiting for its agents';
     case 'paused': return 'Paused';
     case 'stopping': return 'Stopping';

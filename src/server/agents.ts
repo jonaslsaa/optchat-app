@@ -1,14 +1,16 @@
-import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
-import { isMime, type Mime } from 'pi-optchat/core';
+import { duplexPair } from 'node:stream';
+import { json } from 'node:stream/consumers';
+import { isMime } from 'pi-optchat/core';
 import { attachAgent, placement, profileOwner, readRuns, resumeCutOff, type AttachedAgent, type RunInfo } from 'pi-optchat/files';
 import { working } from '../agent.ts';
 import type { Agent, Params, Result } from '../protocol.ts';
+import { agentRun, AgentSessions, isObject, type Message } from './agent-session.ts';
+import { workspaceKey } from './remote/machines.ts';
+import type { Remote } from './remote/remote.ts';
 import { hungUp, profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT } from './setup.ts';
 
-type Message = Record<string, unknown>;
-const SHOWN = 30, KEPT = 20;
-const isObject = (value: unknown): value is Message => typeof value === 'object' && value !== null;
+const SHOWN = 30;
 /** Only work in the local owner depends on it keeping the profile open. A machine's last reported state stands without it. */
 const workingHere = (run: RunInfo) => placement(run) === 'here' && working(run);
 /** A connected window whose handoff the main chat has not had yet (pi-optchat's `isHandingOff`): its conversation ended
@@ -33,75 +35,35 @@ function pending(messages: Message[]): Agent['doing'] {
     ? [{ name: String(block.name), args: isObject(block.arguments) ? block.arguments : {} }] : []);
 }
 
-/** Index just the pictures in tool results. A chat sent to the page (and kept here) never carries their base64. */
-function session(file: string, { id, task }: RunInfo) {
-  const bytes = readFileSync(file), messages: Message[] = [], images: { start: number; length: number; type: Mime }[] = [];
-  for (let start = 0, end; start < bytes.length; start = end + 1) {
-    end = bytes.indexOf('\n', start);
-    if (end < 0) end = bytes.length;
-    let entry: unknown;
-    try { entry = JSON.parse(bytes.toString('utf8', start, end)); } catch { continue; } // Pi may still be writing this line.
-    if (!isObject(entry) || entry.type !== 'message' || !isObject(entry.message) || entry.message.role === 'system') continue;
-    const message = entry.message;
-    let cursor = start;
-    if (!messages.length && message.role === 'user') message.content = task;
-    else if (Array.isArray(message.content)) message.content = message.content.map(part => {
-      if (!isObject(part) || part.type !== 'image') return part;
-      const { data, mimeType } = part;
-      if (message.role !== 'toolResult' || typeof data !== 'string' || !data || typeof mimeType !== 'string' || !isMime(mimeType)) return { type: 'image' };
-      // Pi writes JSON.stringify: base64 is verbatim, so even a result with several pictures needs one read per picture.
-      const offset = bytes.subarray(cursor, end).indexOf(data);
-      if (offset < 0) return { type: 'image' };
-      const ref = `${id}/${images.length}`;
-      cursor += offset;
-      images.push({ start: cursor, length: data.length, type: mimeType });
-      cursor += data.length;
-      return { type: 'image', ref };
-    });
-    messages.push(message);
-  }
-  return { file, messages, images };
-}
-
-/** A profile's subagents, as pi-optchat keeps them on disk: a record of each (`readRuns`), and each one's chat in a Pi session
- * file, which Pi appends to as every message ends. Nothing is asked of a Pi and nothing is written, so an agent can be followed
- * from here while it works: by message, not by word. */
+/** Use Home's projection for the list and actions. An open chat reads the machine's session until Pi has pulled
+ * the finished transcript home. Resuming clears that pointer; the previous finish is not the new live chat. */
 export class Agents {
-  /** Session files as last read, the latest few: one is read again only when it has grown. */
-  private readonly read = new Map<string, ReturnType<typeof session> & { print: string }>();
+  private readonly sessions = new AgentSessions();
   private readonly home: string;
-  constructor(home: string) { this.home = home; }
-
-  /** An agent's chat: what its session file has of the conversation, with its task alone as the first message (it was sent
-   * under a view of the profile's memory, which is the main chat's and long) and images named but not carried. */
-  private chat(profile: string, run: RunInfo) {
-    const file = run.sessionFile, key = `${profile}/${run.id}`;
-    if (!file) return;
-    // A session file can go at any moment (a run deleted in a terminal): then there is no chat, as when it never was.
-    try {
-      const { size, mtimeMs } = statSync(file), read = this.read.get(key), print = `${size}|${mtimeMs}`;
-      if (read?.file === file && read.print === print) return read;
-      const chat = { ...session(file, run), print };
-      this.read.delete(key);
-      this.read.set(key, chat);
-      for (const oldest of this.read.keys()) { if (this.read.size <= KEPT) break; this.read.delete(oldest); }
-      return chat;
-    } catch { return; }
+  private readonly remote?: Remote;
+  private readonly start?: (profile: string) => Promise<void>;
+  constructor(home: string, panel?: { remote: Remote; start: (profile: string) => Promise<void> }) {
+    this.home = home; this.remote = panel?.remote; this.start = panel?.start;
   }
-  /** A picture from a tool call the page opened. Pi appends, so its bytes stay put even as the agent goes on. */
-  image(profile: string, id: string, index: number) {
-    let chat = this.read.get(`${profile}/${id}`);
-    if (!chat) {
-      const run = this.runs(profile).find(run => run.id === id);
-      if (run) chat = this.chat(profile, run);
-    }
-    const image = chat?.images[index];
-    if (!chat || !image) return;
-    const bytes = Buffer.allocUnsafe(image.length), fd = openSync(chat.file, 'r');
+
+  /** A read can wake a sleeping transport but never defeats its backoff or retries an SSH login failure. */
+  private async readAgent(profile: string, machine: string, request: { id: string } & ({ after: number } | { index: number })) {
+    const destination = this.remote?.destination(profile, machine);
+    if (!destination || destination.ssh.status.status === 'offline') return;
+    const link = await destination.ssh.connect(), release = link.hold();
+    const [stream, reader] = duplexPair();
     try {
-      if (readSync(fd, bytes, 0, image.length, image.start) !== image.length) return;
-      return { type: image.type, data: Buffer.from(bytes.toString('ascii'), 'base64') };
-    } finally { closeSync(fd); }
+      link.open(stream, { kind: 'agent', key: workspaceKey(destination.identity, profile), ...request });
+      return await json(reader);
+    } finally { reader.destroy(); stream.destroy(); release(); }
+  }
+
+  async image(profile: string, id: string, index: number) {
+    const run = agentRun(profileDirectory(this.home, profile), id);
+    if (!run) return;
+    const image = run.machine && !run.sessionFile
+      ? await this.readAgent(profile, run.machine, { id, index }) : this.sessions.image(run, index);
+    if (isObject(image) && typeof image.data === 'string' && typeof image.type === 'string' && isMime(image.type)) return { type: image.type, data: Buffer.from(image.data, 'base64') };
   }
   /** The profile's agents: connected windows are runs to pi-optchat too, and are windows here. */
   private runs(profile: string) { return readRuns(profileDirectory(this.home, profile)).filter(run => !run.connected); }
@@ -129,8 +91,8 @@ export class Agents {
     const agents = runs.map((run): Agent => {
       const { id, title, task, model, machine, started, ended, parentId, report } = run, state = !owned && workingHere(run) ? 'interrupted' : run.state;
       const headline = report?.split('\n').find(line => line.trim())?.trim().slice(0, 200);
-      return { id, ...title && { title }, task, model, ...machine && { machine }, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
-        doing: working({ state }) ? pending(this.chat(profile, run)?.messages ?? []) : [], ...headline && { headline } };
+      return { id, ...title && { title }, task, model, ...machine && { machine, offline: this.remote?.offline(profile, machine) ?? true }, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
+        doing: working({ state }) ? pending(this.sessions.chat(run)?.messages ?? []) : [], ...headline && { headline } };
     });
     const ended = agents.filter(agent => !working(agent));
     const handoffs = owned ? handing.map(({ id, task }) => ({ id, task })) : [];
@@ -145,12 +107,19 @@ export class Agents {
       return wanted.has(id) && called ? [{ id, title: called }] : [];
     });
   }
-  one({ profile, id, after = 0 }: Params<'agent'>): Result<'agent'> {
+  async one({ profile, id, after = 0 }: Params<'agent'>): Promise<Result<'agent'>> {
     // A report in the chat outlives its agent's record, and a click on it asks for that agent: it has no chat, which is no error.
-    const run = this.runs(profile).find(run => run.id === id), messages = run ? this.chat(profile, run)?.messages ?? [] : [];
+    const run = agentRun(profileDirectory(this.home, profile), id);
+    if (!run) return { total: 0, messages: [] };
+    const page = run.machine && !run.sessionFile
+      ? await this.readAgent(profile, run.machine, { id, after }).catch(() => undefined)
+      : this.sessions.page(run, after);
     // What you told it and it has not read: pi-optchat keeps that in the record, and the chat has it once it is read.
-    const queued = run?.guidance.flatMap(({ state, from, text }) => state === 'queued' && from === 'user' ? [text] : []) ?? [];
-    return { total: messages.length, messages: messages.slice(after), ...run?.report !== undefined && { report: run.report }, ...run?.ended !== undefined && { ended: run.ended }, ...queued.length && { queued } };
+    const queued = run.guidance.flatMap(({ state, from, text }) => state === 'queued' && from === 'user' ? [text] : []);
+    // If SSH is down, Home can still deliver the report. Preserve the reader’s existing cursor.
+    const chat = isObject(page) && typeof page.total === 'number' && Array.isArray(page.messages)
+      ? { total: page.total, messages: page.messages } : { total: after, messages: [] };
+    return { ...chat, ...run.report !== undefined && { report: run.report }, ...run.ended !== undefined && { ended: run.ended }, ...queued.length && { queued } };
   }
 
   /** The main chat's own agents that their Pi's close or crash cut off: pi-optchat marks them `cutOff`, but only once the
@@ -167,17 +136,27 @@ export class Agents {
 
   /** One of the profile's agents, in the Pi that has the profile open: only that Pi reaches its agents, and pi-optchat's
    * `attachAgent` asks it. The app's own Pi or one in a terminal alike, and nothing is kept open: an agent is read from its files. */
-  private async reach<T>({ profile, id }: Params<'stopAgent'>, act: (agent: AttachedAgent) => Promise<T>) {
+  private async reach<T>(request: Params<'stopAgent'> | Params<'tellAgent'>, act: (agent: AttachedAgent, run?: RunInfo) => Promise<T>) {
+    const { profile, id } = request;
+    // A message can resume an agent; read its state after Home starts and recovers its runs.
+    const telling = 'text' in request;
+    if (telling) await this.start?.(profile);
+    const run = agentRun(profileDirectory(this.home, profile), id);
+    if (run?.machine) this.remote?.destination(profile, run.machine);
+    // A remote agent can still be at work after the local Pi closes. Local interrupt and stop start nothing.
+    if (run?.machine && !telling) await this.start?.(profile);
     const agent = await attachAgent(profileDirectory(this.home, profile), id, () => {});
-    try { return await act(agent); } finally { agent.close(); }
+    try { return await act(agent, run); } finally { agent.close(); }
   }
   /** Your message to an agent. One at work is told (`say`), which pi-optchat does not wake an ended one with; an ended one is
    * resumed with it (`resume`), which pi-optchat refuses for one at work. Which it is, is read from pi-optchat's record of the
    * agent as it is now. Should the agent end or go on in the moment between, pi-optchat refuses and says so. */
-  async tell({ text, ...agent }: Params<'tellAgent'>): Promise<Result<'tellAgent'>> {
-    const run = this.runs(agent.profile).find(run => run.id === agent.id), resumed = run !== undefined && !working(run);
-    await this.reach(agent, reached => resumed ? reached.resume(text) : reached.say(text));
-    return { resumed };
+  async tell(agent: Params<'tellAgent'>): Promise<Result<'tellAgent'>> {
+    return this.reach(agent, async (reached, run) => {
+      const resumed = run !== undefined && !working(run);
+      if (resumed) await reached.resume(agent.text); else await reached.say(agent.text);
+      return { resumed };
+    });
   }
   async interrupt(agent: Params<'interruptAgent'>): Promise<Result<'interruptAgent'>> { await this.reach(agent, reached => reached.interrupt()); return {}; }
   async stop(agent: Params<'stopAgent'>): Promise<Result<'stopAgent'>> { await this.reach(agent, reached => reached.stop()); return {}; }

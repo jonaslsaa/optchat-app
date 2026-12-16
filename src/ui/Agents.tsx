@@ -1,4 +1,4 @@
-import { ArrowLeftIcon } from 'lucide-react';
+import { ArrowLeftIcon, ServerIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { working } from '../agent.ts';
 import type { Agent } from '../protocol.ts';
@@ -15,6 +15,10 @@ import { Button, cn, More, Section, StatusDot } from './ui.tsx';
 
 /** `SHOWN` is how many agents that ended are listed until more are asked for: few, because the GitHub list is under them. */
 const NOTHING = idle(), SHOWN = 8, EVERY = 2000;
+function Machine({ agent }: { agent: Agent }) {
+  if (!agent.machine) return null;
+  return <span title={`On ${agent.machine}`} className="flex max-w-1/3 items-center gap-1 text-2xs text-muted-foreground"><ServerIcon className="size-3 shrink-0" /><span className="truncate">{agent.machine}</span></span>;
+}
 /** An agent in the list: what it is called, how long it has worked, and under that what it is doing now or how it ended.
  * `back`: its chat was open until now, so the focus comes back to it. */
 function Row({ profile, agent, depth, back, onOpen }: { profile: string; agent: Agent; depth: number; back: boolean; onOpen: () => void }) {
@@ -26,6 +30,7 @@ function Row({ profile, agent, depth, back, onOpen }: { profile: string; agent: 
         <span className="flex min-w-0 items-center gap-2">
           <Mark agent={agent} />
           <span className="min-w-0 flex-1 truncate font-medium text-sm">{named(agent)}</span>
+          <Machine agent={agent} />
           <span className="shrink-0 text-2xs text-muted-foreground tabular-nums"><Took agent={agent} /></span>
         </span>
         <span className={cn('truncate ps-5.5 text-muted-foreground text-xs', agent.state === 'failed' && 'text-destructive-foreground')}>{doing(agent)}</span>
@@ -42,6 +47,7 @@ export function AgentHead({ state, profile, under, id, onAgent }: { state: State
     <>
       <Button autoFocus variant="ghost-muted" size="icon-sm" aria-label="Back to the lists" title="Back (Esc)" onClick={() => onAgent()}><ArrowLeftIcon /></Button>
       <h2 title={id} className="min-w-0 flex-1 truncate font-medium text-sm">{agent ? named(agent) : state.refs[profile]?.runs[id] ?? `Agent ${id}`}</h2>
+      {agent && <Machine agent={agent} />}
     </>
   );
 }
@@ -91,7 +97,7 @@ function Control({ profile, agent, owner, onDone }: { profile: string; agent: Ag
       )}
       <div className="flex min-h-6 min-w-0 items-center gap-1 ps-1 text-muted-foreground text-xs">
         {/* How long it has worked is said in its chat while it works, and here once it has ended. */}
-        <p className="min-w-0 flex-1 truncate tabular-nums"><span className={tone && TONES[tone]}>{word}</span>{!working(agent) && <> · <Took agent={agent} /></>} · {agent.model.split('/').at(-1)}</p>
+        <p className="min-w-0 flex-1 truncate tabular-nums">{agent.offline && working(agent) ? 'Offline' : <span className={tone && TONES[tone]}>{word}</span>}{!working(agent) && <> · <Took agent={agent} /></>} · {agent.model.split('/').at(-1)}</p>
         {can.interrupt && <Button variant="ghost-muted" size="xs" disabled={asking} title="Cut what it is doing now: it goes on with your messages, or waits for one (Esc)" onClick={interrupt}>Interrupt</Button>}
         {can.stop && <Button variant="ghost-muted" size="xs" disabled={asking} title="End it, and the agents it started. A message starts it again" onClick={() => void ask('stopAgent', { profile, id: agent.id })}>Stop</Button>}
       </div>
@@ -115,7 +121,7 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   // Again once the server is back, too: what was asked while it was away got no answer.
   useEffect(() => { if (state.connection === 'open') void read(); }, [profile, under, id, limit, pulse, state.connection]);
   useEffect(() => { if (!active) return; const timer = setInterval(read, EVERY); return () => clearInterval(timer); }, [active, profile, under, id, limit]);
-  const running = agents.filter(working).length;
+  const running = agents.filter(agent => working(agent) && !agent.offline).length;
   // What the agent that started one is called: another in the list, or the window's own agent, which only resumes its agents.
   const owner = ({ parent }: Agent) => { const started = agents.find(other => other.id === parent); return started ? `"${named(started)}"` : parent !== undefined && parent === under ? 'This window\'s agent' : undefined; };
   // The agent whose chat was open until now, for the focus on the way back: once, as the list is drawn again.
@@ -130,8 +136,8 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   const queue = chat?.queued?.length ? <Queued messages={chat.queued} /> : null;
   return (
     <>
-      {items.length > 0 || queue ? <Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && agent.state !== 'paused'} profile={profile} onAgent={onAgent} footer={queue} />
-        : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
+      {items.length > 0 || queue ? <Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && !agent.offline && agent.state !== 'paused'} profile={profile} onAgent={onAgent} footer={queue} />
+        : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent?.offline && working(agent) ? `The chat will update when ${agent.machine} reconnects.` : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
       {agent ? <Control key={`control:${id}`} profile={profile} agent={agent} owner={owner(agent)} onDone={read} />
         : <p className="shrink-0 truncate border-border/70 border-t px-4 py-2.5 text-center text-muted-foreground text-xs">{under === undefined ? 'An agent of the main chat' : 'An agent of this window'}</p>}
     </>
@@ -155,13 +161,14 @@ export function useAgents(profile: string, { under, closed, pulse, busy, connect
 export function AtWork({ agents, under, onOpen }: { agents: readonly Agent[]; under?: string; onOpen: () => void }) {
   const shown = ownAtWork(agents, under);
   if (!shown.length) return null;
+  const offline = shown.every(agent => agent.offline);
   return (
     <div data-no-find className="shrink-0 px-3 sm:px-12">
       <button type="button" title="Open the agents" onClick={onOpen}
         className="enter mx-auto flex h-6 w-full min-w-0 max-w-(--chat-content-max-width) cursor-pointer items-center gap-2 rounded-md px-2 text-left text-muted-foreground text-xs outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70">
-        <StatusDot tone="working" pulse={shown.some(agent => agent.state !== 'paused')} />
+        {offline ? <Mark agent={shown[0]} /> : <StatusDot tone="working" pulse={shown.some(agent => !agent.offline && agent.state !== 'paused')} />}
         <span className="min-w-0 flex-1 truncate tabular-nums">
-          <span className="text-secondary-label">{shown.length === 1 ? '1 agent working' : `${shown.length} agents working`}</span>
+          <span className="text-secondary-label">{shown.length === 1 ? '1 agent' : `${shown.length} agents`} {offline ? 'offline' : 'working'}</span>
           {shown.map(agent => <span key={agent.id}> · {named(agent)} <Took agent={agent} /></span>)}
         </span>
       </button>

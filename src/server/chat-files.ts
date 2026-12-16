@@ -5,11 +5,12 @@ import { inside, picture } from './files.ts';
 import { mentions } from './mentions.ts';
 import { profileDirectory } from './profiles.ts';
 import { remoteFiles } from './remote/files.ts';
+import type { Machines } from './remote/machines.ts';
 import type { Remote } from './remote/remote.ts';
 
 /** File names are meaningful only on the machine that produced them. A report or an agent panel can be
  * shown in a different machine's window. Resolve its run even if it's too old to appear in the sidebar. */
-export function chatFiles(home: string, windows: () => WindowState[], remote: Remote) {
+export function chatFiles(home: string, windows: () => WindowState[], remote: Remote, machines: Pick<Machines, 'localOnly'>) {
   function origin(id: string, run?: string) {
     const window = windows().find(window => window.id === id);
     if (!window) throw new Error(`No window ${id}.`);
@@ -21,7 +22,10 @@ export function chatFiles(home: string, windows: () => WindowState[], remote: Re
         if (machine) return { ...window, machine };
         // Keep editor links confined to the local window's folder. A run may choose a different cwd.
         if (window.machine) return;
-      } catch { return; } // A report can outlive its run. Don't guess where it came from.
+      } catch {
+        // A report can outlive its run. Preserve local links only when it couldn't have come from SSH.
+        if (window.machine || !machines.localOnly) return;
+      }
     }
     if (!outside) return window;
     if (outside !== 'unknown' && outside.host === hostname()) return { ...window, cwd: outside.cwd };

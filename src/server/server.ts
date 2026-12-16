@@ -114,7 +114,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   // pi-optchat may have changed (an install here, the setup's "Check again" after a pull in a checkout).
   const { current, working, keepAwake } = localWork(windows, agents, imports);
   const everywhere = () => Promise.all(windows.list().windows.filter(window => window.role === 'main').map(({ profile }) => current(profile).catch(() => {})));
-  const files = chatFiles(home, () => windows.list().windows, remote);
+  const files = chatFiles(home, () => windows.list().windows, remote, machines);
   // A file opens in the editor in the settings, or the one `preferred` finds: only ever one of `EDITORS`, given the path whole.
   const open = (file: string, line?: number) => {
     if (!launcher) throw new Error('This server opens no editor.');

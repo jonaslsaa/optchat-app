@@ -40,6 +40,8 @@ export class Machines {
     writeFileSync(written, `${JSON.stringify(homes, null, 2)}\n`, { mode: 0o600 });
     renameSync(written, this.file);
   }
+  // The home ID survives removal of the last machine. An empty list alone cannot prove all past runs were local.
+  get localOnly() { return !this.read()[this.home]; }
   get homeId() {
     const homes = this.read();
     if (!homes[this.home]) {

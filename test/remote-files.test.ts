@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { WindowState } from '../src/protocol.ts';
 import { chatFiles } from '../src/server/chat-files.ts';
+import { Machines } from '../src/server/remote/machines.ts';
 import { Remote } from '../src/server/remote/remote.ts';
 import { shown } from '../src/ui/safe.ts';
 import { createProfile, temporaryHome, writeRun } from './support.ts';
@@ -43,7 +44,11 @@ test('a remote window and its report at Home use the other machine’s files, ev
   remote.configure('home', [{ id: machine, host: 'test', profiles: [profile], cwd: '~/project' }]);
   const main: WindowState = { profile, cwd, id: 'work/main', role: 'main', status: 'idle', seq: 0 };
   const window = 'work/w-1';
-  const files = chatFiles(home, () => [main, { ...main, role: 'connected', machine, id: window }], remote);
+  const machines = new Machines(join(home, 'app'), home, () => {});
+  const legacy = chatFiles(home, () => [main], remote, machines);
+  assert.equal(legacy.local({ window: main.id, path: 'local.ts', run: 'deleted' }), join(cwd, 'local.ts'));
+  machines.add({ id: machine, host: 'test', profiles: [profile] });
+  const files = chatFiles(home, () => [main, { ...main, role: 'connected', machine, id: window }], remote, machines);
   assert.throws(() => files.folders({ machine, profile: 'other' }), /not enabled/);
   assert.equal(launches, 0);
   assert.deepEqual(await files.folders({ profile, machine }), { cwd: project, parent: there, folders: ['one', 'two words'] });
@@ -60,7 +65,8 @@ test('a remote window and its report at Home use the other machine’s files, ev
   assert.deepEqual(await image(main.id), local);
   assert.deepEqual(await image(window), foreign);
   assert.deepEqual(await image(main.id, 'ab12'), foreign);
-  assert.equal(await image(main.id, 'deleted'), undefined);
+  machines.remove({ id: machine });
+  assert.equal(await image(main.id, 'deleted'), undefined); // Ambiguous even after removal.
   assert.equal(await image(window, undefined, 'missing.png'), undefined);
   assert.equal(launches, 1);
   remote.configure('home', []);

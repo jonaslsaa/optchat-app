@@ -5,6 +5,15 @@ import type { Found, Params, Result } from '../protocol.ts';
 import type { ImportHistory } from './import-history.ts';
 import { profileDirectory } from './profiles.ts';
 
+/** A conversation warning names the title and line instead of the session file. Only local paths use Home's `~`. */
+export function importWarnings(warnings: string[], conversations: Conversation[], shown?: (path: string) => string) {
+  return warnings.map(warning => {
+    const of = conversations.find(c => warning.startsWith(c.file));
+    if (of) return `“${of.title}”${warning.slice(of.file.length).replace(/^:(\d+):/, ', line $1:')}`;
+    return shown ? warning.split(' ').map(shown).join(' ') : warning;
+  });
+}
+
 /** Importing another tool's history into a profile, as pi-optchat does it (`pi-optchat/files`): the scan and the preview here,
  * from files and with no model; the import itself in the Pi that has the profile open, which pi-optchat's `startImport` asks
  * through the profile's socket. The page names conversations by their source and id in the scan, so no file it names is read. */
@@ -51,18 +60,10 @@ export class Imports {
     const home = this.homes.find(home => path === home || path.startsWith(home + sep));
     return home ? `~${path.slice(home.length)}` : path;
   }
-  /** pi-optchat's warnings name the files it read: the page is told which conversation it was, and of any other file only where
-   * it is under your home. */
-  private told(warnings: string[], conversations: Conversation[]) {
-    return warnings.map(warning => {
-      const of = conversations.find(c => warning.startsWith(c.file));
-      return of ? `“${of.title}”${warning.slice(of.file.length).replace(/^:(\d+):/, ', line $1:')}` : warning.split(' ').map(word => this.shown(word)).join(' ');
-    });
-  }
   async found({ source, fresh }: Params<'importScan'>): Promise<Result<'importScan'>> {
     const { conversations, warnings, note } = await this.scan(source, fresh);
     const found = conversations.map(({ id, title, project, date, size }): Found => ({ id, title, project: this.shown(project), date, size }));
-    return { found, warnings: this.told(warnings, conversations), ...note && { note } };
+    return { found, warnings: importWarnings(warnings, conversations, path => this.shown(path)), ...note && { note } };
   }
   /** A ChatGPT export, a piece at a time. It is kept where the app keeps its own files, under one name, and the scan of the one
    * before it is forgotten. */
@@ -115,8 +116,10 @@ export class Imports {
       cut.signal.throwIfAborted();
       const remote = picked.filter(p => p.machine);
       const parsed = remote.length ? await this.remote().prepare(profile, remote, cut.signal) : undefined;
-      const preview = await previewImport(directory, conversations, cut.signal, parsed);
-      return { ...preview, warnings: this.told(preview.warnings, conversations) };
+      // The remote warnings already name their account and conversation. Never rewrite them as local paths.
+      const preview = await previewImport(directory, conversations, cut.signal, parsed && { ...parsed, warnings: [] });
+      const warnings = importWarnings(preview.warnings, conversations, path => this.shown(path));
+      return { ...preview, warnings: parsed ? warnings.concat(parsed.warnings) : warnings };
     } catch (error) {
       if (!cut.signal.aborted) this.history?.discard(profile);
       throw error;

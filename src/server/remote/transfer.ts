@@ -45,6 +45,7 @@ export class Transfer {
   async bytes() { return this.read((await this.read(4)).readUInt32BE()); }
   async receive<T>() {
     const frame: T & { error?: string } = JSON.parse((await this.bytes()).toString());
+    if (!frame || typeof frame !== 'object' || Array.isArray(frame)) throw new Error('Invalid transfer record');
     if (frame.error) throw new Error(frame.error);
     return frame;
   }

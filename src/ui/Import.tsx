@@ -40,6 +40,7 @@ function Origin({ state, selected, machines, choose }: { state: State; selected:
         {state.machines?.map(m => <option key={m.id} value={m.id}>{m.name ? `${m.name} · ${m.id}` : m.id}</option>)}
       </select>
     </label>
+    <p className="px-1.5 text-muted-foreground text-xs max-md:hidden">You pick what to import. Large imports keep the compactor busy.</p>
     {machines.map(m => {
       const scan = state.history?.[m.id], name = m.name ?? m.id;
       return scan?.scans ? null : scan?.error ? <div key={m.id} role="status" className="rounded-lg bg-warning-surface px-2.5 py-2 text-xs text-warning-foreground">
@@ -65,17 +66,18 @@ function Sources({ state, scans, machines, local, sources, onSources }: { state:
   const unavailable = !local && machines.some(m => state.history?.[m.id]?.error);
   const row = (source: Source) => {
     const { scan, found, status, projects } = standing(scans, source, !!machines.length), n = found.length;
-    const failed = scan && 'error' in scan ? scan.error : undefined, none = scan && !failed && n === 0;
+    const failed = scan && 'error' in scan ? scan.error : undefined, none = unavailable || (scan && !failed && !n);
+    const on = sources.includes(source) && !none && !failed;
     return (
       <li key={source}>
-        <label className={cn('flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 hover:bg-accent has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring', sources.includes(source) && 'bg-accent', none && 'cursor-default opacity-60 hover:bg-transparent')}>
-          <input type="checkbox" className="sr-only" checked={sources.includes(source)} disabled={!n} onChange={() => toggle(source)} />
+        <label className={cn('flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 hover:bg-accent has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring', on && 'bg-accent', none && 'cursor-default opacity-60 hover:bg-transparent')}>
+          <input type="checkbox" className="sr-only" checked={on} disabled={!n} onChange={() => toggle(source)} />
           <Mark provider={PROVIDER[source]} className="mt-0.5 size-4 shrink-0" />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-2 text-sm"><span className="truncate font-medium">{NAMES[source]}</span>{n > 0 && <span className="text-muted-foreground text-xs tabular-nums">{n.toLocaleString('en-US')}</span>}</span>
             <span className="block truncate text-muted-foreground text-xs">{unavailable ? 'Unavailable' : status ?? (source === 'chatgpt' ? unit(source, n) : `${unit(source, n)} · ${projects}`)}</span>
           </span>
-          {sources.includes(source) && <CheckIcon className="mt-0.5 size-3.5 shrink-0" />}
+          {on && <CheckIcon className="mt-0.5 size-3.5 shrink-0" />}
         </label>
         {failed && <p className="px-2.5 pb-1 text-error-foreground text-xs">{failed}</p>}
         {/* What the scan could not read is left out of its count, and said. */}
@@ -414,7 +416,7 @@ export function ImportPage({ state, profile, from = [], onClose, onMemory, onCha
               {state.machines?.length ? <Origin state={state} machines={machines} selected={selected} choose={choose} /> :
               <p className="px-2.5 pb-3 text-muted-foreground text-xs max-md:hidden">{`What other tools kept, found on this ${MACHINE}. Nothing is picked until you pick it, and a big import keeps the compactor busy for a while.`}</p>}
               <div className="flex flex-col gap-5 md:pb-4">
-                <Sources state={state} scans={scans} machines={machines} local={local} sources={active} onSources={setSources} />
+                <Sources state={state} scans={scans} machines={machines} local={local} sources={sources} onSources={setSources} />
                 <ImportModel window={mainOf(profile)} models={models} model={model} compactor={compactor} onPick={pick} />
               </div>
             </div>

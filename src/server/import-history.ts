@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { createWriteStream, mkdirSync, rmSync } from 'node:fs';
+import { createWriteStream, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Conversation, ImportedEntry, ParsedImport } from 'pi-optchat/files';
 import type { Found, Machine, Params, Result } from '../protocol.ts';
+import { importWarnings } from './imports.ts';
 import { readHistory, scanHistory, sources } from './remote/history.ts';
 import { reason } from './pi.ts';
 import type { Remote } from './remote/remote.ts';
@@ -18,15 +19,25 @@ export class ImportHistory {
   private readonly machines: () => Machine[];
   private readonly remote: Remote;
   private readonly app: string;
+  private readonly latest = new Map<string, symbol>();
   private readonly scans = new Map<string, { endpoint: string; index: Map<string, Conversation> }>();
   private readonly snapshots = new Map<string, Snapshot>();
   constructor(app: string, machines: () => Machine[], remote: Remote) {
     this.app = app; this.machines = machines; this.remote = remote;
+    // A crash can leave private preview files behind. They are never reused across server runs.
+    try {
+      for (const file of readdirSync(app)) if (/^import-.+\.jsonl$/.test(file)) {
+        try { rmSync(join(app, file)); } catch { /* best effort */ }
+      }
+    } catch { /* the app folder may not exist yet */ }
   }
   async scan({ machine: id }: Params<'importMachine'>): Promise<Result<'importMachine'>> {
     const machine = this.machines().find(m => m.id === id);
     if (!machine) throw new Error(`No machine named ${id}.`);
+    const token = Symbol(id);
+    this.latest.set(id, token);
     const scan = await this.remote.history(machine, scanHistory), index = new Map<string, Conversation>();
+    if (this.latest.get(id) !== token) throw new Error(`A newer scan of ${id} has started.`);
     const result = {} as Result<'importMachine'>;
     for (const source of sources) {
       const { conversations, warnings } = scan[source];
@@ -34,7 +45,7 @@ export class ImportHistory {
         index.set(`${source}:${key}`, { id: key, source, file, title, date, size, project: `${id}:${project}` });
         return { machine: id, id: key, title, project, date, size };
       });
-      result[source] = { found, warnings: warnings.map(w => `${id}: ${w}`) };
+      result[source] = { found, warnings: importWarnings(warnings, conversations).map(w => `${id}: ${w}`) };
     }
     this.scans.set(id, { endpoint: endpoint(machine), index });
     return result;
@@ -58,12 +69,12 @@ export class ImportHistory {
     const entries: ImportedEntry[] = [], warnings: string[] = [], selected: Conversation[] = [];
     for (const { machine, conversations } of this.groups(picks)) {
       signal.throwIfAborted();
-      const batch = await this.remote.history(machine, ssh => readHistory(ssh, conversations, signal)).catch(error => {
+      const batch = await this.remote.history(machine, ssh => readHistory(ssh, conversations, signal), signal).catch(error => {
         signal.throwIfAborted();
         throw new Error(`${machine.name ?? machine.id}: ${reason(error)}`);
       });
       for (const entry of batch.entries) entries.push(entry);
-      for (const warning of batch.warnings) warnings.push(`${machine.id}: ${warning}`);
+      for (const warning of importWarnings(batch.warnings, conversations)) warnings.push(`${machine.id}: ${warning}`);
       for (const c of conversations) selected.push(c);
     }
     const path = join(this.app, `import-${randomUUID()}.jsonl`);
@@ -72,6 +83,7 @@ export class ImportHistory {
     try {
       await pipeline(lines(), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal });
       signal.throwIfAborted();
+      this.discard(profile);
       this.snapshots.set(profile, { conversations: selected, path });
     } catch (error) { rmSync(path, { force: true }); throw error; }
     return { entries, warnings, conversations: selected.length };

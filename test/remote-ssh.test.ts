@@ -11,6 +11,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { Mux, VERSION } from '../src/server/remote/mux.ts';
 import { trimLog } from '../src/server/remote/helper.ts';
+import { Transfer } from '../src/server/remote/transfer.ts';
 import { Transport } from '../src/server/remote/transport.ts';
 import { profileSocket, wire, type ImportedEntry, type ImportSelection } from 'pi-optchat/files';
 import { ImportHistory } from '../src/server/import-history.ts';
@@ -505,6 +506,80 @@ test('a helper from before Packages keeps its sessions and still answers other r
   await assert.rejects(link.packages(), /older OptChat helper/);
   await assert.rejects(scanHistory(ssh), /older OptChat helper/);
   assert.equal(await link.ping(), 'pong');
+});
+
+test('malformed history records fail before preview, without dropping the SSH link', async t => {
+  const { root, machine } = account(t), ssh = machine();
+  mkdirSync(root);
+  const row = { source: 'claude', id: 'one', file: '/one.jsonl', title: 'One', project: '/app', date: new Date().toISOString(), size: 1 } as const;
+  let record: unknown;
+  const daemon = createServer(socket => {
+    const mux = new Mux(socket, socket, frame => {
+      if (frame.type === 'hello') mux.send({ type: 'welcome', v: VERSION, gen: frame.gen, boot: 'fixture' });
+      if (frame.type === 'req') mux.send({ type: 'res', id: frame.id, value: frame.op === 'ping' ? 'pong' : true });
+      if (frame.type === 'open') {
+        const wire = new Transfer();
+        mux.attach(frame.ch, wire.channel);
+        void wire.send(Buffer.from(JSON.stringify(record)));
+      }
+    }, err => assert.fail(err));
+    socket.on('close', () => mux.close());
+  }).listen(join(root, socketName));
+  t.after(() => { daemon.close(); });
+  await once(daemon, 'listening');
+  record = null;
+  await assert.rejects(scanHistory(ssh), /Invalid transfer record/);
+  record = { ...row, size: -1 };
+  await assert.rejects(scanHistory(ssh), /Invalid remote history conversation/);
+  record = { warnings: 'not a list' };
+  await assert.rejects(scanHistory(ssh), /Invalid remote history warnings/);
+  record = { warnings: [1] };
+  await assert.rejects(readHistory(ssh, [row]), /Invalid remote history warnings/);
+  record = { entry: { kind: 'user', text: 'bad receipt', date: row.date, receipt: 'wrong' } };
+  await assert.rejects(readHistory(ssh, [row]), /Invalid remote history entry/);
+  assert.equal(await (await ssh.connect()).ping(), 'pong');
+});
+
+test('cancel stops a temporary history transport even before the SSH handshake', async t => {
+  const { home, launch, children } = account(t, () => 'read waiting');
+  const remote = new Remote({ home, warn: assert.fail, owned: async () => {}, transport: { launch } });
+  t.after(() => remote.close());
+  const cut = new AbortController();
+  const pending = remote.history({ id: 'lab', host: 'lab', profiles: [] }, ssh => readHistory(ssh, [], cut.signal), cut.signal);
+  await until(() => children.length > 0);
+  cut.abort();
+  await assert.rejects(pending, /SSH disconnected|aborted/);
+  assert.ok(children[0].killed);
+});
+
+test('remote preview warnings name the conversation, cancellation removes private input and a new account needs a rescan', async t => {
+  const { home: accountHome, launch } = account(t), home = temporaryHome(), profile = 'work', app = join(home, 'app');
+  createProfile(home, profile);
+  writeHistories(accountHome, Date.now());
+  mkdirSync(app);
+  const stale = join(app, 'import-stale.jsonl');
+  writeFileSync(stale, 'abandoned preview');
+  const original = { id: 'lab', host: 'lab', profiles: [] }, machines = [original];
+  const remote = new Remote({ home, warn: assert.fail, owned: async () => {}, transport: { launch } });
+  const history = new ImportHistory(app, () => machines, remote);
+  const imports = new Imports({ home, app, history, owned: async () => {} });
+  t.after(() => { imports.close(); remote.close(); });
+  assert.ok(!existsSync(stale));
+  const { claude } = await history.scan({ machine: 'lab' });
+  const picked = claude.found.filter(c => c.project.endsWith('/tmp/scratch')).map(({ id }) => ({ id, source: 'claude' as const, machine: 'lab' }));
+  const preview = () => imports.preview({ profile, picked });
+  const { warnings } = await preview();
+  assert.match(warnings[0], /^lab: “.+”, line \d+: unsupported Claude content block/);
+  const snapshots = () => readdirSync(app).filter(f => /^import-.*\.jsonl$/.test(f));
+  assert.equal(snapshots().length, 1);
+  imports.cancel(profile);
+  assert.deepEqual(snapshots(), []);
+  await preview();
+  for (const change of [{ host: 'another' }, { user: 'other' }, { port: 2222 }]) {
+    machines[0] = { ...original, ...change };
+    await assert.rejects(imports.start({ profile, picked, mode: 'append' }), /Scan again/);
+    await assert.rejects(preview(), /Scan again/);
+  }
 });
 
 test('an SSH history scan and a mixed preview use receipts across machines; start stages exactly that preview without SSH', async t => {

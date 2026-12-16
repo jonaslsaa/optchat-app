@@ -31,6 +31,7 @@ import { app, listOf, machineName, mainOf, profileName, shelved, title, UNTITLED
 import { Timeline } from './Timeline.tsx';
 import { chat, idle, logged, spoken } from './transcript.ts';
 import { Button, Choice, cn, Spinner, useMedia } from './ui.tsx';
+import { WindowPicker } from './WindowPicker.tsx';
 import { UsagePage } from './Usage.tsx';
 import { ImportLine, ImportPage, useImport } from './Import.tsx';
 import { underway, type Source } from './imports.ts';
@@ -188,6 +189,7 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
               <p className="max-w-xl text-balance text-muted-foreground text-sm">
                 {!own ? <>One chat that remembers everything. <button type="button" onClick={onImport} className="rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Import your history</button> from Claude Code, Codex, Pi or ChatGPT.</> : window.completed ? 'The main chat has this conversation. Your next message starts a new one.' : 'Its own conversation, with this profile\'s memory. Complete hands it to the main chat.'}
               </p>
+              {window.unused && !window.completed && !window.offline && <WindowPicker state={state} profile={profile} window={window} onMachines={onMachines} />}
             </div>
           ) : <Timeline ref={timeline} items={items} live={live} running={!window.offline && window.status === 'running'} starting={!window.offline && window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={own ? undefined : windows} handing={handing} onWindow={openWindow} footer={queue} />}
           {!panel && agentsWork && agents && (

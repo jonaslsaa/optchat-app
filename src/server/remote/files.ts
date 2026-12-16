@@ -14,7 +14,7 @@ export type FileChannel = { kind: 'files'; request: Request };
 
 /** Run on the helper. A relative starting folder is relative to the SSH account, not the daemon or the app. */
 const directory = (path = '~') => resolve(homedir(), path === '~' ? '' : path.replace(/^~\//, ''));
-async function folders(path?: string): Promise<Result<'remoteFolders'>> {
+export async function folders(path?: string): Promise<Result<'remoteFolders'>> {
   const cwd = directory(path), parent = dirname(cwd);
   const entries = await readdir(cwd, { withFileTypes: true });
   return { cwd, parent: parent === cwd ? undefined : parent,

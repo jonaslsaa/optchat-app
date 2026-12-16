@@ -109,7 +109,11 @@ export class Windows {
           state.offline = true;
           opened.followUps.pauseForReconnect();
           void this.started(opened).catch(() => { /* The window shows the error. */ });
-        } else opened.pick = state.model;
+        } else {
+          opened.pick = state.model;
+          // An older binding has no unused flag. Without an attachment or agent it never joined a conversation.
+          if (!state.agent) state.unused = true;
+        }
       } catch (error) { console.warn(`Cannot restore ${state.id}: ${reason(error)}`); }
     }
   }
@@ -125,13 +129,22 @@ export class Windows {
     }
     return { active, owners };
   }
-  async open({ profile, role = 'main', cwd, machine }: Params<'open'>, target?: Target): Promise<Result<'open'>> {
+  async open({ profile, role = 'main', cwd, machine, replace }: Params<'open'>, target?: Target): Promise<Result<'open'>> {
+    const previous = replace === undefined ? undefined : this.get(replace);
+    if (previous && (role !== 'connected' || previous.state.profile !== profile || !previous.state.unused || previous.closed
+      || previous.starting || previous.submitting || previous.state.offline || previous.state.completed || busy(previous.state))) throw new Error('Only an unused connected window can change destination.');
     if (machine !== undefined) {
       if (role !== 'connected' || !this.options.remote) throw new Error('Only connected windows can run remotely.');
       const key = `w-${randomUUID()}`;
       target = { key, host: remoteHost(this.options.remote, profile, machine, key, this.options.grace, cwd) };
     }
-    const opened = this.window(profile, role, cwd, target);
+    // Local numbers and remote session keys aren't interchangeable. Validate the destination before
+    // retiring the old binding; slash completion alone may already have started a Pi there.
+    const opened = this.window(profile, role, cwd, target, previous?.state);
+    if (previous) {
+      try { await this.close({ window: previous.state.id }, opened.state.id); }
+      catch (error) { await this.close({ window: opened.state.id }); throw error; }
+    }
     if (isMain(opened)) await this.look(opened);
     return { window: opened.state };
   }
@@ -189,6 +202,7 @@ export class Windows {
     // the time it arrives, and a run that began meanwhile (a subagent's report) cannot make it fail.
     const send = () => {
       const { profile, machine } = opened.state;
+      if (opened.state.unused) { delete opened.state.unused; this.changed(opened); }
       if (machine && !command(text)) this.options.remote?.useMemory(profile, machine);
       return pi.request({ type: 'prompt', message: text, ...images?.length && { images }, streamingBehavior: whenBusy });
     };
@@ -287,7 +301,7 @@ export class Windows {
     await this.handingOff(opened, () => this.running(window).request({ type: 'prompt', message: '/complete' }), undefined);
     return {};
   }
-  async close({ window, forget }: Params<'close'>): Promise<Result<'close'>> {
+  async close({ window, forget }: Params<'close'>, replacement?: string): Promise<Result<'close'>> {
     const opened = this.get(window);
     // Never turn a stale confirmation into a stop if the connection came back.
     if (forget && !(opened.state.machine && (opened.state.offline || opened.state.closeFailed))) throw new Error('Only an offline remote window can be forgotten.');
@@ -314,7 +328,7 @@ export class Windows {
         }
         throw error;
       }
-      if (opened.closed && this.windows.delete(window)) { opened.state.status = 'closed'; this.changed(opened); }
+      if (opened.closed && this.windows.delete(window)) { opened.state.status = 'closed'; this.changed(opened, undefined, replacement); }
     })().finally(() => { opened.closing = undefined; }));
     return {};
   }
@@ -454,7 +468,7 @@ export class Windows {
     try { return await send(); } catch (error) { if (opened.closed) return closed; throw error; } finally { delete opened.state.completing; this.changed(opened); }
   }
   /** The profile's main window, made the first time it is asked for, or a new connected window. */
-  private window(profile: string, role: WindowState['role'] = 'main', cwd?: string, target?: Target) {
+  private window(profile: string, role: WindowState['role'] = 'main', cwd?: string, target?: Target, previous?: WindowState) {
     if (this.closing) throw new Error('The server is closing.');
     profileDirectory(this.options.home, profile);
     const id = role === 'main' ? mainId(profile) : `${profile}/${target?.key ?? ++this.connected}`;
@@ -464,6 +478,9 @@ export class Windows {
     if (opened && opened.host !== host) throw new Error(`Window ${id} belongs to a different host.`);
     if (!opened) {
       opened = this.remember({ id, profile, role, cwd: host.directory(cwd), status: 'stopped', seq: 0, ...target && { machine: host.machine } }, host);
+      if (role === 'connected') opened.state.unused = true;
+      if (previous?.name) opened.state.name = previous.name;
+      if (previous?.model && previous.machine === host.machine) opened.pick = opened.state.model = previous.model;
       this.changed(opened);
     }
     return opened;
@@ -497,9 +514,9 @@ export class Windows {
     if (!pi) throw new Error(`${id} has no Pi running: it starts on its first prompt.`);
     return pi;
   }
-  private changed({ state }: Opened, error?: string) {
+  private changed({ state }: Opened, error?: string, replacement?: string) {
     if (state.machine && this.options.remote) saveWindow(this.directory, state);
-    this.options.push({ push: 'window', window: { ...state }, ...error && { error } });
+    this.options.push({ push: 'window', window: { ...state }, ...replacement && { replacement }, ...error && { error } });
   }
   /** The window's Pi, started first if it has none; a start under way is shared. `wanted`: whether the one that asks still
    * wants the Pi, which a start asks before it spawns one: a connected window that was closed no longer wants the main

@@ -455,6 +455,35 @@ test('an open remote window waits for a fresh Home seed on profile edits, not or
     { messages: ['first', 'delegate', 'continue', 'read instructions', 'read replacement'] });
 });
 
+test('changing an unused destination replaces its binding, not an active conversation', async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work');
+  const { account, remote, lab, bridges } = accountFor(t, home);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const open = async (replace?: string, machine?: string, cwd?: string) =>
+    (await windows.open({ profile: 'work', role: 'connected', replace, machine, cwd })).window;
+  const local = await open();
+  windows.rename({ window: local.id, name: 'Review' });
+  await assert.rejects(open(local.id, 'other'), /not enabled/);
+  const first = await open(local.id, lab.id);
+  assert.equal(bridges.length, 0);
+  assert.equal(first.name, 'Review');
+  const back = await open(first.id, undefined, join(home, 'profiles'));
+  assert.equal(back.cwd, join(home, 'profiles'));
+  assert.deepEqual([...savedWindows(queueDirectory(join(home, 'app'), home))], []);
+  const last = await open(back.id, lab.id, '~');
+  await windows.commands({ window: last.id }); // Looking up a skill is not the first prompt.
+  const changed = await open(last.id, lab.id, '~/project');
+  const window = changed.id;
+  await windows.prompt({ window, text: 'first' });
+  await until(() => changed.status === 'idle');
+  await assert.rejects(open(window), /unused/);
+  assert.deepEqual(windows.list().windows.map(w => w.id), [window]);
+  assert.partialDeepStrictEqual((await windows.command({ window, command: { type: 'get_messages' } })).data,
+    { cwd: join(account, 'project'), messages: ['first'] });
+});
+
 test('remote windows wait for Home, survive bridge and app restarts, retain dialogs and reuse Pi across Complete', async t => {
   const home = temporaryHome(), work = await owner(t, home, 'work');
   const { account, remote, lab, bridges } = accountFor(t, home);

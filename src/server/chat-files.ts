@@ -4,7 +4,7 @@ import type { Params, WindowState } from '../protocol.ts';
 import { inside, picture } from './files.ts';
 import { mentions } from './mentions.ts';
 import { profileDirectory } from './profiles.ts';
-import { remoteFiles } from './remote/files.ts';
+import { folders, remoteFiles } from './remote/files.ts';
 import type { Machines } from './remote/machines.ts';
 import type { Remote } from './remote/remote.ts';
 
@@ -36,6 +36,7 @@ export function chatFiles(home: string, windows: () => WindowState[], remote: Re
       return at && !at.machine ? inside(at.cwd, path) : undefined;
     },
     folders({ profile, machine, cwd }: Params<'remoteFolders'>) {
+      if (machine === undefined) return folders(cwd);
       const target = remote.destination(profile, machine);
       return remoteFiles(target.ssh, { op: 'folders', cwd: cwd ?? target.machine.cwd });
     },

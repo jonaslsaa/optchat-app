@@ -207,6 +207,7 @@ export function Mark({ agent }: { agent: Pick<Agent, 'state' | 'offline'> }) {
 }
 /** The profile's agents as the panel's list has them, for the chat that started them, and the way to open one (`onAgent`). A
  * chat without them (the memory view's) has an empty list. */
+export const ListedWindows = createContext<ReadonlySet<string>>(new Set());
 export const AgentsInChat = createContext<{ agents: readonly Agent[]; onAgent?: (agent: string) => void }>({ agents: [] });
 /** Under a `spawn` call, the agents it started, a line each, as the panel's list has them: how each stands, what it is called,
  * what it is doing now or how it ended, and how long it has worked. Where agents can be opened, a line opens its chat. An agent
@@ -255,13 +256,12 @@ export function Doing({ from, activity, thinking }: { from: string; activity?: s
 /** The agent's reply: its work, folded once it is done, and then its answer. While it works (`working`) the steps stay open, and
  * the chat says under them what it is doing (`Doing`). The chat's `latest` reply always shows what can be done with it; the others on hover.
  * An answer cited whole (`onCite`) is all of it, at the place of its first message. */
-export const ReplyRow = memo(function ReplyRow({ part, working, latest, profile, onCite, onWindow, skipWindows }: { part: Of<'reply'>; working?: Working; latest: boolean; profile: string; onCite?: CiteMessage; onWindow?: (window: string) => void; skipWindows?: string }) {
+export const ReplyRow = memo(function ReplyRow({ part, working, latest, profile, onCite, onWindow }: { part: Of<'reply'>; working?: Working; latest: boolean; profile: string; onCite?: CiteMessage; onWindow?: (window: string) => void }) {
   const [open, setOpen] = useState(false);
   const { steps, answer } = part, tools = steps.filter(step => step.type === 'tool'), failed = tools.filter(step => step.failed).length;
   // Why a reply failed is said outside the fold too, or a failed turn would look like one that answered nothing.
   const faults = part.stopped ? [] : steps.filter(step => step.type === 'fault'), spawned = steps.flatMap(started);
-  const skipped = skipWindows ? new Set(skipWindows.split(' ')) : undefined;
-  const opened = steps.flatMap(step => { const made = openedWindow(step); return made && (made.kind !== 'agent' || !skipped?.has(made.agent)) ? [made] : []; });
+  const opened = tools.map(openedWindow).filter(item => item !== undefined);
   return (
     <div data-gallery="" className="group/reply pb-2">
       {!working && steps.length > 0 && (
@@ -283,7 +283,7 @@ export const ReplyRow = memo(function ReplyRow({ part, working, latest, profile,
         </div>
       )}
       {opened.length > 0 && (
-        <div className="mt-2 mb-1.5 flex flex-col gap-1.5">
+        <div className="mt-2 mb-1.5 flex flex-col gap-1.5 empty:hidden">
           {opened.map(item => <OpenedWindowCard key={item.kind === 'agent' ? `agent:${item.agent}` : `empty:${item.id}`} item={item} profile={profile} onWindow={onWindow} />)}
         </div>
       )}
@@ -310,8 +310,7 @@ const CARD_ARROW = 'size-3.5 shrink-0 text-muted-foreground transition-transform
 
 /** Card shown in the originating chat right after a successful `open_window` tool call (without expanding the tool call).
  * Reads only its own window from the store so unrelated replies in history never rerender on window updates.
- * Prompted windows match by conversation id (`agent`); empty tabs require `window.unused` so a reused `work/1` after a
- * restart or once used never navigates to the wrong window. */
+ * A separate window notice in Main takes the place of the matching tool card. */
 function OpenedWindowCard({ item, profile, onWindow }: { item: OpenedWindow; profile: string; onWindow?: (window: string) => void }) {
   const wants = useMemo(() => item.kind === 'agent' ? { lines: [], runs: [item.agent] } : NOTHING_WANTED, [item]);
   const names = useNames(profile, wants), known = item.kind === 'agent' ? names.run?.(item.agent) : undefined;
@@ -320,6 +319,8 @@ function OpenedWindowCard({ item, profile, onWindow }: { item: OpenedWindow; pro
     : app.state.windows.find(w => w.profile === profile && w.id === item.id && w.role === 'connected' && w.unused && w.status !== 'closed'));
   const writing = useSyncExternalStore(item.kind === 'agent' ? app.subscribe : UNFOLLOWED, () =>
     item.kind === 'agent' && !!app.state.agents[profile]?.handing?.some(({ id }) => id === item.agent));
+  const listed = useContext(ListedWindows);
+  if (item.kind === 'agent' && listed.has(item.agent)) return null;
   const completed = !!window?.completed, handingOff = !completed && !!(window?.completing || writing);
   const working = !completed && !handingOff && (window?.status === 'running' || window?.status === 'starting');
   const go = window && onWindow ? () => onWindow(window.id) : undefined;

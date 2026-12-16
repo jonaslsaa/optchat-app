@@ -4684,8 +4684,8 @@ test('agent-opened prompts, open_window navigation cards, and server-pushed back
     await control.request('rename', { window: wTarget.id, name: 'Target window' });
     await control.request('close', { window: bgWork.id });
     await control.request('prompt', { window: wTarget.id, text: '[Opened by Main chat agent, not the user]\n\nSay hello from target.' });
-    await new Promise(resolve => setTimeout(resolve, 400));
-    const targetState = (await control.request('windows', {})).windows.find(w => w.id === wTarget.id)!;
+    const targetState = (await control.request('windows', {})).windows.find(w => w.id === wTarget.id);
+    assert.ok(targetState?.agent, 'the window identifies itself before accepting its first prompt');
     const wEmpty = (await control.request('open', { profile: 'work', role: 'connected' })).window;
     await control.request('rename', { window: wEmpty.id, name: 'Empty scratchpad' });
     const wOrigin = (await control.request('open', { profile: 'work', role: 'connected' })).window;

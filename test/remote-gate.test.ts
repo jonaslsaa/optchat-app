@@ -108,6 +108,25 @@ for (const failure of ['SSH login', 'worker setup']) test(`failed ${failure} wai
   assert.equal(bridges.length, 2);
 });
 
+test('destination lookup respects each profile’s current access without starting SSH', () => {
+  const home = temporaryHome();
+  createProfile(home, 'work'); createProfile(home, 'personal');
+  const remote = new Remote({ home, owned: async () => {}, warn: assert.fail });
+  const lab = { id: 'lab', host: 'lab', profiles: ['work'] };
+  try {
+    remote.configure('home', [lab]);
+    const { ssh, identity } = remote.destination('work', 'lab');
+    assert.throws(() => remote.destination('personal', 'lab'), /not enabled/);
+    assert.throws(() => remote.destination('work', 'missing'), /not enabled/);
+    remote.configure('home', [{ ...lab, profiles: ['personal'] }]);
+    assert.throws(() => remote.destination('work', 'lab'), /not enabled/);
+    const destination = remote.destination('personal', 'lab');
+    assert.equal(destination.ssh, ssh);
+    assert.equal(destination.identity, identity);
+    assert.equal(ssh.status.status, 'disconnected');
+  } finally { remote.close(); }
+});
+
 test('a stopped Home does not trigger a warning banner', async t => {
   const home = temporaryHome(), { remote, lab, errors } = accountFor(t, home);
   createProfile(home, 'work');

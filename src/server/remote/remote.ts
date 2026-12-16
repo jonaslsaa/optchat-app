@@ -58,6 +58,12 @@ export class Remote {
       catalog.update([...this.destinations.values()].filter(d => d.machine.profiles.includes(profile)));
     }
   }
+  /** Resolve through the profile's opt-in, never by machine ID alone. */
+  destination(profile: string, machine: string) {
+    const destination = this.destinations.get(machine);
+    if (!destination?.machine.profiles.includes(profile)) throw new Error(`Machine ${machine} is not enabled for profile ${profile}.`);
+    return destination;
+  }
   /** Called as soon as Pi owns the profile, before the first prompt, and on a change of owner. */
   announce(profile: string) { return this.catalogs.get(profile)?.start(); }
   close() {

@@ -314,6 +314,15 @@ async function pictures(browser: Browser, control: Client) {
   await named.fill('');
   await work.keyboard.press('Enter');
   await row.getByText('Give me a demo of this repository').waitFor();
+  // A new title from the conversation. The previous name stays in place, dimmed, until the owner replies.
+  const titleFile = join(home, 'profiles', 'work', 'window-title');
+  writeFileSync(titleFile, '');
+  await row.evaluate((row, type) => dispatchEvent(new CustomEvent(type, { detail: { window: row.getAttribute('data-row'), action: 'regenerate' } })), ROW_EVENT);
+  await row.locator('.opacity-55').waitFor();
+  await shot(work, '340-window-titling');
+  writeFileSync(titleFile, 'OptChat repository tour');
+  await row.getByText('OptChat repository tour').waitFor();
+  await shot(work, '341-window-title');
   // Completed, it is on the shelf of those handed off, which is closed, and the main chat is shown; opened, the shelf shows it.
   const completedShelf = work.getByRole('button', { name: /^Completed \d+$/ });
   await work.getByRole('main').getByRole('button', { name: 'Complete' }).click();

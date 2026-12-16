@@ -24,15 +24,18 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
     const asked = ({ detail }: Event & { detail?: unknown }) => {
       if (!isObject(detail) || typeof detail.window !== 'string') return;
       if (detail.action === 'rename') setRenaming(detail.window);
+      if (detail.action === 'regenerate') void app.regenerateTitle(detail.window);
       if (detail.action === 'remove') void app.closeWindow(detail.window);
     };
     // Which row a right click was on, for the desktop app's menu to ask (main.ts): the page's own target, whatever it is zoomed to.
     const clicked = ({ target }: MouseEvent) => {
-      const row = target instanceof Element ? target.closest<HTMLElement>('[data-row]')?.dataset.row : undefined;
-      if (row) document.documentElement.dataset.menuRow = row; else delete document.documentElement.dataset.menuRow;
+      const marks = target instanceof Element ? target.closest<HTMLElement>('[data-row]')?.dataset : undefined;
+      const menu = document.documentElement.dataset;
+      if (marks?.row) menu.menuRow = marks.row; else delete menu.menuRow;
+      if (marks?.regenerate) menu.menuTitle = marks.regenerate; else delete menu.menuTitle;
     };
     addEventListener(ROW_EVENT, asked); addEventListener('contextmenu', clicked, true);
-    return () => { removeEventListener(ROW_EVENT, asked); removeEventListener('contextmenu', clicked, true); delete document.documentElement.dataset.menuRow; };
+    return () => { removeEventListener(ROW_EVENT, asked); removeEventListener('contextmenu', clicked, true); delete document.documentElement.dataset.menuRow; delete document.documentElement.dataset.menuTitle; };
   }, []);
   const handing = state.agents[profile]?.handing;
   const row = (window: WindowState) => {
@@ -42,7 +45,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
     // on a shelf has neither: what is handed off stays, and a right click removes it (or a Pi that never answers Complete).
     const end = !connected ? undefined : canComplete(window) ? 'complete' : on ? undefined : 'close';
     return (
-      <li key={window.id} data-row={connected ? window.id : undefined} className="group/row relative">
+      <li key={window.id} data-row={connected ? window.id : undefined} data-regenerate={window.titling ? 'busy' : window.agent ? 'ready' : undefined} className="group/row relative">
         <button type="button" aria-current={active || undefined} onClick={() => { onPick(); app.select(window.id); }}
           draggable={!!run} title={run ? 'Drag into the message to reference this conversation' : undefined}
           onDragStart={event => { if (run) dragRun(event.dataTransfer, profile, { kind: 'window', run }); }}
@@ -55,7 +58,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
             : <MessageSquareIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />}
           {/* A row with a button shows it at its end while the pointer or the focus is on it, and always where there is no
               pointer to hover with. The title gives it room, so it is cut short before it. */}
-          <span onDoubleClick={connected ? () => setRenaming(window.id) : undefined} className={cn('min-w-0 flex-1 truncate text-sm', active ? 'font-medium text-foreground' : 'text-sidebar-foreground/80', (window.completed || name === UNTITLED) && 'text-sidebar-muted-foreground',
+          <span onDoubleClick={connected ? () => setRenaming(window.id) : undefined} className={cn('min-w-0 flex-1 truncate text-sm', window.titling && 'opacity-55', active ? 'font-medium text-foreground' : 'text-sidebar-foreground/80', (window.completed || name === UNTITLED) && 'text-sidebar-muted-foreground',
             end && 'group-focus-within/row:pe-4 group-hover/row:pe-4 pointer-coarse:pe-4')}>{name}</span>
           <span className={cn('flex h-6 shrink-0 items-center justify-end gap-1', end && 'group-focus-within/row:invisible group-hover/row:invisible pointer-coarse:invisible')}>
             <WindowDot windows={[window]} />{hints && index < 9 && <Kbd className="bg-transparent text-2xs text-sidebar-muted-foreground/70 max-md:hidden">{label(`alt+${index + 1}`)}</Kbd>}

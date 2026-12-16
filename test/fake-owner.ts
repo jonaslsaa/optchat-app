@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 // pi-optchat's own socket and its wire, which the app reaches an agent through (`attachAgent`).
 import { previewImport, profileSocket, readImport, readRuns, removeStaleSocket, scanChatGPT, wire, type Conversation, type ImportSelection, type RunInfo } from 'pi-optchat/files';
 // How pi-optchat's Pi checks and writes a change of settings: not among its exports yet, so from where it is built.
@@ -78,6 +79,15 @@ export async function fakeOwner(directory: string, clock: () => number, optchat 
       if (action === 'resume-cut-off' && older(optchat, '0.12.2')) { socket.destroy(); return; }
       if (action === 'import-start-model' && older(optchat, '0.12.10') || action === 'import-resume-model' && older(optchat, '0.12.11')) { socket.destroy(); return; }
       try {
+        // No fixture: an older owner hangs up on an unknown request. An empty fixture holds the answer.
+        if (action === 'generate-title') {
+          const file = join(directory, 'window-title');
+          if (!existsSync(file)) { socket.destroy(); return; }
+          appendFileSync(join(directory, 'title-requests'), text + '\n');
+          let title: string;
+          while (!(title = readFileSync(file, 'utf8')) && !socket.destroyed) await sleep(10);
+          send({ kind: 'reply', id: frame.id, text: title }); return;
+        }
         // An import's step, answered with how the import stands then, as pi-optchat's own Pi answers it.
         if (importing[action]) { await importing[action](text); send({ kind: 'reply', id: frame.id, text: JSON.stringify(await readImport(directory)) }); return; }
         // A change of settings from the app: its Pi has the profile, so it is that Pi's to check and to write.

@@ -155,7 +155,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
           {/* A connected window's name is renamed with a double-click, as its row in the sidebar is: so in the desktop app it is
               not what drags the window, whose title bar would take the double-click. A box is for the window it was opened on. */}
           {own && renaming ? <Rename key={window.id} window={window.id} name={name ?? ''} done={() => setRenaming(false)} className="h-7 w-64 font-medium" />
-            : <h1 onDoubleClick={own ? () => setRenaming(true) : undefined} className={cn('min-w-0 truncate font-medium text-sm', name === UNTITLED && 'text-muted-foreground', own && '[-webkit-app-region:no-drag]')}>{name}</h1>}
+            : <h1 onDoubleClick={own ? () => setRenaming(true) : undefined} className={cn('min-w-0 truncate font-medium text-sm', window.titling && 'opacity-55', name === UNTITLED && 'text-muted-foreground', own && '[-webkit-app-region:no-drag]')}>{name}</h1>}
           {own && <span className="shrink-0 rounded-full border px-2 py-0.5 text-2xs text-muted-foreground">{window.completed ? 'Completed' : 'Connected window'}</span>}
           <span className="flex-1" />
           {!own && (

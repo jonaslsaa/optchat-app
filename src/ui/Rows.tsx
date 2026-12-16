@@ -275,7 +275,7 @@ export const WindowRow = memo(function WindowRow({ part, window, handing: writin
           className="flex h-7 min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/70">
           {part.ended ? <CheckIcon role="img" aria-label="Handed off" className="size-3.5 shrink-0 text-muted-foreground" /> : talking || handing ? <StatusDot tone="working" pulse /> : <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />}
           <span className="shrink-0 text-foreground/75">Window</span>
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">{window?.name ?? <span className="text-foreground/80">“{called(part.task)}”</span>}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{window?.name ?? window?.title ?? <span className="text-foreground/80">“{called(part.task)}”</span>}</span>
           <span data-no-find className={cn('shrink-0 text-muted-foreground tabular-nums', talking && 'text-info-foreground')}>
             {part.ended ? `Handed off · ${took(part.date, part.ended)}` : handing ? 'Handing off' : talking ? <>Talking with you · <Timer from={part.date} /></> : null}
           </span>

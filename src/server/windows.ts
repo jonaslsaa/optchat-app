@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { loadConfig, profileOwner } from 'pi-optchat/files';
+import { generateWindowTitle, loadConfig, profileOwner, type WindowTitleOptions } from 'pi-optchat/files';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type FollowUp, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
@@ -7,7 +7,7 @@ import { busy, canComplete } from '../window.ts';
 import { command, FollowUps, queueDirectory, recovered, type SavedQueue } from './follow-ups.ts';
 import { chosen, offered } from './models.ts';
 import { Pi, type PiRpc, reason } from './pi.ts';
-import { profileDirectory } from './profiles.ts';
+import { hungUp, profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT, older } from './setup.ts';
 
 export interface WindowsOptions {
@@ -36,6 +36,10 @@ interface Opened {
   submitting: number;
   settled: number;
   state: WindowState; pi?: PiRpc; starting?: Promise<PiRpc>;
+  /** A conversation gets one automatic attempt, after Pi has saved the user's message. */
+  initialTitle?: 'waiting' | 'done';
+  /** Only the latest request may change the title. Renaming or starting a new conversation cancels it. */
+  generation?: symbol;
   /** The versions of Pi and pi-optchat its Pi started on: it keeps that code until it stops, whatever is installed since. */
   loaded?: Versions;
   /** Its Pi is being started again (`restart`). */
@@ -245,9 +249,36 @@ export class Windows {
   rename({ window, name }: Params<'rename'>): Result<'rename'> {
     const opened = this.get(window), { state } = opened, named = name.trim();
     if (isMain(opened)) throw new Error('The main chat keeps its name.');
+    delete opened.generation; delete state.titling;
     if (named) state.name = named; else delete state.name;
     this.changed(opened);
     return {};
+  }
+  async regenerateTitle({ window }: Params<'regenerateTitle'>): Promise<Result<'regenerateTitle'>> {
+    const opened = this.get(window), { state } = opened;
+    await this.generate(opened, { mode: 'regenerate', previousTitle: state.name ?? state.title });
+    return {};
+  }
+  private async generate(opened: Opened, options: WindowTitleOptions) {
+    const { state } = opened, { agent, profile } = state;
+    if (isMain(opened) || !agent) throw new Error('There is no connected conversation to name yet.');
+    const generation = opened.generation = Symbol();
+    const current = () => opened.generation === generation && !opened.closed;
+    state.titling = true; this.changed(opened);
+    try {
+      // The owner can name a completed conversation even after the window's own Pi has exited.
+      if (options.mode === 'regenerate') await this.owned(profile);
+      if (!current()) return;
+      const title = await generateWindowTitle(profileDirectory(this.options.home, profile), agent, options).catch(hungUp());
+      if (!title) throw new Error('Could not generate a title from this conversation.');
+      if (current()) { state.title = title; delete state.name; }
+    } catch (error) {
+      if (options.mode === 'regenerate' && current()) throw error;
+    } finally {
+      if (current()) {
+        delete opened.generation; delete state.titling; this.changed(opened);
+      }
+    }
   }
   records({ window, after = 0 }: Params<'records'>): Result<'records'> {
     const { state, records, dropped, ui } = this.get(window);
@@ -473,6 +504,16 @@ export class Windows {
     const seq = ++state.seq;
     opened.records.push({ seq, record });
     this.options.push({ push: 'record', window: state.id, seq, record });
+    // The user message can still be on its way to disk at message_end. By the first assistant start (or
+    // settlement without an answer) the owner can read it. Neither Pi nor the prompt waits for a title.
+    if (!isMain(opened) && state.agent && opened.initialTitle !== 'done') {
+      const { type, message } = record, role = message && typeof message === 'object' && 'role' in message && message.role;
+      if (type === 'message_end' && role === 'user') opened.initialTitle = 'waiting';
+      if (opened.initialTitle === 'waiting' && (type === 'message_start' && role === 'assistant' || type === 'agent_settled')) {
+        opened.initialTitle = 'done';
+        if (!state.name && !state.title && !state.titling) void this.generate(opened, { mode: 'initial' });
+      }
+    }
     if (begins) { state.status = 'running'; this.changed(opened); }
     if (record.type === 'agent_settled' && state.status === 'running') {
       opened.settled++;
@@ -507,7 +548,11 @@ export class Windows {
     if ((state.completed ?? false) === completed && state.since === after && state.agent === agent) return;
     if (completed) state.completed = true; else delete state.completed;
     if (after !== undefined) state.since = after;
-    if (agent !== undefined) state.agent = agent;
+    if (agent !== state.agent) {
+      state.agent = agent;
+      delete opened.initialTitle; delete opened.generation;
+      delete state.title; delete state.titling;
+    }
     this.changed(opened);
   }
 }

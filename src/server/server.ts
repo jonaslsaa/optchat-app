@@ -19,7 +19,7 @@ import { profileDirectory, Profiles } from './profiles.ts';
 import { ProviderLogin } from './provider-login.ts';
 import { Remote } from './remote/remote.ts';
 import { signInCommand } from './remote/onboarding.ts';
-import { Machines } from './remote/machines.ts';
+import { Machines, sameEndpoint } from './remote/machines.ts';
 import { sshHosts } from './remote/ssh-config.ts';
 import { appHome, isDirectory, readSettings, readThemes, writeSettings } from './settings.ts';
 import { Setup, type Launch, type SetupOptions } from './setup.ts';
@@ -192,8 +192,32 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       return {};
     },
     machines: () => ({ ...machines.list(), connections: remote.connections() }),
-    addMachine: params => machines.add(params), updateMachine: params => machines.update(params),
-    removeMachine: params => machines.remove(params), enableMachine: params => machines.enable(params), sshHosts: async () => ({ hosts: await sshHosts(sshConfig) }),
+    addMachine: params => machines.add(params), sshHosts: async () => ({ hosts: await sshHosts(sshConfig) }),
+    updateMachine: async params => {
+      const old = machine(params.id);
+      for (const profile of params.profiles ?? []) profileDirectory(home, profile);
+      const keep = sameEndpoint(old, params) ? params.profiles ?? old.profiles : [];
+      const dropped = old.profiles.filter(profile => !keep.includes(profile));
+      if (dropped.length) await windows.release(old.id, dropped);
+      return machines.update(params);
+    },
+    enableMachine: async params => {
+      if (!params.enabled) await windows.release(params.id, [params.profile]);
+      return machines.enable(params);
+    },
+    removeMachine: async ({ id, deleteCopies }) => {
+      const { profiles } = machine(id);
+      await windows.release(id, profiles, deleteCopies);
+      if (deleteCopies) {
+        for (const profile of profiles) {
+          try {
+            const result = await remote.deleteMachineMemory({ id, profile });
+            if (result.state !== 'deleted') throw new Error(result.error ?? 'No confirmation from the machine.');
+          } catch (error) { throw new Error(`Couldn’t confirm deletion for ${profile}. ${reason(error)} Retry or choose “Remove only” to leave any remaining copies.`); }
+        }
+      }
+      return machines.remove({ id });
+    },
     settings: () => settings,
     setSettings: params => { settings = writeSettings(app, settings, params); push({ push: 'settings', settings }); changed?.(settings); return settings; },
     themes: () => readThemes(app),

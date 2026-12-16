@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { connect } from '../src/client.ts';
 import type { Machine, Push } from '../src/protocol.ts';
 import { Machines, workspaceKey } from '../src/server/remote/machines.ts';
+import { Remote } from '../src/server/remote/remote.ts';
 import { sshHosts } from '../src/server/remote/ssh-config.ts';
 import { startServer } from '../src/server/server.ts';
 import { createProfile, temporaryHome } from './support.ts';
@@ -112,4 +113,40 @@ test('machine requests and pushes: opt in by profile, retain on rename, never in
   assert.deepEqual(pushed[0], { push: 'machines', machines: [lab] });
   assert.deepEqual(pushed.at(-1), { push: 'machines', machines: [] });
   assert.equal(readFileSync(config, 'utf8'), before);
+});
+
+test('machine edits close only the windows losing access; removal closes before deleting with the original opt-ins', async t => {
+  const home = temporaryHome(), id = lab.id;
+  for (const name of ['work', 'personal']) createProfile(home, name);
+  const server = await startServer({ home, cwd: home, pi: { command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] } });
+  const client = await connect(server.url);
+  t.after(async () => { client.close(); await server.close(); });
+  const open = (profile: string) => client.request('open', { profile, role: 'connected', machine: id });
+  const profiles = async () => (await client.request('windows', {})).windows.filter(w => w.machine === id).map(w => w.profile);
+  const both = { ...lab, profiles: ['work', 'personal'] };
+  await client.request('addMachine', both);
+  await open('work'); await open('personal');
+  await assert.rejects(client.request('updateMachine', { ...lab, host: 'changed', profiles: ['missing'] }), /No profile/);
+  await client.request('updateMachine', { ...both, name: 'Renamed' });
+  assert.deepEqual(await profiles(), both.profiles);
+  await client.request('enableMachine', { id, profile: 'work', enabled: false });
+  assert.deepEqual(await profiles(), ['personal']);
+  await client.request('updateMachine', lab);
+  assert.deepEqual(await profiles(), []);
+  await open('work');
+  await client.request('updateMachine', { ...both, user: 'another' });
+  assert.deepEqual(await profiles(), []);
+  await open('personal');
+  const deleted: string[] = [];
+  t.mock.method(Remote.prototype, 'deleteMachineMemory', async ({ profile }: { profile: string }) => {
+    assert.deepEqual(await profiles(), []);
+    deleted.push(profile);
+    if (profile === 'personal') throw new Error('SSH timed out.');
+    return { state: 'deleted' };
+  });
+  await assert.rejects(client.request('removeMachine', { id, deleteCopies: true }), /personal.*SSH timed out.*Remove only/);
+  assert.deepEqual(deleted, both.profiles);
+  assert.deepEqual((await client.request('machines', {})).machines[0].profiles, both.profiles);
+  assert.deepEqual(await client.request('removeMachine', { id }), { machines: [] });
+  assert.deepEqual(deleted, both.profiles);
 });

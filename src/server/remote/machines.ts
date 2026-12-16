@@ -6,6 +6,8 @@ import { Value } from 'typebox/value';
 import { Machine, type Params } from '../../protocol.ts';
 import { profileDirectory } from '../profiles.ts';
 
+export const sameEndpoint = (a: Machine, b: Params<'updateMachine'>) => a.host === b.host && a.user === b.user && a.port === b.port;
+
 /** Even a 64-character profile name has to leave room for windows.sock on macOS. */
 export const workspaceKey = (homeId: string, profile: string) => createHash('sha256').update(`${homeId}:${profile}`).digest('hex').slice(0, 16);
 
@@ -72,7 +74,7 @@ export class Machines {
   update(machine: Params<'updateMachine'>) {
     return this.edit(machines => {
       const index = find(machines, machine.id), old = machines[index];
-      const same = old.host === machine.host && old.user === machine.user && old.port === machine.port;
+      const same = sameEndpoint(old, machine);
       for (const profile of machine.profiles ?? []) profileDirectory(this.home, profile);
       machines[index] = { ...machine, profiles: machine.profiles ?? (same ? old.profiles : []) };
     });

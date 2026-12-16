@@ -62,6 +62,10 @@ export async function machinePage(page: Page, manual = false) {
         case 'checkMachine': return send(fixture.check);
         case 'installMachine': return send({ status: 'login', message: 'Sign in on lab.', command: 'ssh -t lab pi', terminal: true });
         case 'signInMachine': return send({});
+        case 'removeMachine':
+          if (params.deleteCopies && fixture.deleteError) return socket.send(JSON.stringify({ id, error: fixture.deleteError }));
+          // The server handles real window cleanup and removal, but never connect to delete a copy here.
+          return server.send(JSON.stringify({ id, method, params: { id: params.id } }));
         case 'deleteMachineMemory':
           if (fixture.deleteError) return socket.send(JSON.stringify({ id, error: fixture.deleteError }));
           deleted = true; return send({ state: 'deleted' });

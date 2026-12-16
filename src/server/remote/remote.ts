@@ -5,12 +5,11 @@ import { profileSocket, REMOTE_PROTOCOL, type Announcement, type CatalogEvent } 
 import type { Machine, Params, Result, WindowState } from '../../protocol.ts';
 import { reason } from '../pi.ts';
 import { profileDirectory } from '../profiles.ts';
-import { workspaceKey } from './machines.ts';
+import { sameEndpoint, workspaceKey } from './machines.ts';
 import { Replica } from './replica.ts';
 import { checkMachine } from './onboarding.ts';
 import { Transport } from './transport.ts';
 
-const sameEndpoint = (m: Machine, next: Machine) => (['host', 'user', 'port'] as const).every(field => next[field] === m[field]);
 type Destination = { machine: Machine; identity: string; ssh: Transport };
 type Options = {
   home: string;

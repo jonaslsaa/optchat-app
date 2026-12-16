@@ -563,6 +563,56 @@ test('remote windows wait for Home, survive bridge and app restarts, retain dial
   assert.deepEqual(windows.list().windows, []);
 });
 
+test('machine changes preflight every conversation, then close completed windows without waking the worker', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work', undefined, 'idle');
+  const { account, remote, lab, bridges } = accountFor(t, home, 150);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const open = async () => (await windows.open({ profile: 'work', role: 'connected', machine: lab.id })).window;
+  const release = () => windows.release(lab.id, ['work']);
+  await open();
+  await release();
+  assert.equal(bridges.length, 0, 'never opened SSH for an unused window');
+  const done = await open(), active = await open();
+  await windows.prompt({ window: done.id, text: 'first' });
+  await windows.complete({ window: done.id });
+  windows.rename({ window: active.id, name: 'Still reviewing' });
+  await windows.prompt({ window: active.id, text: 'hold' });
+  await assert.rejects(release(), /Still reviewing/);
+  writeFileSync(join(account, 'finish'), '');
+  await until(() => active.status === 'idle');
+  await assert.rejects(release(), /Still reviewing/);
+  assert.deepEqual(windows.list().windows, [done, active]);
+  await windows.complete({ window: active.id });
+  await until(() => remote.destination('work', lab.id).ssh.status.status === 'disconnected');
+  const links = work.attempts.length;
+  await release();
+  assert.equal(work.attempts.length, links);
+  for (const pid of readFileSync(join(account, 'pids'), 'utf8').trim().split('\n')) assert.throws(() => process.kill(Number(pid), 0), /ESRCH/);
+  windows.restoreRemote();
+  assert.deepEqual(windows.list().windows, []);
+});
+
+test('a completed window on an unreachable machine can be removed locally but not with delete copies', async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work', undefined, 'idle');
+  const { account, remote, lab, bridges } = accountFor(t, home, 150);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: state } = await windows.open({ profile: 'work', role: 'connected', machine: lab.id });
+  await windows.prompt({ window: state.id, text: 'first' });
+  await windows.complete({ window: state.id });
+  await until(() => remote.destination('work', lab.id).ssh.status.status === 'disconnected');
+  writeFileSync(join(account, 'deny'), '');
+  await assert.rejects(windows.release(lab.id, ['work'], true), /Remove only/);
+  assert.ok(state.offline);
+  await assert.rejects(windows.release(lab.id, ['work'], true), /Remove only/);
+  const attempts = bridges.length;
+  await windows.release(lab.id, ['work']);
+  assert.equal(bridges.length, attempts);
+  assert.deepEqual(windows.list().windows, []);
+});
+
 test('forget releases an offline window after a failed close, but only once the queue is empty', async t => {
   const home = temporaryHome();
   await owner(t, home, 'work', undefined, 'idle');
@@ -577,6 +627,7 @@ test('forget releases an offline window after a failed close, but only once the 
   writeFileSync(join(account, 'deny'), '');
   await assert.rejects(windows.close({ window }), /Permission denied/);
   assert.equal(state.offline, true);
+  await assert.rejects(windows.release(lab.id, ['work']), /Close.*first/);
   await windows.prompt({ window, text: 'keep this' });
   await assert.rejects(windows.close({ window, forget: true }), /queued messages/);
   const [queued] = state.queue!.items;
@@ -590,7 +641,7 @@ test('forget releases an offline window after a failed close, but only once the 
   remote.checkWindows([], windows.list().windows);
 });
 
-test('a stopped remote window can be forgotten if close cannot reach the old machine', async t => {
+for (const action of ['forget', 'release']) test(`${action} removes a stopped window when the old machine is unreachable`, async t => {
   const home = temporaryHome();
   await owner(t, home, 'work');
   const { account, remote, lab, bridges } = accountFor(t, home);
@@ -599,8 +650,11 @@ test('a stopped remote window can be forgotten if close cannot reach the old mac
   const windows = startWindows(home, remote, lab);
   t.after(() => windows.shutdown());
   writeFileSync(join(account, 'deny'), '');
-  await assert.rejects(windows.close({ window }), /Permission denied/);
-  await windows.close({ window, forget: true });
+  if (action === 'release') await windows.release(lab.id, ['work']);
+  else {
+    await assert.rejects(windows.close({ window }), /Permission denied/);
+    await windows.close({ window, forget: true });
+  }
   assert.equal(bridges.length, 1);
   remote.checkWindows([], windows.list().windows);
 });
@@ -699,6 +753,7 @@ test('a confirmed Pi exit while restoring a missing folder is not a network outa
   assert.equal(binding.offline, undefined);
   await assert.rejects(windows.prompt({ window, text: 'retry' }), /ENOENT/);
   assert.ok(restored.queue?.paused);
+  await assert.rejects(windows.release(lab.id, ['work']), /Close/);
   mkdirSync(join(account, 'project'));
   await windows.queueAction({ window, action: 'resume' });
   await until(() => !restored.queue);

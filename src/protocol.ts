@@ -509,7 +509,7 @@ export const methods = {
   addMachine: method(Machine, Machines),
   /** Replace the destination by id. Omitting profiles keeps them only if host, user and port are unchanged. */
   updateMachine: method(Type.Object({ ...destination, profiles: Type.Optional(OptIns) }, { additionalProperties: false }), Machines),
-  removeMachine: method(Type.Object({ id: MachineId }), Machines),
+  removeMachine: method(Type.Object({ id: MachineId, deleteCopies: Type.Optional(Type.Boolean()) }), Machines),
   enableMachine: method(Type.Object({ id: MachineId, profile: Type.String(), enabled: Type.Boolean() }), Machines),
   sshHosts: method(none, Type.Object({ hosts: Type.Array(Type.String()) })),
   /** The app's settings. */

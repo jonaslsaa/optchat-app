@@ -18,6 +18,10 @@ After startup `mux.ts` reads bounded UTF-8 JSON lines. An `open` connects a numb
 
 `Transport.connect()` coalesces simultaneous requests. An unexpected drop rejects outstanding calls, reports `offline` and retries after 1, 2, 4, … seconds up to a minute. An explicit connect can skip the wait. Authentication and host key errors keep the SSH diagnostic. A fresh Home request can retry after 30 seconds (15 seconds for worker setup failures); a failed setup alone never keeps SSH awake. `disconnect()` cancels reconnects. Busy callers take a `hold()` and release it when done; user requests do this automatically. Two minutes with no holds means deliberate `disconnected` sleep until the next demand, not a failure. Heartbeats do not keep the connection awake.
 
+## Files
+
+A `files` channel asks for a folder's children, the best `@` matches, or a picture. The request goes in `open`; one JSON line comes back, followed by the bytes for a picture. The app waits for clean EOF and never interprets a partial reply. This needs the profile's opt-in, but not a running worker. Folder browsing can wake SSH before a window opens. Autocomplete and pictures respect SSH retry delays.
+
 ## Remote subagents
 
 `remote.ts` uses `Windows.owned` at startup and on first opt-in. Only profiles with a machine start in the background, so Home can collect overnight reports. A profile running in a terminal already has a Home. The app sends the enabled IDs over one local catalog connection to Home’s `remote.sock`, updated on edits. A new app-owned Main waits for that local write before its first prompt. **Advertising a machine alone never starts SSH.**

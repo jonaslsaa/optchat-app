@@ -851,11 +851,11 @@ export class App {
   private files = new Map<string, Promise<boolean>>();
   /** Whether a path the chat named is a file in the window's folder: asked once a path and window, so a component can wait on
    * it with `use`. A file made since is a link once the page is opened again. */
-  isFile(window: string, path: string) {
-    const key = `${window}\n${path}`;
+  isFile(window: string, path: string, run?: string) {
+    const key = `${window}\n${run ?? ''}\n${path}`;
     let file = this.files.get(key);
     // A request that failed (the server was away) is asked again the next time, not remembered as no file.
-    if (!file) this.files.set(key, file = Promise.resolve().then(() => this.request('isFile', { window, path })).then(({ file }) => file, () => { this.files.delete(key); return false; }));
+    if (!file) this.files.set(key, file = Promise.resolve().then(() => this.request('isFile', { window, path, run })).then(({ file }) => file, () => { this.files.delete(key); return false; }));
     return file;
   }
   /** The files and folders of the window's folder a message's `@` can name, for what is typed after it; none when the server
@@ -863,7 +863,7 @@ export class App {
   async mentions(window: string, query: string) {
     return (await this.client?.request('mentions', { window, query }).catch(() => undefined))?.mentions ?? [];
   }
-  async openFile(window: string, path: string, line?: number) { await this.ask('openFile', { window, path, line }); }
+  async openFile(window: string, path: string, line?: number, run?: string) { await this.ask('openFile', { window, path, line, run }); }
   async closeWindow(window: string) { await this.ask('close', { window }); }
   resizeSidebar(sidebarWidth: number) { this.set({ sidebarWidth }); }
   toggleSidebar() { this.set({ sidebar: !this.state.sidebar }); }

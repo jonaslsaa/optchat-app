@@ -69,11 +69,14 @@ test('a dropped file that is no image is named by its path, from the window\'s f
   assert.equal(tag('/elsewhere/b c.md'), '@"/elsewhere/b c.md"');
   const png = new File([new Uint8Array(8)], 'shot.png', { type: 'image/png' }), notes = new File(['x'], 'notes.md', { type: 'text/markdown' }), data = new File(['x'], 'data.bin');
   const paths: Record<string, string> = { 'notes.md': '/work/app/docs/notes.md', 'data.bin': '/tmp/data.bin', 'shot.png': '/work/app/shot.png' };
-  const both = dropped([png, notes, data], [], '/work/app', file => paths[file.name]);
+  const both = dropped([png, notes, data], [], { cwd: '/work/app' }, file => paths[file.name]);
   assert.deepEqual([both.taken, both.paths, both.refused], [[png], ['docs/notes.md', '/tmp/data.bin'], []]);
   // In a browser there is no path: the image still goes, and the file says why it does not.
-  const browser = dropped([png, notes], [], '/work/app');
+  const browser = dropped([png, notes], [], { cwd: '/work/app' });
   assert.deepEqual([browser.taken, browser.paths, browser.refused.length], [[png], [], 1]);
+  const remote = dropped([png, notes], [], { cwd: '/work/app', machine: 'lab' }, () => assert.fail('must not ask for a local path'));
+  assert.deepEqual([remote.taken, remote.paths], [[png], []]);
+  assert.match(remote.refused[0], /Use @/);
 });
 
 test('a bare web link and a finished folder are badges, not the punctuation around them, code or a Markdown target', () => {

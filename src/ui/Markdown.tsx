@@ -70,14 +70,17 @@ function Table({ node, ...props }: ComponentProps<'table'> & ExtraProps) {
 }
 /** The window whose chat is drawn: a file its agent names is looked for in the folder that window runs in. */
 export const InWindow = createContext<string | undefined>(undefined);
+/** A panel or report can come from a different machine than the window it is shown in. */
+export const InRun = createContext<string | undefined>(undefined);
 /** A file the agent named, as a button that opens it in your editor once the server says it is there; until then, and when
  * it is not, as it was written. */
 function File({ window, path, line, children }: { window: string; path: string; line?: number; children: ReactNode }) {
   return <Suspense fallback={children}><Opens window={window} path={path} line={line}>{children}</Opens></Suspense>;
 }
 function Opens({ window, path, line, children }: { window: string; path: string; line?: number; children: ReactNode }) {
-  if (!use(app.isFile(window, path))) return children;
-  return <button type="button" className="file-link" title={`Open ${path}${line ? ` at line ${line}` : ''} in your editor`} onClick={() => void app.openFile(window, path, line)}>{children}</button>;
+  const run = useContext(InRun);
+  if (!use(app.isFile(window, path, run))) return children;
+  return <button type="button" className="file-link" title={`Open ${path}${line ? ` at line ${line}` : ''} in your editor`} onClick={() => void app.openFile(window, path, line, run)}>{children}</button>;
 }
 /** Inside a link: what it holds (code, an image) is no control of its own, so a click is the link's alone. */
 const InLink = createContext(false);
@@ -96,9 +99,9 @@ function Code({ node: _, ...props }: ComponentProps<'code'> & { node?: unknown }
   return window && target && !linked ? <File window={window} {...target}>{code}</File> : code;
 }
 /** An image that is drawn, which only one the reply may draw is (`safe`), is shown large on a click; a link stays a link. In a
- * link it is the link's: drawn plain, or its words. A picture on this machine that is no longer there, or never was one, says so. */
+ * link it is the link's: drawn plain, or its words. A picture that is no longer there, or never was one, says so. */
 function Image(props: ComponentProps<'img'> & ExtraProps) {
-  const at = shown(props.src), linked = useContext(InLink), [gone, setGone] = useState(false);
+  const at = shown(props.src, useContext(InWindow), useContext(InRun)), linked = useContext(InLink), [gone, setGone] = useState(false);
   if (!at) return linked ? props.alt || String(props.src ?? '') : safe.img(props);
   if (gone) return <span className="inline-block rounded-md border border-border px-2 py-0.5 text-muted-foreground text-xs">No image at {pathOf(String(props.src))}</span>;
   const drawn = { src: at, alt: props.alt, className: 'max-h-[30rem]', onError: () => setGone(true) };

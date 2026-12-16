@@ -273,6 +273,7 @@ export const PIECE = 8 << 20;
 const Image = Type.Object({ type: Type.Literal('image'), data: Type.String(), mimeType: Type.String() });
 export const FollowUp = Type.Object({ text: Type.String(), images: Type.Optional(Type.Array(Image)) });
 export type FollowUp = Static<typeof FollowUp>;
+const chatFile = { window: Type.String(), run: Type.Optional(Type.String()), path: Type.String({ maxLength: 1024 }) };
 const queued = Type.Object({ window: Type.String(), id: Type.String() });
 const target = Type.Object({ window: Type.String() });
 /** A run's messages that wait for the agent: those that steer it, and those for after it. */
@@ -369,10 +370,13 @@ export const methods = {
   github: method(Type.Object({ profile: Type.String(), limit: Type.Optional(Type.Integer({ minimum: 0 })), fresh: Type.Optional(Type.Boolean()) }),
     Type.Object({ items: Type.Array(GitHubItem), more: id, pending: id, gh: Type.Enum(['ok', 'missing', 'signed_out', 'failed']), message: Type.Optional(Type.String()) })),
 
-  /** Whether `path` is a file under the folder the window runs in: a path its chat named, which is a link only when it is. */
-  isFile: method(Type.Object({ window: Type.String(), path: Type.String({ maxLength: 1024 }) }), Type.Object({ file: Type.Boolean() })),
+  /** Browse directories on an enabled machine, starting in its configured folder. Children are base names. */
+  remoteFolders: method(Type.Object({ profile: Type.String(), machine: MachineId, cwd: Type.Optional(RemotePath) }),
+    Type.Object({ cwd: Type.String(), parent: Type.Optional(Type.String()), folders: Type.Array(Type.String()) })),
+  /** Only a local file under the window’s folder can open in the editor. `run` identifies an agent or report shown there. */
+  isFile: method(Type.Object(chatFile), Type.Object({ file: Type.Boolean() })),
   /** Opens that file in your editor, at `line`. Refused for anything else. */
-  openFile: method(Type.Object({ window: Type.String(), path: Type.String({ maxLength: 1024 }), line: Type.Optional(Type.Integer({ minimum: 1 })) }), none),
+  openFile: method(Type.Object({ ...chatFile, line: Type.Optional(Type.Integer({ minimum: 1 })) }), none),
   /** The files and folders under the folder the window runs in that a message's `@` can name: the 20 that match `query`
    * best, which is what is typed after the `@`. A `query` with a `/` lists the folder before its last `/`. Refused for one that
    * leaves the window's folder: absolute, from `~`, or with a `..`. */

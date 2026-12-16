@@ -6,6 +6,7 @@ import { connect, createServer, type Server, type Socket } from 'node:net';
 import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
+import { serveFiles } from './files.ts';
 import { Mux, VERSION, type Control } from './mux.ts';
 import { replicaChannel } from './replica-store.ts';
 import { agentStream } from './agent.ts';
@@ -145,6 +146,7 @@ async function daemon() {
         mux.send({ type: 'welcome', v: VERSION, boot, gen: frame.gen });
       } else {
         if (frame.type === 'open' && frame.kind === 'echo') mux.attach(frame.ch, new PassThrough());
+        else if (frame.type === 'open' && frame.kind === 'files') mux.attach(frame.ch, serveFiles(frame.request));
         else if (frame.type === 'open' && frame.kind === 'worker') mux.attach(frame.ch, workers.connect(frame.key));
         else if (frame.type === 'open' && frame.kind === 'replica') mux.attach(frame.ch, replicaChannel(workers.directory(frame.key), frame));
         else if (frame.type === 'open' && frame.kind === 'agent') mux.attach(frame.ch, agentStream(workers.directory(frame.key), frame));

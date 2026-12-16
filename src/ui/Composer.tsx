@@ -136,7 +136,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
    * as `@path` (in the desktop app, which knows their paths); one that can be neither says why, and the rest still go. Nothing
    * is sent while an image is being read, so a message never leaves without the image that was given first. */
   const add = async (files: Iterable<File>) => {
-    const { taken, refused, paths } = dropped(files, attached(), window.cwd, globalThis.optchat?.pathOf);
+    const { taken, refused, paths } = dropped(files, attached(), window, globalThis.optchat?.pathOf);
     if (paths.length) area.current?.insert(paths.map(path => ({ kind: 'file', path })));
     setRefused(refused.join(' ') || undefined);
     if (!taken.length) return;

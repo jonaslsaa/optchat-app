@@ -142,6 +142,7 @@ export class Windows {
     const opened = this.get(window);
     if (opened.closed) throw new Error('This window was closed.');
     if (command(text) || opened.state.completing) return this.submit(opened, { text, images }, whenBusy);
+    this.cancelCompletion(opened);
     const { followUps } = opened;
     if (whenBusy === 'followUp' && (opened.submitting || opened.state.status === 'running' || followUps.pending)) {
       followUps.add({ text, images });
@@ -225,15 +226,29 @@ export class Windows {
   }
   async abort({ window }: Params<'abort'>): Promise<Result<'abort'>> {
     const opened = this.get(window), pi = this.running(window);
+    this.cancelCompletion(opened);
     opened.followUps.pause('Stopped.', true);
     const queued = await this.native(opened);
     await pi.request({ type: 'abort' });
     return queued;
   }
-  async complete({ window }: Params<'complete'>): Promise<Result<'complete'>> {
+  private cancelCompletion(opened: Opened) {
+    if (!opened.state.completionQueued) return;
+    delete opened.state.completionQueued;
+    this.changed(opened);
+  }
+  async complete({ window, action }: Params<'complete'>): Promise<Result<'complete'>> {
     const opened = this.get(window);
-    if (opened.state.completing) return {}; // Asked again: the one under way answers for both.
+    if (action === 'cancel') { this.cancelCompletion(opened); return {}; }
+    // Two pages asking to queue are not a force click. A stale force click after cancellation does nothing.
+    if (opened.state.completing || (action === 'force' && !opened.state.completionQueued)) return {};
     if (!canComplete(opened.state)) throw new Error('Complete hands a connected conversation to the main chat. This window has none to hand off.');
+    if (!action && opened.state.status === 'running') {
+      this.checkQueue(opened);
+      opened.state.completionQueued = true;
+      this.changed(opened);
+      return {};
+    }
     await this.handingOff(opened, () => this.running(window).request({ type: 'prompt', message: '/complete' }), undefined);
     return {};
   }
@@ -366,10 +381,14 @@ export class Windows {
     await Promise.all(rest.map(opened => this.stop(opened)));
   }
 
+  private checkQueue(opened: Opened) {
+    if (opened.followUps.pending) throw new Error('Send or remove the queued messages before completing this window.');
+  }
   /** Sends pi-optchat's `/complete`. Until Pi has answered it, the window takes no other message, and says it is `completing`.
    * One closed while it waited fails for that, which says nothing new: it answers `closed` instead. */
   private async handingOff<T, C>(opened: Opened, send: () => Promise<T>, closed: C) {
-    if (opened.followUps.pending) throw new Error('Send or remove the queued messages before completing this window.');
+    this.checkQueue(opened);
+    delete opened.state.completionQueued;
     opened.state.completing = true; this.changed(opened);
     try { return await send(); } catch (error) { if (opened.closed) return closed; throw error; } finally { delete opened.state.completing; this.changed(opened); }
   }
@@ -484,7 +503,7 @@ export class Windows {
     const { state } = opened, why = state.status === 'starting' ? opened.fault ?? error : error;
     opened.pi = undefined; opened.ui.clear(); opened.native = false;
     opened.followUps.pause('Pi stopped.');
-    state.status = 'stopped'; delete state.completed; delete state.stale;
+    state.status = 'stopped'; delete state.completionQueued; delete state.completed; delete state.stale;
     if (why) state.error = why;
     this.changed(opened);
   }
@@ -522,7 +541,17 @@ export class Windows {
     if (begins) { state.status = 'running'; this.changed(opened); }
     if (record.type === 'agent_settled' && state.status === 'running') {
       opened.settled++;
-      state.status = 'idle'; this.changed(opened);
+      state.status = 'idle';
+      // Only a successful settlement ends the work, not a tool boundary, retry or Stop.
+      const queued = state.completionQueued;
+      delete state.completionQueued;
+      if (queued && !record.aborted && !opened.failed && !this.closing && !opened.closed) {
+        void this.complete({ window: state.id }).catch(error => {
+          if (!this.closing) this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
+        });
+        return;
+      }
+      this.changed(opened);
       if (record.aborted || opened.failed) opened.followUps.pause(record.aborted ? 'Stopped.' : 'The last run failed.', true);
       else this.flush(opened);
     }

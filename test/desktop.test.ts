@@ -156,6 +156,11 @@ test('a right click offers what can be done where it was made', () => {
   assert.deepEqual(row.map(item => item.label ?? item.role ?? '-'), ['Rename', 'Regenerate title', 'Remove', '-', 'cut', 'copy', 'paste', 'selectAll']);
   for (const item of row.slice(0, 3)) item.click?.(undefined as never, undefined, undefined as never);
   assert.deepEqual(did.slice(-3), ['rename', 'regenerate', 'remove']);
+  const queued = contextMenu({ misspelledWord: '', dictionarySuggestions: [], linkURL: '', mediaType: 'none', editFlags: flags }, page,
+    { ...does, row: action => did.push(action), cancelCompletion: () => did.push('cancel') });
+  assert.deepEqual(queued.slice(0, 3).map(item => item.label ?? '-'), ['Cancel queued completion', '-', 'Rename']);
+  queued[0].click?.(undefined as never, undefined, undefined as never);
+  assert.equal(did.at(-1), 'cancel');
   // On a profile's tab: Rename first.
   const tab = contextMenu({ misspelledWord: '', dictionarySuggestions: [], linkURL: '', mediaType: 'none', editFlags: flags }, page, { ...does, tab: () => did.push('rename tab') });
   assert.deepEqual(tab.map(item => item.label ?? item.role ?? '-'), ['Rename', '-', 'cut', 'copy', 'paste', 'selectAll']);

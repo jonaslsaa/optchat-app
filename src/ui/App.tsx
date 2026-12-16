@@ -1,4 +1,4 @@
-import { ChartColumnIcon, CheckIcon, PanelLeftIcon, PanelRightIcon, SettingsIcon, XIcon } from 'lucide-react';
+import { ChartColumnIcon, PanelLeftIcon, PanelRightIcon, SettingsIcon, XIcon } from 'lucide-react';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { canComplete, current } from '../window.ts';
@@ -6,6 +6,7 @@ import { busy, handingOff, polled } from './agents.ts';
 import { AtWork, useAgents } from './Agents.tsx';
 import type { Cite, Place } from './cite.ts';
 import type { CiteAnchor } from './Cite.tsx';
+import { Complete, useCompletionMenu } from './Complete.tsx';
 import { Composer } from './Composer.tsx';
 import { Queued } from './Queued.tsx';
 import { CutOff, Stale } from './CutOff.tsx';
@@ -57,6 +58,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   const sidebar = wide ? state.sidebar : over, covered = sidebar && !wide, toggle = () => wide ? app.toggleSidebar() : setOver(shown => !shown);
   const drawer = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null), panelButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (wide) setOver(false); }, [wide]);
+  useCompletionMenu();
   useOverlay(covered, () => setOver(false), drawer, opener);
   // The main chat as the agent reads its memory, in the chat's place. A message sent from there is answered in the chat.
   const [remembering, setMemory] = useState(false), toChat = useCallback(() => setMemory(false), []);
@@ -164,7 +166,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
             <Choice label="What the page shows" name={`shows-${profile}`} title={`Chat or memory view (${label('alt+m')})`} options={SHOWS} value={memory} onChange={setMemory} />
           )}
           {window.completing ? <Button variant="outline" disabled><Spinner />Handing off…</Button>
-            : canComplete(window) && <Button variant="outline" title="Complete: hand this conversation to the main chat" onClick={() => void app.complete(window.id)}><CheckIcon />Complete</Button>}
+            : canComplete(window) && <Complete key={`complete:${window.id}`} window={window} />}
           {delegates && (
             <Button ref={panelButton} variant="ghost-muted" size="icon-sm" aria-label={panelLabel(parent)} title={agentsWork ? `${panelLabel(parent)}: agents are working` : panelLabel(parent)} aria-pressed={panel !== undefined}
               className="aria-pressed:bg-accent aria-pressed:text-foreground" onClick={() => setPanel(panel ? undefined : {})}>

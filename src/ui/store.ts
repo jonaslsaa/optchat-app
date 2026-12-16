@@ -460,6 +460,7 @@ export class App {
     if (push.push === 'window') {
       const { window } = push, was = this.window(window.id), outside = was?.outside, live = this.state.live[window.id];
       this.put(window);
+      if (push.error) this.set({ error: push.error });
       // A Pi outside the app had the chat and let it go: what it wrote meanwhile is in the log.
       if (outside && !window.outside) void this.read(window.profile);
       // A Pi that died in a run never says the run is over; what it had logged by then is in the log.
@@ -791,7 +792,7 @@ export class App {
   }
   async regenerateTitle(window: string) { await this.ask('regenerateTitle', { window }); }
   async rename(window: string, name: string) { await this.ask('rename', { window, name }); }
-  async complete(window: string) { await this.ask('complete', { window }); }
+  async complete(window: string, action?: Params<'complete'>['action']) { await this.ask('complete', { window, action }); }
   private files = new Map<string, Promise<boolean>>();
   /** Whether a path the chat named is a file in the window's folder: asked once a path and window, so a component can wait on
    * it with `use`. A file made since is a link once the page is opened again. */

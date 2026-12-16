@@ -52,6 +52,8 @@ Every subagent is listed live with what it is doing right now, and so are the ag
 
 Press **⌘N** on Mac or **Ctrl+N** on Linux to open a connected window for a side task. It reads the same memory, and **Complete** hands what it did back to the main chat: its row moves to a "Handing off" shelf at the foot of the sidebar, then to "Completed", and you are taken to the main chat to see it arrive. In the main chat, a window you opened is one quiet line that says how it stands, talking with you, handing off or handed off, and opens it. The handoff shows the window’s name and summary, with an “Interrupted” label if it ended unexpectedly. A handoff the main chat is still writing stays on the "Handing off" shelf, even after the app restarts.
 
+If the agent is still working, **Complete** waits for it to finish. Click the clock to stop it and hand off now, or right-click the window and choose **Cancel queued completion** to keep the conversation open.
+
 Connected windows get a short title from your first message. Double-click to rename one, or right-click it in the sidebar and choose **Regenerate title** to use the conversation so far.
 
 <p align="center">

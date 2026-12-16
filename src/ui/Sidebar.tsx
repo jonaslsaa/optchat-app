@@ -5,6 +5,7 @@ import type { Handing, WindowState } from '../protocol.ts';
 import { canComplete } from '../window.ts';
 import { dragRun } from './drop.ts';
 import { Art } from './Art.tsx';
+import { Complete } from './Complete.tsx';
 import { label, NEW_WINDOW_SHORTCUT, useHeld } from './keys.ts';
 import { Rename } from './Rename.tsx';
 import { isObject } from './transcript.ts';
@@ -91,7 +92,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
     // on a shelf has neither: what is handed off stays, and a right click removes it (or a Pi that never answers Complete).
     const end = !connected ? undefined : canComplete(window) ? 'complete' : on ? undefined : 'close';
     return (
-      <li key={window.id} data-row={connected ? window.id : undefined} data-regenerate={window.titling ? 'busy' : started ? 'ready' : undefined} className="group/row relative">
+      <li key={window.id} data-row={connected ? window.id : undefined} data-completion={window.completionQueued ? window.id : undefined} data-regenerate={window.titling ? 'busy' : started ? 'ready' : undefined} className="group/row relative">
         <button type="button" aria-current={active || undefined} onClick={() => { onPick(); app.select(window.id); }}
           draggable={!!run} title={run ? 'Drag into the message to reference this conversation' : undefined}
           onDragStart={event => { if (run) dragRun(event.dataTransfer, profile, { kind: 'window', run }); }}
@@ -102,17 +103,17 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
             : on === 'completing' ? <span title="Handing off to the main chat" className="flex"><Spinner className="size-4 shrink-0 text-sidebar-muted-foreground" /></span>
             : window.completed ? <span title="Completed: handed to the main chat" className="flex"><CheckIcon aria-label="Completed" className="size-4 shrink-0 text-sidebar-muted-foreground" /></span>
             : <MessageSquareIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />}
-          {/* A row with a button shows it at its end while the pointer or the focus is on it, and always where there is no
+          {/* The queued clock stays visible. Other actions show on hover or focus, and always where there is no
               pointer to hover with. The title gives it room, so it is cut short before it. */}
           <span onDoubleClick={connected ? () => setRenaming(window.id) : undefined} className={cn('min-w-0 flex-1 truncate text-sm', window.titling && 'opacity-55', active ? 'font-medium text-foreground' : 'text-sidebar-foreground/80', (window.completed || name === UNTITLED) && 'text-sidebar-muted-foreground',
-            end && 'group-focus-within/row:pe-4 group-hover/row:pe-4 pointer-coarse:pe-4')}>{name}</span>
-          <span className={cn('flex h-6 shrink-0 items-center justify-end gap-1', end && 'group-focus-within/row:invisible group-hover/row:invisible pointer-coarse:invisible')}>
+            window.completionQueued ? 'pe-4' : end && 'group-focus-within/row:pe-4 group-hover/row:pe-4 pointer-coarse:pe-4')}>{name}</span>
+          <span className={cn('flex h-6 shrink-0 items-center justify-end gap-1', window.completionQueued ? 'invisible' : end && 'group-focus-within/row:invisible group-hover/row:invisible pointer-coarse:invisible')}>
             <WindowDot windows={[window]} />{hints && index < 9 && <Kbd className="bg-transparent text-2xs text-sidebar-muted-foreground/70 max-md:hidden">{label(`alt+${index + 1}`)}</Kbd>}
           </span>
         </button>
         {renaming === window.id ? <Rename window={window.id} name={name} done={() => setRenaming(undefined)} className="absolute inset-y-1 right-1.5 left-8" /> : end && (
-          <span className="absolute inset-y-0 right-1.5 hidden items-center group-focus-within/row:flex group-hover/row:flex pointer-coarse:flex">
-            {end === 'complete' ? <Button variant="ghost-muted" size="icon-xs" aria-label="Complete" title="Complete: hand this conversation to the main chat" onClick={() => { if (active) onPick(); void app.complete(window.id); }}><CheckIcon /></Button>
+          <span className={cn('absolute inset-y-0 right-1.5 flex items-center motion-safe:transition-opacity motion-safe:duration-150', !window.completionQueued && 'invisible opacity-0 group-focus-within/row:visible group-focus-within/row:opacity-100 group-hover/row:visible group-hover/row:opacity-100 pointer-coarse:visible pointer-coarse:opacity-100')}>
+            {end === 'complete' ? <Complete window={window} compact onHandOff={active ? onPick : undefined} />
               : <Button variant="ghost-muted" size="icon-xs" aria-label="Close window" title="Close window" onClick={() => void app.closeWindow(window.id)}><XIcon /></Button>}
           </span>
         )}

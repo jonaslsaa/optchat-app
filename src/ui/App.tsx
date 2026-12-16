@@ -22,7 +22,7 @@ import { BESIDE, Panel, panelLabel, type Shown } from './Panel.tsx';
 import { NewProfileDialog, ProfileName, Tabs } from './Profiles.tsx';
 import { Settings, Welcome } from './Settings.tsx';
 import { missing } from './Setup.tsx';
-import { Sidebar } from './Sidebar.tsx';
+import { Sidebar, SidebarFrame } from './Sidebar.tsx';
 import { KnownSkills } from './Skill.tsx';
 import { skillsOf } from './commands.ts';
 import { UpdateButton } from './Update.tsx';
@@ -143,7 +143,9 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   // A file the chat names is looked for in the folder this window runs in (the panel and the memory view are the main chat's).
   return (
     <InWindow value={window.id}><Conversations value={{ profile, state, agents, openAgent: delegates ? openAgent : undefined }}><div className="flex min-h-0 flex-1">
-      {sidebar && <div ref={drawer} className="max-md:enter max-md:enter-from-left max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-xl"><Sidebar state={state} profile={profile} list={list} selected={window.id} onPick={() => setOver(false)} /></div>}
+      {sidebar && <SidebarFrame ref={drawer} wide={wide} panel={!!panel && delegates && !sheet} width={state.sidebarWidth}>
+        <Sidebar state={state} profile={profile} list={list} selected={window.id} onPick={() => setOver(false)} />
+      </SidebarFrame>}
       {sidebar && <button type="button" aria-label="Close the sidebar" onClick={() => setOver(false)} className="enter fixed inset-0 z-30 bg-black/20 md:hidden dark:bg-black/60" />}
       {/* The keys in this column are the chat's, or the memory view's while that stands in its place (keys.ts): its top row
           too, where the focus is right after the memory view is chosen. */}

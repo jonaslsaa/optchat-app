@@ -298,6 +298,13 @@ async function pictures(browser: Browser, control: Client) {
   await work.getByText('Next I would wire the agents panel.').waitFor();
   await work.getByRole('button', { name: 'Complete' }).first().waitFor();
   await shot(work, '08-connected-window');
+  const divider = work.getByRole('separator', { name: 'Resize sidebar' });
+  await divider.hover();
+  await work.mouse.down();
+  await work.mouse.move(370, 300);
+  await shot(work, '342-wider-sidebar', divider);
+  await work.mouse.move(256, 300);
+  await work.mouse.up();
   // The window's row with the pointer on it: what its one button offers while the conversation is open, and once it is done.
   const row = work.getByRole('navigation', { name: 'Windows' }).getByRole('listitem').nth(1);
   await shot(work, '270-window-row-open', row);

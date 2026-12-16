@@ -79,6 +79,7 @@ export interface State {
   shelves: Record<Shelf, boolean>;
   /** Whether the sidebar stands beside the chat in a wide window, for every profile and the pages that stand in a chat's place. */
   sidebar: boolean;
+  sidebarWidth: number;
 }
 type Provider = Params<'signIn'>['provider'];
 export interface Refs { lines: Record<string, Span | null>; runs: Record<string, string | null> }
@@ -172,7 +173,7 @@ export function called(text: string) {
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class App {
-  state: State = { connection: 'connecting', profiles: [], tabs: [], windows: [], selected: {}, logs: {}, live: {}, sessions: {}, agents: {}, github: {}, models: {}, commands: {}, chats: {}, refs: {}, memory: {}, config: {}, usage: {}, attached: {}, edits: {}, cutOff: [], dismissed: {}, scans: {}, imports: {}, imported: {}, shelves: { completing: true, completed: false }, sidebar: true };
+  state: State = { connection: 'connecting', profiles: [], tabs: [], windows: [], selected: {}, logs: {}, live: {}, sessions: {}, agents: {}, github: {}, models: {}, commands: {}, chats: {}, refs: {}, memory: {}, config: {}, usage: {}, attached: {}, edits: {}, cutOff: [], dismissed: {}, scans: {}, imports: {}, imported: {}, shelves: { completing: true, completed: false }, sidebar: true, sidebarWidth: 256 };
   private client?: Client;
   private retrying?: ReturnType<typeof setTimeout>;
   private closed = false;
@@ -220,8 +221,8 @@ export class App {
     const before = this.state, next = { ...before, ...patch };
     // A lost connection is said once, for as long as it lasts: whatever fails meanwhile fails for that reason.
     this.state = next.connection === 'lost' || next.connection === 'refused' ? { ...next, error: undefined } : next;
-    const { tabs, profile, selected, shelves, sidebar } = this.state;
-    if (tabs !== before.tabs || profile !== before.profile || selected !== before.selected || shelves !== before.shelves || sidebar !== before.sidebar) this.storage().setItem(SAVED, JSON.stringify({ tabs, profile, selected, shelves, sidebar }));
+    const { tabs, profile, selected, shelves, sidebar, sidebarWidth } = this.state;
+    if (tabs !== before.tabs || profile !== before.profile || selected !== before.selected || shelves !== before.shelves || sidebar !== before.sidebar || sidebarWidth !== before.sidebarWidth) this.storage().setItem(SAVED, JSON.stringify({ tabs, profile, selected, shelves, sidebar, sidebarWidth }));
     for (const listener of this.listeners) listener();
   }
   private request<M extends Method>(method: M, params: Params<M>) {
@@ -257,7 +258,8 @@ export class App {
     const open = isObject(saved) && isObject(saved.shelves) ? saved.shelves : {}, shelves = { ...this.state.shelves };
     for (const name of SHELVES) { const was = open[name]; if (typeof was === 'boolean') shelves[name] = was; }
     const sidebar = isObject(saved) && typeof saved.sidebar === 'boolean' ? saved.sidebar : this.state.sidebar;
-    this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, windows: ordered(windows.windows), live: kept(this.state.live), sessions: kept(this.state.sessions), attached: typed(this.state.attached), error: undefined });
+    const sidebarWidth = isObject(saved) && typeof saved.sidebarWidth === 'number' ? saved.sidebarWidth : this.state.sidebarWidth;
+    this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, sidebarWidth, windows: ordered(windows.windows), live: kept(this.state.live), sessions: kept(this.state.sessions), attached: typed(this.state.attached), error: undefined });
     // Neither is waited for: looking for Pi takes a moment, and the chat does not need it to show.
     void this.ask('settings', {}).then(settings => settings && this.set({ settings }));
     void this.readThemes();
@@ -808,6 +810,7 @@ export class App {
   }
   async openFile(window: string, path: string, line?: number) { await this.ask('openFile', { window, path, line }); }
   async closeWindow(window: string) { await this.ask('close', { window }); }
+  resizeSidebar(sidebarWidth: number) { this.set({ sidebarWidth }); }
   toggleSidebar() { this.set({ sidebar: !this.state.sidebar }); }
   toggleShelf(shelf: Shelf) { this.set({ shelves: { ...this.state.shelves, [shelf]: !this.state.shelves[shelf] } }); }
   /** Answers a dialog, which then goes; one whose answer did not arrive stays to be answered again. */

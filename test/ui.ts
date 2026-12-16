@@ -1277,11 +1277,14 @@ test('⌘F in an agent\'s chat in the panel finds in that chat, with no way on t
   await agent(page, 'Draft the release notes').click();
   await back(page).waitFor();
   assert.deepEqual([await bars(), await page.evaluate(() => CSS.highlights.size)], [0, 0]);
+  const previous = panel(page).getByText('Draft release notes for 0.2.0', { exact: false });
+  await previous.waitFor();
   // Straight from one agent to another, by the line under the call that started it in the main chat: the way back has the
   // focus again, so ⌘F at once finds in the agent now open, and so does the menu bar's Find while the keys are the panel's.
   await page.getByRole('list', { name: 'The agents it started' }).getByRole('button', { name: /Run the shutdown test on Windows/ }).click();
   await panel(page).getByRole('heading', { name: 'Run the shutdown test on Windows' }).waitFor();
   await panel(page).getByText('ten-second grace', { exact: false }).first().waitFor();
+  assert.equal(await previous.count(), 0, 'Switching agents should replace the previous chat');
   assert.equal(await focused(page), 'Back to the lists');
   await page.keyboard.press('ControlOrMeta+f');
   await page.keyboard.type('grace');

@@ -140,6 +140,8 @@ const destination = {
 /** Only the profiles explicitly named here may use this machine. */
 export const Machine = Type.Object({ ...destination, profiles: OptIns }, { additionalProperties: false });
 export type Machine = Static<typeof Machine>;
+const MachineProfile = Type.Object({ id: MachineId, profile: Type.String() });
+const MachineMemory = Type.Object({ state: Type.Enum(['idle', 'syncing', 'complete', 'offline', 'failed', 'deleted']), error: Type.Optional(Type.String()) });
 const Machines = Type.Object({ machines: Type.Array(Machine) });
 
 /** One thing the app needs before it can run a chat. `ok`: there and new enough. `missing`: not there. `old`: there, and too
@@ -466,6 +468,9 @@ export const methods = {
 
   /** Machines set up for this home, including ones no profile uses yet. */
   machines: method(none, Machines),
+  /** Last observed sync state; reading it never wakes SSH. Delete removes just the offline copy until next use. */
+  machineMemory: method(MachineProfile, MachineMemory),
+  deleteMachineMemory: method(MachineProfile, MachineMemory),
   addMachine: method(Machine, Machines),
   /** Replace the destination by id. Omitting profiles keeps them only if host, user and port are unchanged. */
   updateMachine: method(Type.Object({ ...destination, profiles: Type.Optional(OptIns) }, { additionalProperties: false }), Machines),

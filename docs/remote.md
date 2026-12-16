@@ -29,3 +29,11 @@ Once the worker is listening the app opens a second Home socket, writes the `lin
 A worker receives the frozen view and instructions with a launch. Copying a full memory replica, opening remote windows and streaming live agent chats are separate steps, not part of this link.
 
 Two follow-ups for upgrades: the protocol check uses the app’s bundled pi-optchat, not the version running in Home. An already-running worker also keeps its loaded pi-optchat after a remote upgrade. Replacing that Pi automatically should wait until Home confirms the worker is idle.
+
+## Offline memory
+
+The first `busy` **or** `idle` from Home starts an independent `replica` channel for that enabled profile. It never delays the worker handshake. On the worker, Pi can already work from the frozen view; Pi owns the wait for memory tools and fallback to the last committed copy. `machineMemory({ id, profile })` reports the last observed state without connecting: `idle` (not yet checked), `syncing`, `complete`, `offline` (interrupted), `failed` (with `error`) or `deleted`.
+
+`replica.ts` checks Home's active generation, log fingerprint, settings and instructions every two seconds while linked. Only transfers hold SSH awake. A fresh remote manifest includes staged offsets, so an interrupted image or log can resume without copying its prefix again. `replica-wire.ts` frames the manifest, plan, binary chunks and final receipt inside the existing flow-controlled mux. `replica-store.ts` allows one writer per workspace; `pi-optchat/files` selects the files and stages and publishes the plan under `<workspace>/replica`. Runs, usage, sessions and credentials are not part of the copy.
+
+`deleteMachineMemory({ id, profile })` requires a connection and the profile's opt-in. It cancels a transfer, removes only `replica`, and returns `deleted` after confirmation. A marker beside it prevents background idle reconnections from recreating the copy until the next use (Home signals a new spawn, tell or resume with `useMemory`, or a window is explicitly used). This isn't a wipe: conversations, already received context, worker state, reports and sessions stay on the machine. Removing profile access stops sync but does not delete files.

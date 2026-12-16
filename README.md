@@ -41,6 +41,8 @@ The Memory view shows what the agent reads this turn, one line each: an icon say
 
 Give a profile access to another machine over SSH and ask the agent to send work there. A remote subagent can keep working while your laptop is offline and report back when you reconnect. Both machines need Pi and pi-optchat.
 
+Only the profiles you enable share their memory. Agents can start right away while the offline copy catches up, and an interrupted transfer picks up where it left off.
+
 Every local subagent is listed live with what it is doing right now, and so are the agents it started. A connected window has its own: the agents it starts are in its own panel and under its own messages, apart from the main chat's. Open one to read its chat, tell it something, interrupt it, stop it, or start a finished one again. In the chat, a speech bubble and “Update” mark progress messages, while a bot marks the final report. Agents started together that report at once arrive as one card, a tab for each or one under the other, as you choose in Appearance. When the app restarts on agents that were cut off, one bar offers to resume them, a line a profile; it never spends tokens on its own.
 
 <p align="center">

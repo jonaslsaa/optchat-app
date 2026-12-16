@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { createServer, type Socket } from 'node:net';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createServer, Socket } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { describeOwner, lockProfile, profileOwner, profileSocket } from 'pi-optchat/files';
-import { Machines } from '../src/server/remote/machines.ts';
+import { describeOwner, lockProfile, memoryDirectory, memoryManifest, profileOwner, profileSocket, readMemory } from 'pi-optchat/files';
+import { Machines, workspaceKey } from '../src/server/remote/machines.ts';
 import { Remote } from '../src/server/remote/remote.ts';
 import { startServer } from '../src/server/server.ts';
-import { createProfile, temporaryHome } from './support.ts';
+import { createProfile, temporaryHome, writeMemory } from './support.ts';
 
 async function until(check: () => boolean) {
   for (let i = 0; i < 1000; i++) { if (check()) return; await wait(10); }
@@ -20,7 +20,7 @@ async function until(check: () => boolean) {
 }
 
 /** A stand-in Home: keep the catalog open, send one message down each new link and collect the worker's answer. */
-async function owner(t: TestContext, home: string, name: string, retry = false) {
+async function owner(t: TestContext, home: string, name: string, retry = false, ready = 'busy') {
   const directory = createProfile(home, name);
   let catalog: Socket | undefined;
   const attempts: number[] = [], machines: string[][] = [], links = new Map<string, Socket>();
@@ -39,7 +39,7 @@ async function owner(t: TestContext, home: string, name: string, retry = false) 
         machine = frame.machine; links.set(machine, socket); attempts.push(Date.now());
         socket.write(JSON.stringify({ text: `from ${name} 🌍` }) + '\n');
       } else {
-        catalog!.write(JSON.stringify({ machine, kind: 'busy' }) + '\n');
+        catalog!.write(JSON.stringify({ machine, kind: ready }) + '\n');
         replies.push({ machine, ...frame });
       }
     });
@@ -47,12 +47,12 @@ async function owner(t: TestContext, home: string, name: string, retry = false) 
   server.listen(profileSocket(directory, 'remote'));
   await once(server, 'listening');
   t.after(() => { server.close(); });
-  return { directory, machines, links, attempts, replies, send(machine: string, kind = 'connect') {
-    catalog!.write(JSON.stringify({ machine, kind }) + '\n');
+  return { directory, machines, links, attempts, replies, send(machine: string, kind = 'connect', useMemory?: boolean) {
+    catalog!.write(JSON.stringify({ machine, kind, useMemory }) + '\n');
   } };
 }
 
-function accountFor(t: TestContext, home: string) {
+function accountFor(t: TestContext, home: string, idleMs = 300) {
   const account = temporaryHome(), pi = join(account, 'pi');
   const plugin = fileURLToPath(import.meta.resolve('pi-optchat/package.json'));
   mkdirSync(join(account, 'project'));
@@ -73,7 +73,7 @@ function accountFor(t: TestContext, home: string) {
   `, { mode: 0o700 });
   const bridges: ChildProcess[] = [], errors: string[] = [];
   const remote = new Remote({ home, owned: async () => {}, warn: (_, message) => errors.push(message), transport: {
-    idleMs: 300, backoffMs: 10, launch(args) {
+    idleMs, backoffMs: 10, launch(args) {
       const command = existsSync(join(account, 'deny')) ? 'echo Permission denied >&2; exit 255' : args.at(-1)!;
       const child = spawn('/bin/sh', ['-c', command], { cwd: account, env: { HOME: account, PATH: '/usr/bin:/bin',
         OPTCHAT_HOME: join(account, 'profiles'), OPTCHAT_APP_HOME: join(account, 'app'), PI_CODING_AGENT_DIR: join(account, 'agent'), OPTCHAT_DAEMON_IDLE_MS: '100' } });
@@ -203,4 +203,149 @@ test('server startup announces to an outside owner, starts only opted-in profile
   assert.equal(readFileSync(stopped, 'utf8'), 'mute owner\n');
   assert.equal(await profileOwner(mute), undefined);
   assert.equal((await profileOwner(work.directory))?.pid, process.pid);
+});
+
+test('memory follows a ready but idle link; Delete leaves the worker intact and an idle reconnect cannot undo it', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work', false, 'idle');
+  const { account, remote, lab, bridges } = accountFor(t, home);
+  const target = { id: 'lab', profile: 'work' }, state = () => remote.machineMemory(target).state;
+  const workspace = join(account, '.optchat-remote', workspaceKey('home:lab', 'work')), dir = join(workspace, 'replica');
+  writeMemory(work.directory, 2);
+  mkdirSync(join(work.directory, 'runs'));
+  for (const file of ['usage.jsonl', 'runs/log.jsonl']) writeFileSync(join(work.directory, file), 'private');
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  assert.equal(state(), 'idle');
+  assert.throws(() => remote.deleteMachineMemory({ ...target, profile: 'personal' }), /not enabled/);
+  assert.equal(bridges.length, 0);
+  await until(() => !!work.machines.length);
+  work.send('lab');
+  await until(() => state() === 'complete');
+  assert.equal((await readMemory(dir)).text(1), 'message 1');
+  for (const file of ['usage.jsonl', 'runs']) assert.equal(existsSync(join(dir, file)), false);
+  await until(() => !work.links.size); // Polling didn't prevent idle sleep.
+  const session = join(workspace, 'session.jsonl');
+  writeFileSync(session, 'still here');
+  assert.deepEqual(await remote.deleteMachineMemory(target), { state: 'deleted' });
+  assert.equal(readFileSync(session, 'utf8'), 'still here');
+  assert.equal(existsSync(join(workspace, 'remote.sock')), true);
+  assert.equal(existsSync(dir), false);
+  // Simulate a helper stopped after persisting deletion intent but before removing the previous copy.
+  writeMemory(dir, 1, () => 'not deleted yet');
+  remote.configure('home', []);
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await until(() => work.machines.length >= 2);
+  work.send('lab');
+  await until(() => state() === 'deleted');
+  assert.equal(work.replies[1].pid, work.replies[0].pid);
+  assert.equal(existsSync(dir), false);
+  work.send('lab', 'busy'); // A background overnight report, not a new task.
+  work.send('lab', 'idle');
+  await until(() => !work.links.size);
+  assert.equal(existsSync(dir), false);
+  assert.equal(state(), 'deleted');
+  work.send('lab');
+  await until(() => work.replies.length === 3);
+  // Make the first attempt to clear the marker fail. The retry must still know this is new work.
+  const marker = join(workspace, 'replica-deleted');
+  unlinkSync(marker);
+  mkdirSync(marker);
+  work.send('lab', 'busy', true);
+  await until(() => state() === 'failed');
+  rmdirSync(marker);
+  writeFileSync(marker, '');
+  await until(() => state() === 'complete');
+  assert.equal((await readMemory(dir)).text(1), 'message 1');
+});
+
+test('a worker answers before sync; reconnect resumes a partial copy, then appends, settings and rebuilds publish independently', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { account, remote, lab, bridges } = accountFor(t, home);
+  const target = { id: 'lab', profile: 'work' }, state = () => remote.machineMemory(target).state;
+  const dir = join(account, '.optchat-remote', workspaceKey('home:lab', 'work'), 'replica');
+  const image = 'images/abc.png', payload = Buffer.alloc(8 * 1024 * 1024, 23);
+  mkdirSync(join(work.directory, 'images'));
+  writeFileSync(join(work.directory, image), payload);
+  writeMemory(work.directory, 2);
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await until(() => !!work.machines.length);
+  work.send('lab');
+  await until(() => (statSync(join(dir, image + '.part'), { throwIfNoEntry: false })?.size ?? 0) >= 1024 * 1024);
+  assert.equal(work.replies[0].text, 'from work 🌍');
+  assert.equal(state(), 'syncing');
+  bridges[0].kill();
+  await until(() => !work.links.size);
+  assert.deepEqual(remote.machineMemory(target), { state: 'offline' });
+  const offset = memoryManifest(dir).staged?.[image] ?? 0;
+  assert.ok(offset >= 1024 * 1024 && offset < payload.length);
+  assert.equal(existsSync(join(dir, image)), false);
+  work.send('lab');
+  await until(() => state() === 'complete');
+  assert.deepEqual(readFileSync(join(dir, image)), payload);
+  const pipe = bridges[1].stdin;
+  assert.ok(pipe instanceof Socket);
+  assert.ok(pipe.bytesWritten < (payload.length - offset) * 1.34 + 128 * 1024);
+  const before = pipe.bytesWritten;
+  writeMemory(work.directory, 3);
+  const log = 'main/2026-01-01.jsonl';
+  await until(() => statSync(join(dir, log)).size === statSync(join(work.directory, log)).size);
+  assert.equal((await readMemory(dir)).text(2), 'message 2');
+  writeFileSync(join(work.directory, 'AGENTS.md'), 'Revised 🌍');
+  await until(() => readFileSync(join(dir, 'AGENTS.md'), 'utf8') === 'Revised 🌍');
+  assert.ok(pipe.bytesWritten - before < 16 * 1024, 'no second full copy');
+  const generation = 'memories/00000000-0000-0000-0000-000000000123';
+  writeMemory(join(work.directory, generation), 1, () => 'replacement');
+  writeFileSync(join(work.directory, 'active-memory.json'), JSON.stringify(generation));
+  await until(() => memoryDirectory(dir) === join(dir, generation));
+  assert.equal((await readMemory(memoryDirectory(dir))).text(0), 'replacement');
+});
+
+test('a staging error reaches Home during a large transfer; Delete cancels the retry without stopping the worker', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { account, remote, lab } = accountFor(t, home);
+  const target = { id: 'lab', profile: 'work' };
+  const dir = join(account, '.optchat-remote', workspaceKey('home:lab', 'work'), 'replica');
+  writeMemory(work.directory, 2);
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await until(() => !!work.machines.length);
+  work.send('lab');
+  await until(() => remote.machineMemory(target).state === 'complete');
+  const image = 'images/abc.png', stage = join(dir, image + '.part');
+  mkdirSync(join(work.directory, 'images'));
+  writeFileSync(join(work.directory, image), Buffer.alloc(8 * 1024 * 1024));
+  mkdirSync(stage, { recursive: true }); // Cannot open a directory for writing.
+  writeMemory(work.directory, 3);
+  await until(() => remote.machineMemory(target).state === 'failed');
+  assert.match(remote.machineMemory(target).error ?? '', /EISDIR/);
+  assert.equal((await readMemory(dir)).root.length, 2, 'the last good memory is still readable');
+  rmdirSync(stage);
+  await until(() => !!statSync(stage, { throwIfNoEntry: false })?.size);
+  await remote.deleteMachineMemory(target);
+  work.links.get('lab')!.write(JSON.stringify({ text: 'same link' }) + '\n');
+  await until(() => work.replies.length === 2);
+  assert.equal(work.replies[1].text, 'same link');
+  assert.equal(remote.machineMemory(target).state, 'deleted');
+  assert.equal(existsSync(dir), false);
+});
+
+test('an idle window retries a failed copy on a later Home edit without reconnecting', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work', false, 'idle');
+  const { account, remote, lab, bridges } = accountFor(t, home, 15_000);
+  const target = { id: 'lab', profile: 'work' };
+  const dir = join(account, '.optchat-remote', workspaceKey('home:lab', 'work'), 'replica');
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await until(() => !!work.machines.length);
+  work.send('lab');
+  await until(() => remote.machineMemory(target).state === 'complete');
+  const deleting = remote.deleteMachineMemory(target);
+  remote.useMemory('work', 'lab'); // New window demand while Delete is still in flight.
+  await deleting;
+  await until(() => remote.machineMemory(target).state === 'complete');
+  const stage = join(dir, 'AGENTS.md.part');
+  mkdirSync(stage);
+  writeFileSync(join(work.directory, 'AGENTS.md'), 'first update');
+  await until(() => remote.machineMemory(target).state === 'failed');
+  rmdirSync(stage);
+  writeFileSync(join(work.directory, 'AGENTS.md'), 'second update');
+  await until(() => readFileSync(join(dir, 'AGENTS.md'), 'utf8') === 'second update');
+  assert.equal(bridges.length, 1);
 });

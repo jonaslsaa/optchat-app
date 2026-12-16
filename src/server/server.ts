@@ -163,6 +163,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     usage: ({ profile, range }) => usage(profileDirectory(home, profile), range, now()),
     update: () => ({ ...updating && { update: updating } }),
     updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },
+    machineMemory: params => remote.machineMemory(params), deleteMachineMemory: params => remote.deleteMachineMemory(params),
     machines: () => machines.list(), addMachine: params => machines.add(params), updateMachine: params => machines.update(params),
     removeMachine: params => machines.remove(params), enableMachine: params => machines.enable(params), sshHosts: async () => ({ hosts: await sshHosts(sshConfig) }),
     settings: () => settings,

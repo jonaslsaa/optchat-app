@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { helper, sshArgs, type Target } from './bootstrap.ts';
-import { Mux, VERSION, type Control, type ReplicaChannel, type WorkerChannel, type WorkerSpec } from './mux.ts';
+import { Mux, VERSION, type Control, type WorkerSpec } from './mux.ts';
 import type { Probe } from './probe.ts';
 
 type State = { status: 'disconnected' | 'connecting' } | { status: 'online'; boot: string }
@@ -166,7 +166,7 @@ class Connection {
   ping() { return this.request('ping').finally(this.hold()); }
   probe() { return this.request('probe').finally(this.hold()) as Promise<Probe>; }
   ensure(worker: WorkerSpec) { return this.request(worker).finally(this.hold()); }
-  open(stream: Duplex, kind: 'echo' | WorkerChannel | ReplicaChannel) {
+  open(stream: Duplex, kind: Parameters<Mux['open']>[1]) {
     if (!this.done) throw new Error('SSH disconnected');
     this.mux!.open(stream, kind);
   }

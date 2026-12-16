@@ -158,6 +158,8 @@ The update button is always at the sidebar's foot (in the top row while the side
 
 ## Agents
 
+Agents on another machine have a server icon and its name in the list and in their chat. The last reported state stays visible through an SSH drop, marked **Offline** instead of pulsing. The panel keeps what it has read and requests the next messages on reconnect. Opening a finished chat uses the copy Pi brought home.
+
 pi-optchat tells an RPC host almost nothing of its agents: a count in the status line, the id the `spawn` call answers with, and the report. What an agent is and does is in the profile's files, which pi-optchat writes as it goes: a record of each run (`runs/<id>.optchat.json`, read with pi-optchat's own `readRuns`) and the run's Pi session file, which grows by a line as each message ends. So the server reads those ([server.md](server.md): `agents`, `agent`), and the panel shows an agent's messages as they end, not its words as they are written.
 
 - **In the chat that started them.** Under a `spawn` call is a line for each agent it started, as the list has it: the same mark, its title, what it is doing now or how it ended, and how long it has worked, which a click opens in the panel. A reply that is folded shut shows them under its fold while one of them works; once all have ended they are folded away with the rest of its work, and their reports are in the chat by then. An agent the list does not have (its record is gone, or it ended before the newest eight the list keeps) has no line, and the call says what it started, as it always did. An agent's own agents are not there: they are the panel's, under the agent. In an agent's chat in the panel, its own calls have the lines of its agents the same way.

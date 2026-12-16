@@ -85,7 +85,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   ui = resolve(ui);
   home = resolve(home); // Pi runs in each window's directory, and has to find the same profiles from there.
   app = resolve(app); // And npm runs in the app's folder, where a path that is not whole would be another folder.
-  const profiles = new Profiles(home), agents = new Agents(home), github = new GitHub(profiles, gh), sockets = new WebSocketServer({ noServer: true });
+  const profiles = new Profiles(home), github = new GitHub(profiles, gh), sockets = new WebSocketServer({ noServer: true });
   let closing = false;
   const send = (socket: WebSocket, message: ServerMessage) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
   const push = (push: Push) => { for (const socket of sockets.clients) send(socket, push); };
@@ -99,6 +99,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     const window = windows.list().windows.find(w => w.profile === profile && w.role === 'main');
     if (window) push({ push: 'window', window, error });
   } });
+  const agents = new Agents(home, { remote, start: profile => windows.owned(profile) });
   // A window runs in the folder the settings name, unless that folder is gone since it was kept.
   const windows: Windows = new Windows({ home, app, grace, push, announce: profile => remote.announce(profile), cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
   const imports = new Imports({ home, histories, app, owned: profile => windows.owned(profile) });
@@ -137,8 +138,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       return { editors: [...found.keys()].map(id => ({ id, label: EDITORS[id].label })), current: preferred(found, settings.editor) };
     },
     config: params => profiles.config(params), configure: params => profiles.configure(params), instruct: params => profiles.instruct(params),
-    // An agent is reached through the Pi that has its profile open, and a message to one is worth starting that Pi for.
-    tellAgent: async params => { await windows.owned(params.profile); return agents.tell(params); },
+    tellAgent: params => agents.tell(params),
     interruptAgent: params => agents.interrupt(params), stopAgent: params => agents.stop(params),
     cutOff: async () => ({ profiles: (await Promise.all(profiles.list().profiles.map(async ({ name }) => ({ profile: name, agents: await agents.cutOff(name) })))).filter(cut => cut.agents.length) }),
     // As a message to an agent is, resuming them is worth starting the Pi that reaches them.
@@ -214,7 +214,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     if (!file.startsWith(ui + sep) || !existsSync(file) || !statSync(file).isFile()) return undefined;
     return { type: TYPES[extname(file)] ?? 'application/octet-stream', cache: path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', data: readFileSync(file) };
   };
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     // No page may show this one in a frame, and this one loads nothing from elsewhere: what the agent writes is shown as
     // Markdown, and must not be able to fetch an address of its choosing.
     response.setHeader('x-frame-options', 'DENY');
@@ -229,7 +229,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       if (tool || pathname === '/file') {
         // A file on this machine or a tool's result in an agent session is for the page alone.
         if (searchParams.get('token') !== token) { response.writeHead(404).end(); return; }
-        const shown = tool ? agents.image(tool[1], tool[2], Number(tool[3])) : picture(searchParams.get('path') ?? '');
+        const shown = tool ? await agents.image(tool[1], tool[2], Number(tool[3])) : picture(searchParams.get('path') ?? '');
         if (shown) response.writeHead(200, { 'content-type': shown.type, 'cache-control': 'no-store' }).end(shown.data);
         else response.writeHead(404).end();
         return;

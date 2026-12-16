@@ -18,7 +18,7 @@ import { older } from '../src/server/setup.ts';
 export async function fakeOwner(directory: string, clock: () => number, optchat = '0.12.2') {
   const path = profileSocket(directory, 'windows');
   const run = (id: string) => readRuns(directory).find(run => run.id === id);
-  const save = (run: RunInfo) => writeFileSync(join(directory, 'runs', `${run.id}.optchat.json`), JSON.stringify(run));
+  const save = (run: RunInfo) => writeFileSync(join(directory, 'runs', run.machine ? 'remote' : '', `${run.id}.optchat.json`), JSON.stringify(run));
   const told = (run: RunInfo, text: string): RunInfo => ({ ...run, guidance: [...run.guidance, { text, date: clock(), state: 'queued', from: 'user' }] });
   const acts: Record<string, (run: RunInfo, text: string) => RunInfo> = {
     say: (run, text) => { if (!working(run)) throw new Error(`No running subagent ${run.id}.`); return told(run, text); },

@@ -330,6 +330,9 @@ async function pictures(browser: Browser, control: Client) {
   await paused.getByRole('button', { name: 'Stop the agent' }).click();
   await paused.getByRole('button', { name: 'Resume queue' }).waitFor();
   await shot(paused, '05e-queue-paused-narrow');
+  await paused.getByRole('textbox', { name: 'Message' }).fill('I’ll send the notes later');
+  await paused.getByLabel('Messages waiting for the agent').getByRole('button', { name: 'Resume queue' }).waitFor();
+  await shot(paused, '05f-queue-paused-draft');
   await paused.getByRole('button', { name: 'Remove queued message' }).click();
   await paused.context().close();
 

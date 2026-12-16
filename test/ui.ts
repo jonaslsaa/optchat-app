@@ -435,12 +435,12 @@ test('stopping leaves follow-ups paused; remove one and resume the rest', async 
   await resume.waitFor();
   await box.fill('A new draft');
   await page.getByRole('button', { name: 'Send', exact: true }).waitFor();
-  assert.equal(await resume.count(), 0);
-  await box.fill('');
+  await waiting.getByRole('button', { name: 'Resume queue' }).waitFor();
   await resume.click();
   await waiting.waitFor({ state: 'detached' });
   await page.locator('.bg-message').filter({ hasText: 'Send this' }).waitFor();
   assert.equal(await page.getByText('Discard this').count(), 0);
+  assert.equal(await value(box), 'A new draft');
   await page.context().close();
 });
 

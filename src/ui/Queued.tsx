@@ -1,5 +1,5 @@
 import { ArrowUpIcon, CornerUpRightIcon, ImageIcon, ListPlusIcon, PencilIcon, XIcon } from 'lucide-react';
-import { useContext, useState } from 'react';
+import { useContext, useState, type Ref } from 'react';
 import type { WindowState } from '../protocol.ts';
 import { CiteGroup } from './Cite.tsx';
 import { inlined, previewed, yours } from './cite.ts';
@@ -27,7 +27,7 @@ function Actions({ window, id, busy }: { window: WindowState; id: string; busy: 
 
 /** Pi already has `messages`, including any native follow-ups (`later`). Only the app's follow-ups have an id and
  * can be changed one by one. The agent panel has no window and only the first kind of message. */
-export function Queued({ messages, later = 0, window }: { messages: readonly string[]; later?: number; window?: WindowState }) {
+export function Queued({ messages, later = 0, window, resumeSlot }: { messages: readonly string[]; later?: number; window?: WindowState; resumeSlot?: Ref<HTMLSpanElement> }) {
   const [expanded, setExpanded] = useState(!!window?.queue?.editing), known = useContext(KnownSkills);
   const queue = window?.queue, items = queue?.items ?? [], busy = !!(queue?.editing || queue?.sending);
   const count = messages.length + items.length, folds = count > 3, shown = folds && !expanded ? 2 : count;
@@ -59,7 +59,7 @@ export function Queued({ messages, later = 0, window }: { messages: readonly str
         {expanded ? 'Show fewer messages' : `Show ${count - shown} more messages`}
       </Button></li>}
       {queue?.paused && <li className="text-end text-muted-foreground text-xs [overflow-wrap:anywhere]">
-        <span role="status">Queue paused · {queue.paused}</span>
+        <span role="status">Queue paused · {queue.paused}</span><span ref={resumeSlot} />
       </li>}
     </ol>
   );

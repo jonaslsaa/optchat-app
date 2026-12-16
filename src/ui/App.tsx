@@ -134,11 +134,12 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
   useAgents(profile, { closed: own || !panel, pulse: `${pulse} ${owns}`, busy: handingOff(owns, state.agents[profile]) || polled(own ? [] : agents ?? [], outside) || !own && agentsWork, connected: state.connection === 'open' });
   // A connected window's own chat says when its agents start and report, so only one of them at work has it read again and again.
   useAgents(profile, { under: parent, closed: own && parent !== undefined && !panel, pulse, busy: polled(agents ?? [], window?.outside !== undefined), connected: state.connection === 'open' });
+  const [resumeSlot, setResumeSlot] = useState<HTMLSpanElement | null>(null);
   if (!window) return <p className="m-auto text-muted-foreground text-sm">Opening {profileName(state, profile)}…</p>;
   const machine = window.machine && machineName(state, window.machine);
   const more = !own && log && log.entries.length > 0 && log.entries[0].i > 0;
   const queued = [...live.queued.steering, ...live.queued.followUp];
-  const queue = (queued.length > 0 || !!window.queue?.items.length) && <Queued messages={queued} later={live.queued.followUp.length} window={window} />;
+  const queue = (queued.length > 0 || !!window.queue?.items.length) && <Queued resumeSlot={setResumeSlot} messages={queued} later={live.queued.followUp.length} window={window} />;
   // Nothing has been said here, as far as is known: a window that may have a conversation waits for it rather than say so.
   const fresh = items.length === 0 && !queue && (own ? window.status === 'stopped' || session !== undefined : log !== undefined);
   // A file the chat names is looked for in the folder this window runs in (the panel and the memory view are the main chat's).
@@ -193,7 +194,7 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
             // The line goes when the panel opens: the focus goes first to the panel's button, where closing the panel brings it back.
             <AtWork agents={agents} under={parent} onOpen={() => { panelButton.current?.focus(); setPanel({}); }} />
           )}
-          {importing && !own ? <ImportLine status={importing} onShow={onImport} /> : window.outside ? <Outside window={window} outside={window.outside} models={state.models[window.id]} /> : <Composer key={state.edits[window.id]?.id} ref={composer} state={state} window={window} live={live} chat={items} onMachines={onMachines} onSend={toChat} />}
+          {importing && !own ? <ImportLine status={importing} onShow={onImport} /> : window.outside ? <Outside window={window} outside={window.outside} models={state.models[window.id]} /> : <Composer key={state.edits[window.id]?.id} ref={composer} resumeSlot={resumeSlot} state={state} window={window} live={live} chat={items} onMachines={onMachines} onSend={toChat} />}
           {fresh && !memory && <div className="flex-[1.6]" />}
         </KnownSkills>
       </main>

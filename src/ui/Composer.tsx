@@ -1,6 +1,6 @@
 import { CircleAlertIcon, CornerUpRightIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, PlayIcon, QuoteIcon, WifiOffIcon, XIcon } from 'lucide-react';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import type { PiRecord, WindowState } from '../protocol.ts';
 import { command } from '../window.ts';
 import { anchorOf, CiteCommentPopover, useMarks, type CiteAnchor } from './Cite.tsx';
@@ -95,7 +95,7 @@ export function SendButton({ steer, queue = false, resume = false, ...props }: {
  * (MIT, see THIRD_PARTY_NOTICES.md), over a box of plain text where the skills and files a message names are chips (`Prompt`).
  * What the message cites (`ref.cite` adds to it) stands over the box as chips, as its images do, and is sent in front of what
  * is typed (`citing`). */
-export function Composer({ state, window, live, chat, onMachines, onSend, ref }: { state: State; window: WindowState; live: Live; chat: readonly Item[]; onMachines: () => void; onSend?: () => void; ref?: Ref<{ cite: (cite: Cite, anchor?: CiteAnchor) => void; closeComment: () => void }> }) {
+export function Composer({ state, window, live, chat, resumeSlot, onMachines, onSend, ref }: { resumeSlot: HTMLSpanElement | null; state: State; window: WindowState; live: Live; chat: readonly Item[]; onMachines: () => void; onSend?: () => void; ref?: Ref<{ cite: (cite: Cite, anchor?: CiteAnchor) => void; closeComment: () => void }> }) {
   // The message as it would be sent: what is typed, under what it cites. The box holds the one, and the chips are the other.
   const edit = state.edits[window.id];
   const [draft, setDraft] = useState(() => edit?.text ?? app.draft(window.id)), [sending, setSending] = useState(false), { cites, text } = useMemo(() => cited(draft), [draft]);
@@ -179,7 +179,10 @@ export function Composer({ state, window, live, chat, onMachines, onSend, ref }:
   const empty = !text.trim() && !images.length && !cites.length;
   const unbound = offline && !edit && (!window.agent || window.completing || window.completed);
   const blocked = unbound || offline && !cites.length && command(text.trim());
-  const resume = !offline && empty && !!window.queue?.paused && (window.status === 'idle' || window.status === 'stopped');
+  // With a draft, Send keeps its place and Resume moves to the pause notice in the chat.
+  const paused = !offline && window.queue?.paused && (window.status === 'idle' || window.status === 'stopped');
+  const resume = () => void app.queueAction({ window: window.id, action: 'resume' });
+  const resumeDisabled = !!(window.queue?.editing || window.queue?.sending || reading || sending);
   const placeholder = edit ? 'Edit queued message' : unbound ? 'Draft a message for when you’re back online' : offline ? `Queue a message for ${machine}` : running ? 'Steer the agent, or queue a message for later' : window.role === 'main' ? 'Message the main chat' : window.completed ? 'A message starts a new connected window' : 'Message this window';
 
   const send = async (later: boolean, override?: string) => {
@@ -247,6 +250,9 @@ export function Composer({ state, window, live, chat, onMachines, onSend, ref }:
   return (
     <div data-keys="chat" className="shrink-0 px-3 pb-3 sm:px-12 sm:pb-4">
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2">
+        {paused && !empty && !edit && resumeSlot && createPortal(
+          <Button size="xs" variant="outline" className="ms-2 align-middle" aria-label="Resume queue" disabled={resumeDisabled} onClick={resume}>Resume</Button>, resumeSlot,
+        )}
         {!offline && live.dialogs.map(dialog => <Dialog key={String(dialog.id)} window={window.id} dialog={dialog} />)}
         {window.error && (machine ? <p role="alert" className="rounded-lg bg-error-surface px-3 py-2 text-error-foreground text-sm [overflow-wrap:anywhere]">
           {window.error} <button type="button" className="font-medium underline underline-offset-2" onClick={onMachines}>Check {machine} in Machines</button>
@@ -355,8 +361,8 @@ export function Composer({ state, window, live, chat, onMachines, onSend, ref }:
             {edit ? <>
               <Button variant="ghost-muted" title="Cancel (Esc)" disabled={sending} onClick={cancelEdit}>Cancel</Button>
               <Button title={`Save (${label('enter')})`} disabled={blocked || empty || sending || reading > 0} onClick={() => void send(false)}>Save</Button>
-            </> : resume ? (
-              <SendButton steer={false} resume disabled={!!(window.queue?.editing || window.queue?.sending || reading || sending)} onClick={() => void app.queueAction({ window: window.id, action: 'resume' })} />
+            </> : paused && empty ? (
+              <SendButton steer={false} resume disabled={resumeDisabled} onClick={resume} />
             ) : running && empty ? (
               <button type="button" aria-label="Stop the agent" title="Stop (Esc Esc)" onClick={() => void stop()} className={cn('flex size-8 shrink-0 items-center justify-center rounded-full bg-destructive/90 text-white shadow-destructive/24 shadow-xs inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:shadow-none', armed && 'outline-2 outline-destructive/45 outline-offset-2')}>
                 <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5" /></svg>

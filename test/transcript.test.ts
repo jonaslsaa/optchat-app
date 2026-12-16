@@ -190,11 +190,14 @@ test('a connected window you opened is a line of its own, which knows its conver
   const after = parts(logged([...log, entry(2, 'work', 1080, handoff)]), before);
   assert.partialDeepStrictEqual(after, [{ type: 'window', agent: '7c41d2e0', ended: at(1080) }, {}, { type: 'work', reports: [{ agent: '7c41d2e0' }] }]);
   assert.deepEqual([after[0] === before[0], after[1] === before[1]], [false, true]);
-  const [{ body }] = reported(handoff), summary = 'Bumped it.\n[7c41d2e0] completed\nFull transcript: /s.jsonl';
+  const [{ body }] = reported(handoff), summary = 'Bumped it.';
   assert.equal(copied(body), summary);
   const interrupted = body.replace('completed by user', 'interrupted (owner-stopped)');
   assert.deepEqual(plainly(interrupted), { handoff: { interrupted: 'owner-stopped' }, text: summary });
   assert.equal(copied(interrupted), `Interrupted.\n\n${summary}`);
+  // The window's evidence can include child runs. A transcript mentioned in the summary itself stays put.
+  const quoted = 'Full transcript: /example.jsonl\nKeep this one.';
+  assert.equal(copied(`${body.replace(summary, quoted)}\n[9b2e4f17] failed · parent 7c41d2e0\nNo transcript available. Run metadata: /child.json\n[ab123456] running\nFull chat: zoom("ab123456")`), quoted);
   // Words that only look like it are a report.
   assert.deepEqual(plainly('Connected conversation completed by user. Or did it?'), { text: 'Connected conversation completed by user. Or did it?' });
   assert.equal(parts(logged([entry(0, 'work', 0, '[1a2b3c4d] User started a connected conversation, it says.')]))[0].type, 'work');

@@ -294,6 +294,8 @@ export type Part = { key: number; items: readonly Item[] } & (
 const OPENED = /^\[([\w-]+)\] User started a connected conversation in .+?\. That agent is handling this request with the user directly; don't do it yourself\. Initial message: ([\s\S]*)\n\n(?:Use tell with this agent ID|It runs in another Pi process)[^\n]*$/;
 /** How the handoff of a connected conversation begins, completed or cut off (pi-optchat's `deliverHandoff`). */
 const HANDED = /^Connected conversation (?:completed by user|interrupted \(([\w-]+)\))\. This describes the conversation ending, not proof that every task succeeded\.\n/;
+/** The window and any child runs pi-optchat lists after the summary. Only remove complete records at the very end. */
+const HANDOFF_SOURCES = /(?:\n\[[\w-]+\] \w+(?: · parent [\w-]+)?\n(?:Full transcript: .+|No transcript available\. Run metadata: .+|Full chat: zoom\("[\w-]+"\))(?:\nTranscript read failed: .+)?)+$/;
 
 const inReply = ({ kind }: Item) => kind === 'talk' || kind === 'tool' || kind === 'echo';
 const same = (a: Item, b: Item) => a === b || a.key === b.key && a.kind === b.kind && a.date === b.date && a.text === b.text && a.streaming === b.streaming && a.call === b.call && a.handoff === b.handoff && a.pending === b.pending;
@@ -401,7 +403,7 @@ export function reported(text: string): Report[] {
  * failed, which `ended` says. */
 export function plainly(body: string): { ended?: 'failed' | 'stopped'; handoff?: { interrupted?: string }; lead?: string; text: string } {
   const handoff = HANDED.exec(body);
-  if (handoff) return { handoff: { interrupted: handoff[1] }, text: body.slice(handoff[0].length) };
+  if (handoff) return { handoff: { interrupted: handoff[1] }, text: body.slice(handoff[0].length).replace(HANDOFF_SOURCES, '') };
   for (const [said, lead] of STOPPED) if (body.startsWith(said)) return { ended: 'stopped', lead, text: body.slice(said.length).replace(/^\s*Its last message before the stop:\n/, '').trim() };
   const [cut, how] = /^(?:Task (error|aborted)|Launch (failed)|(failed)|(stopped)): /.exec(body)?.filter(Boolean) ?? [];
   if (cut) return { ended: how === 'aborted' || how === 'stopped' ? 'stopped' : 'failed', lead: how === 'aborted' || how === 'stopped' ? 'Stopped.' : 'Failed.', text: body.slice(cut.length) };

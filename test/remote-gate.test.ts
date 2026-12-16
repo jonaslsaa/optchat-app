@@ -112,6 +112,15 @@ for (const failure of ['SSH login', 'worker setup']) test(`failed ${failure} wai
   assert.equal(bridges.length, 2);
 });
 
+test('a removed project folder does not strand a one-shot overnight drain', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work', 'drain');
+  const { account, remote, lab } = accountFor(t, home);
+  rmdirSync(join(account, 'project'));
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await until(() => !!work.replies.length);
+  assert.equal(work.replies[0].cwd, account);
+});
+
 test('a successful manual check revives a one-shot overnight drain after SSH login failed', async t => {
   const home = temporaryHome(), work = await owner(t, home, 'work', 'drain');
   const { account, remote, lab, bridges, errors } = accountFor(t, home);

@@ -69,7 +69,7 @@ function attach(openChannel: (link: Connection, wire: Wire) => void, events: Win
   const detach = async () => { detached = true; cancelled.resolve(); unsubscribe(); wire?.destroy(); };
   async function open() {
     const link = await Promise.race([ready(), cancelled.promise]);
-    if (!link || detached) throw disconnected();
+    if (!link || detached || stopping) throw disconnected();
     connection = link;
     const synced = Promise.withResolvers<void>();
     const stream: Wire = new WindowWire(frame => {

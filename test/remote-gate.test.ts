@@ -604,7 +604,7 @@ test('a completed window on an unreachable machine can be removed locally but no
   await windows.complete({ window: state.id });
   await until(() => remote.destination('work', lab.id).ssh.status.status === 'disconnected');
   writeFileSync(join(account, 'deny'), '');
-  await assert.rejects(windows.release(lab.id, ['work'], true), /Permission denied/);
+  await assert.rejects(windows.release(lab.id, ['work'], true), /Remove only/);
   assert.ok(state.offline);
   await assert.rejects(windows.release(lab.id, ['work'], true), /Remove only/);
   const attempts = bridges.length;

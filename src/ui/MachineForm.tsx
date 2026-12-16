@@ -130,7 +130,9 @@ function Remove({ machine, cancel, onDone }: { machine: Machine; cancel: () => v
     {here.length > 0 && here.every(disposable) && <p className="mt-2 text-muted-foreground text-xs">
       This also closes {here.length} {here.every(w => w.completed) ? 'completed' : 'connected'} {here.length === 1 ? 'window' : 'windows'}.
     </p>}
-    {active && <p className="mt-2 text-warning-foreground text-xs">Agents may still be working on {name}. Removing it disconnects them without stopping them.</p>}
+    {active && <p className="mt-2 text-warning-foreground text-xs">
+      Agents may still be working on {name}. Removing it disconnects them without stopping them{count ? ', and deleting copies removes the memory they read from' : ''}.
+    </p>}
     {problem && <p role="alert" className="mt-2 text-error-foreground text-xs">{problem}</p>}
     <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
       {saving && <Spinner />}

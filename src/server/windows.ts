@@ -338,16 +338,20 @@ export class Windows {
       const names = blocked.map(({ state: w }) => `${w.name ?? w.title ?? w.agent ?? w.id} (${w.profile})`);
       throw new Error(`Close ${names.join(', ')} on ${machine} first.`);
     }
-    if (requireStop && affected.some(w => w.state.offline)) throw new Error(`Reconnect to ${machine} to close its windows and delete the offline copies, or choose “Remove only”.`);
-    await Promise.all(affected.map(async opened => {
+    const offlineHint = () => new Error(`Reconnect to ${machine} to close its windows and delete the offline copies, or choose “Remove only”.`);
+    if (requireStop && affected.some(w => w.state.offline)) throw offlineHint();
+    const results = await Promise.allSettled(affected.map(async opened => {
       const { state } = opened, window = state.id;
       try { await this.close({ window, forget: state.offline || undefined }); }
       catch (error) {
         // A sleeping connection may only discover that the host is gone when asked to stop.
+        if (requireStop && (state.offline || state.closeFailed)) throw offlineHint();
         if (requireStop || !safe(opened) || !(state.offline || state.closeFailed)) throw error;
         await this.close({ window, forget: true });
       }
     }));
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) throw failed.reason;
   }
   async close({ window, forget }: Params<'close'>, replacement?: string): Promise<Result<'close'>> {
     const opened = this.get(window);

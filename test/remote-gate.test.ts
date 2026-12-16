@@ -47,12 +47,12 @@ async function owner(t: TestContext, home: string, name: string, retry = false, 
   server.listen(profileSocket(directory, 'remote'));
   await once(server, 'listening');
   t.after(() => { server.close(); });
-  return { directory, machines, links, attempts, replies, send(machine: string, kind = 'connect') {
-    catalog!.write(JSON.stringify({ machine, kind }) + '\n');
+  return { directory, machines, links, attempts, replies, send(machine: string, kind = 'connect', useMemory?: boolean) {
+    catalog!.write(JSON.stringify({ machine, kind, useMemory }) + '\n');
   } };
 }
 
-function accountFor(t: TestContext, home: string) {
+function accountFor(t: TestContext, home: string, idleMs = 300) {
   const account = temporaryHome(), pi = join(account, 'pi');
   const plugin = fileURLToPath(import.meta.resolve('pi-optchat/package.json'));
   mkdirSync(join(account, 'project'));
@@ -73,7 +73,7 @@ function accountFor(t: TestContext, home: string) {
   `, { mode: 0o700 });
   const bridges: ChildProcess[] = [], errors: string[] = [];
   const remote = new Remote({ home, owned: async () => {}, warn: (_, message) => errors.push(message), transport: {
-    idleMs: 300, backoffMs: 10, launch(args) {
+    idleMs, backoffMs: 10, launch(args) {
       const command = existsSync(join(account, 'deny')) ? 'echo Permission denied >&2; exit 255' : args.at(-1)!;
       const child = spawn('/bin/sh', ['-c', command], { cwd: account, env: { HOME: account, PATH: '/usr/bin:/bin',
         OPTCHAT_HOME: join(account, 'profiles'), OPTCHAT_APP_HOME: join(account, 'app'), PI_CODING_AGENT_DIR: join(account, 'agent'), OPTCHAT_DAEMON_IDLE_MS: '100' } });
@@ -229,6 +229,8 @@ test('memory follows a ready but idle link; Delete leaves the worker intact and 
   assert.equal(readFileSync(session, 'utf8'), 'still here');
   assert.equal(existsSync(join(workspace, 'remote.sock')), true);
   assert.equal(existsSync(dir), false);
+  // Simulate a helper stopped after persisting deletion intent but before removing the previous copy.
+  writeMemory(dir, 1, () => 'not deleted yet');
   remote.configure('home', []);
   remote.configure('home', [{ ...lab, profiles: ['work'] }]);
   await until(() => work.machines.length >= 2);
@@ -236,7 +238,14 @@ test('memory follows a ready but idle link; Delete leaves the worker intact and 
   await until(() => state() === 'deleted');
   assert.equal(work.replies[1].pid, work.replies[0].pid);
   assert.equal(existsSync(dir), false);
-  work.send('lab', 'busy');
+  work.send('lab', 'busy'); // A background overnight report, not a new task.
+  work.send('lab', 'idle');
+  await until(() => !work.links.size);
+  assert.equal(existsSync(dir), false);
+  assert.equal(state(), 'deleted');
+  work.send('lab');
+  await until(() => work.replies.length === 3);
+  work.send('lab', 'busy', true);
   await until(() => state() === 'complete');
   assert.equal((await readMemory(dir)).text(1), 'message 1');
 });
@@ -308,4 +317,26 @@ test('a staging error reaches Home during a large transfer; Delete cancels the r
   assert.equal(work.replies[1].text, 'same link');
   assert.equal(remote.machineMemory(target).state, 'deleted');
   assert.equal(existsSync(dir), false);
+});
+
+test('an idle window retries a failed copy on a later Home edit without reconnecting', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work', false, 'idle');
+  const { account, remote, lab, bridges } = accountFor(t, home, 15_000);
+  const target = { id: 'lab', profile: 'work' };
+  const dir = join(account, '.optchat-remote', workspaceKey('home:lab', 'work'), 'replica');
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await until(() => !!work.machines.length);
+  work.send('lab');
+  await until(() => remote.machineMemory(target).state === 'complete');
+  await remote.deleteMachineMemory(target);
+  remote.useMemory('work', 'lab');
+  await until(() => remote.machineMemory(target).state === 'complete');
+  const stage = join(dir, 'AGENTS.md.part');
+  mkdirSync(stage);
+  writeFileSync(join(work.directory, 'AGENTS.md'), 'first update');
+  await until(() => remote.machineMemory(target).state === 'failed');
+  rmdirSync(stage);
+  writeFileSync(join(work.directory, 'AGENTS.md'), 'second update');
+  await until(() => readFileSync(join(dir, 'AGENTS.md'), 'utf8') === 'second update');
+  assert.equal(bridges.length, 1);
 });

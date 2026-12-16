@@ -144,9 +144,9 @@ class Catalog {
     }
     return link;
   }
-  private receive({ machine, kind }: CatalogEvent) {
+  private receive({ machine, kind, useMemory }: CatalogEvent & { useMemory?: boolean }) {
     const link = this.link(machine);
-    if (kind === 'connect') link?.request(); else link?.busy(kind === 'busy');
+    if (kind === 'connect') link?.request(); else link?.busy(kind === 'busy', useMemory);
   }
   online(ssh: Transport) {
     for (const link of this.links.values()) if (link.destination.ssh === ssh) link.online();
@@ -181,11 +181,11 @@ class Link {
     this.key = workspaceKey(destination.identity, profile);
     this.replica = new Replica(dir, this.key);
   }
-  busy(active: boolean) {
+  busy(active: boolean, useMemory?: boolean) {
     // The first busy/idle confirms that the worker accepted Home's hello. Opening the mux stream does not.
     if (!this.socket) return;
     this.confirmed = true; this.failure = undefined; this.delay = 1000; this.wanted = false;
-    if (this.connection) this.replica.ready(this.connection, active);
+    if (this.connection) this.replica.ready(this.connection, active, useMemory);
     if (active) this.release ??= this.connection?.hold();
     else { this.release?.(); this.release = undefined; }
   }

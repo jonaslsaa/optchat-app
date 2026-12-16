@@ -23,12 +23,11 @@ async function receive(workspace: string, request: ReplicaChannel, wire: Replica
   if (request.action === 'delete') {
     mkdirSync(workspace, { recursive: true, mode: 0o700 });
     writeFileSync(deleted, '');
-    rmSync(dir, { recursive: true, force: true });
-    return wire.json({ state: 'deleted' });
   }
-  // Restoring an idle link to check for overnight reports isn't a new use of the machine.
-  if (existsSync(deleted)) {
-    if (!request.used) return wire.json({ state: 'deleted' });
+  // The marker records intent, not success. Finish even a previous interrupted deletion before answering.
+  if (request.action === 'delete' || existsSync(deleted)) {
+    rmSync(dir, { recursive: true, force: true });
+    if (request.action === 'delete' || !request.used) return wire.json({ state: 'deleted' });
     rmSync(deleted);
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 });

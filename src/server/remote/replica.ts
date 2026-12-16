@@ -55,9 +55,10 @@ export class Replica {
   status: Status = { state: 'idle' };
   constructor(dir: string, key: string) { this.dir = dir; this.key = key; }
 
-  ready(connection: Connection, active: boolean) {
+  ready(connection: Connection, active: boolean, useMemory = false) {
     this.connection = connection;
-    if (active && !this.active) this.used = true;
+    // Busy can also mean Home is only collecting reports. Only a new task can undo Delete.
+    this.used ||= useMemory;
     this.active = active;
     this.start();
   }
@@ -70,9 +71,10 @@ export class Replica {
   private async watch(link: Connection, signal: AbortSignal) {
     let last: string | undefined;
     while (!signal.aborted) {
+      let current: string | undefined;
       try {
-        const current = revision(this.dir);
-        if (last !== current) {
+        current = revision(this.dir);
+        if (last !== current || (this.status.state === 'failed' && (this.used || this.active))) {
           const used = this.used;
           this.used = false;
           this.status = { state: 'syncing' };
@@ -86,7 +88,9 @@ export class Replica {
       } catch (error) {
         if (signal.aborted) return;
         this.status = { state: 'failed', error: reason(error) };
-        if (!this.active && !this.used) { this.controller = undefined; return; }
+        // A window can still be using an idle worker. Keep checking locally, but don't keep SSH awake
+        // retrying the same failed revision unless there is work in flight or a new request.
+        last = current;
       }
       await wait(2000, undefined, { signal }).catch(() => {});
     }

@@ -2415,8 +2415,7 @@ test('what a chat names by number is said in words, the number only in its toolt
   const rows = page.locator('[role=button][aria-expanded]').filter({ hasText: /^(Looked|Told)/ });
   const nearby = rows.filter({ hasText: 'Looked back 3 messages' });
   await nearby.click();
-  await nearby.getByText(/^Message #\d+$/).waitFor();
-  assert.match(await nearby.locator('pre').innerText(), /One WebSocket carrying JSON/);
+  assert.equal(await nearby.innerText(), 'Looked back 3 messages\nOne WebSocket carrying JSON…');
   await rows.filter({ hasText: 'Looked back to last week' }).waitFor();
   await rows.filter({ hasText: 'Looked at agent “How T3 Code reconnects”' }).waitFor();
   const told = rows.filter({ hasText: 'Told “Run the shutdown test on Windows”' });

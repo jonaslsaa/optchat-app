@@ -500,29 +500,11 @@ export interface Span { from: string; to: string }
 export interface Names { run?: (id: string) => string | undefined; span?: (line: Place) => Span | undefined; logged?: boolean; now?: number }
 /** What a zoom opened: a line of the memory (`id`+`n`), or a subagent's chat by its run id. pi-optchat tells them apart so: a
  * number, or digits that are not eight long, is a line; Pi's run ids are eight hex digits. */
-type Zoom = { line: Place } | { run: string };
-export function zoomed({ id, n }: Record<string, unknown>): Zoom | undefined {
+export function zoomed({ id, n }: Record<string, unknown>): { line: Place } | { run: string } | undefined {
   if (typeof id === 'string' && id && !(/^\d+$/.test(id) && id.length !== 8)) return { run: id };
   // What is no line of a log is no line: it says nothing, rather than make the server refuse what it is asked with it.
   const line = { id: typeof id === 'string' ? Number(id) : id, n: n ?? 1 };
   if (typeof line.id === 'number' && typeof line.n === 'number' && Number.isSafeInteger(line.id) && line.id >= 0 && Number.isSafeInteger(line.n) && line.n >= 1) return { line: { id: line.id, n: line.n } };
-}
-/** The opened row says what was requested, not how much text came back. Offsets count from zero.
- * Leave unexpected arguments to the usual JSON fallback. */
-function describeLookup(opened: Zoom, { offset, limit }: Record<string, unknown>) {
-  const page: string[] = [];
-  if ('line' in opened && opened.line.n !== 1 && (offset !== undefined || limit !== undefined)) return;
-  if (offset !== undefined) {
-    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return;
-    if (offset) page.push(`From character ${(offset + 1).toLocaleString()}`);
-  }
-  if (limit !== undefined) {
-    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1) return;
-    page.push(`Up to ${limit.toLocaleString()} ${limit === 1 ? 'character' : 'characters'}`);
-  }
-  if ('run' in opened) return { source: `Agent ${opened.run}`, page };
-  const { id, n } = opened.line;
-  return { source: n === 1 ? `Message #${id}` : `Messages #${id}–${id + n - 1}`, page };
 }
 /** What the app looks up to say rows in words (`Names`): lines of the log, and runs. */
 export interface Wanted { lines: readonly Place[]; runs: readonly string[] }
@@ -589,7 +571,7 @@ export function diff(before: string, after: string): Shown[] {
  * shows of itself when it is opened, which is only what the line (whole, once opened) does not say: an edit as the diff it
  * made, a file written as the lines it put in (`stat` counts them, once the call is done), the text told to an agent, a command
  * of several lines (the line has its first), and for anything else the arguments as given. */
-export function act({ key: place, name, args, output, failed, date }: Tool, live: boolean, names: Names = {}): { verb: string; subject: string; detail: Shown[]; stat?: Stat; hint?: string; lookup?: ReturnType<typeof describeLookup> } {
+export function act({ key: place, name, args, output, failed, date }: Tool, live: boolean, names: Names = {}): { verb: string; subject: string; detail: Shown[]; stat?: Stat; hint?: string } {
   const pending = live && output === undefined, done = output !== undefined && !failed;
   if (name === 'spawn' && Array.isArray(args.tasks)) {
     const tasks = args.tasks.filter(isObject), titles = tasks.flatMap(task => typeof task.title === 'string' ? [task.title] : []), many = args.tasks.length !== 1;
@@ -600,7 +582,7 @@ export function act({ key: place, name, args, output, failed, date }: Tool, live
   }
   // Pi gives null for an argument the agent left out.
   const given = Object.fromEntries(Object.entries(args).filter(([, value]) => value != null));
-  const key = NAMED.find(key => key in given) ?? Object.keys(given)[0] ?? '', first = given[key], { path, offset, limit, n, edits, content, message } = given;
+  const key = NAMED.find(key => key in given) ?? Object.keys(given)[0] ?? '', first = given[key], { path, offset, limit, edits, content, message } = given;
   let subject = typeof first === 'string' ? first : first === undefined ? '' : JSON.stringify(first), detail: Shown[] | undefined, stat: Stat | false = false, hint: string | undefined, verbs = VERBS[name];
   const opened = name === 'zoom' ? zoomed(given) : undefined;
   // How long a command may take is nobody's news.
@@ -612,14 +594,12 @@ export function act({ key: place, name, args, output, failed, date }: Tool, live
   } else if ((name === 'grep' || name === 'find') && typeof path === 'string') { subject += ` in ${path}`; said.push('path'); }
   // A look back is said by how far back it went, and a subagent's chat by the agent's name; what it named by number is the hint.
   else if (opened && 'run' in opened) {
-    if (n === 1) said.push('n');
     const title = names.run?.(opened.run);
     [verbs, subject, hint] = [title ? ['Looking at agent', 'Looked at agent'] : ['Looking at', 'Looked at'], title ? quoted(title) : 'an agent\'s chat', opened.run];
   } else if (opened) {
     // Counted in messages while the line is close, unless it holds more than one day: from its last message it is close, and
     // it goes back much further.
     const { line } = opened, back = names.logged ? place - (line.id + line.n - 1) : 0, span = names.span?.(line), days = span && midnight(Date.parse(span.from)) !== midnight(Date.parse(span.to));
-    said.push('n');
     hint = `${line.id}+${line.n}`;
     subject = back > 0 && back < MESSAGES && !days ? `${back} ${back === 1 ? 'message' : 'messages'}` : span ? lookedBack(span, date === undefined ? undefined : Date.parse(date), names.now ?? Date.now()) : 'in memory';
   }
@@ -642,11 +622,14 @@ export function act({ key: place, name, args, output, failed, date }: Tool, live
     subject = title ? quoted(title) : 'an agent';
     if (typeof message === 'string') detail = [{ text: message }];
   }
-  const lookup = opened && describeLookup(opened, given);
-  if (lookup) said.push('offset', 'limit');
+  // Lookups open straight to the result. Keep the request in the tooltip only.
+  if (opened) {
+    detail = [];
+    if (offset !== undefined || limit !== undefined) hint += `\n${JSON.stringify(given)}`;
+  }
   const [line, ...more] = subject.split('\n');
   detail ??= Object.keys(given).some(key => !said.includes(key)) ? [{ text: JSON.stringify(given, null, 2) }] : more.length ? [{ text: subject }] : [];
-  return { verb: verbs?.[pending ? 0 : 1] ?? name, subject: more.length ? `${line} …` : subject, detail, ...stat && { stat }, ...hint && { hint }, ...lookup && { lookup } };
+  return { verb: verbs?.[pending ? 0 : 1] ?? name, subject: more.length ? `${line} …` : subject, detail, ...stat && { stat }, ...hint && { hint } };
 }
 /** What pi-optchat's status line says that is news. It is written for a terminal (`OptChat: work · 350 messages · 2 pending ·
  * 1 agents · 1 handing off`, a window's `OptChat: work · connected window · main window not reachable`): the profile, the size

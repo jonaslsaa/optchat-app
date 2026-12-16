@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { asks, called, leaf, printed, reports, size, spawned, started, tagged } from '../src/ui/memory.ts';
+import { asks, called, leaf, lookupText, printed, reports, size, spawned, started, tagged } from '../src/ui/memory.ts';
 
 test('a line of one message is who said it and what it says: by its own kind, else by how its summary begins', () => {
   assert.deepEqual(leaf({ kind: 'user', text: 'user: merge #95' }), { kind: 'user', text: 'merge #95' });
@@ -11,6 +11,12 @@ test('a line of one message is who said it and what it says: by its own kind, el
   // From a server that does not send the kind, the head says it, and with neither there is none.
   assert.deepEqual(leaf({ text: 'echo: bash: ok' }), { kind: 'echo', text: 'bash: ok' });
   assert.deepEqual(leaf({ text: 'Fixed it: the timer.' }), { kind: undefined, text: 'Fixed it: the timer.' });
+});
+
+test('an opened lookup drops memory and paging metadata, but not a quoted message or a transcript line', () => {
+  assert.equal(lookupText({ id: 17 }, '17+1|work: Found this:\n2+1|user: hello\n[showing characters 0-25 of 50; next page: offset 25]'), 'Found this:\n2+1|user: hello…');
+  assert.equal(lookupText({ id: 2, n: 2 }, '2+1|user: hello\n3+1|talk: Hi!'), 'user: hello\ntalk: Hi!');
+  assert.equal(lookupText({ id: 'ce3d516d' }, '2+1|user: hello\n[characters 0-15 of 15]'), '2+1|user: hello');
 });
 
 test('a tool call is said in the chat\'s words, with the folder a command goes to set apart; a summary of one is its words', () => {

@@ -6,6 +6,7 @@ import type { Agent, WindowState } from '../protocol.ts';
 import { among, doing, named, stood } from './agents.ts';
 import { CiteButton, CiteGroup, type CiteMessage } from './Cite.tsx';
 import { asTyped, inlined, previewed, written, type Cite, type Place } from './cite.ts';
+import { lookupText } from './memory.ts';
 import { Markdown } from './Markdown.tsx';
 import { act, started, thoughtLine, took, wanted, worked, type Names, type Part, type Step, type Thinking, type Tool, type Wanted } from './transcript.ts';
 import { Button, cn, CopyButton, Spinner, StatusDot } from './ui.tsx';
@@ -115,7 +116,7 @@ const UNFOLLOWED = () => () => {}, NO_WINDOWS: readonly WindowState[] = [];
  * not say of the call (the lines an edit changed, the text of a file), the pictures it returned and what it printed. `live`: the agent is still at work; `running` is the call's output so far, while Pi runs it. */
 function ToolRow({ step, live, running, profile }: { step: Tool; live: boolean; running?: string; profile: string }) {
   const [open, setOpen] = useState(false);
-  const Icon = toolIcon(step.name), printed = step.output ?? running, { verb, subject, detail, stat, hint, lookup } = act(step, live, useNames(profile, wanted(step)));
+  const Icon = toolIcon(step.name), printed = step.output ?? running, { verb, subject, detail, stat, hint } = act(step, live, useNames(profile, wanted(step)));
   return (
     <WorkLogRow
       role="button" tabIndex={0} aria-expanded={open}
@@ -124,10 +125,6 @@ function ToolRow({ step, live, running, profile }: { step: Tool; live: boolean; 
       onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setOpen(!open); } }}
       icon={<span className={cn('flex size-4 items-center justify-center', step.failed ? 'text-tool-error-icon/40' : 'text-icon-muted')}><Icon className="block size-4 shrink-0 stroke-2" /></span>}
       label={<><span className="font-medium">{verb}</span> <span title={hint} className={cn('opacity-80', step.name === 'bash' && 'font-mono')}>{subject}</span>
-        {open && lookup && <>
-          <span title={hint} className="ms-2 inline-block rounded bg-secondary px-1.5 text-2xs font-medium tabular-nums">{lookup.source}</span>
-          {lookup.page.map(part => <span key={part} className="ms-2 inline-block text-2xs tabular-nums">{part}</span>)}
-        </>}
         {stat && <span className="ms-1.5 font-mono text-xs tabular-nums">{stat.added > 0 && <span className="me-1 text-success-foreground">+{stat.added}</span>}{stat.removed > 0 && <span className="text-destructive-foreground">−{stat.removed}</span>}</span>}</>}
       trailing={<span className="flex h-6 items-center gap-1 self-start">
         {running !== undefined && step.output === undefined && <Spinner className="text-icon-muted" />}
@@ -138,12 +135,12 @@ function ToolRow({ step, live, running, profile }: { step: Tool; live: boolean; 
       {open && (
         <WorkLogDetails followLive={step.output === undefined}>
           {/* What the line says in words, the call named by number. */}
-          {hint && !lookup && <p className="font-mono text-2xs text-secondary-label">{hint}</p>}
+          {hint && step.name !== 'zoom' && <p className="font-mono text-2xs text-secondary-label">{hint}</p>}
           {/* A diff has the whole box to scroll in, its wrapped lines under their text, and what Pi printed under it ("Successfully
               replaced…") says nothing the line does not. */}
           {detail.length > 0 && <Output className={cn(stat && 'max-h-none shrink-0')}>{detail.map((shown, index) => <span key={index} className={cn('-mx-2.5 block px-2.5', stat && 'ps-[calc(0.625rem+2ch)] -indent-[2ch]', shown.change && CHANGES[shown.change])}>{shown.text}</span>)}</Output>}
           {step.images && <div className="flex flex-wrap gap-2">{step.images.map((image, at) => <ToolImage key={at} src={source(profile, image)} />)}</div>}
-          {stat ? null : printed ? <Output>{printed}</Output> : step.images ? null : <p className="text-2xs text-secondary-label">{live && step.output === undefined ? 'No output yet.' : 'No output.'}</p>}
+          {stat ? null : printed ? <Output>{step.name === 'zoom' && !step.failed ? lookupText(step.args, printed) : printed}</Output> : step.images ? null : <p className="text-2xs text-secondary-label">{live && step.output === undefined ? 'No output yet.' : 'No output.'}</p>}
         </WorkLogDetails>
       )}
     </WorkLogRow>

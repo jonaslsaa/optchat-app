@@ -46,7 +46,7 @@ test('writes replace machines.json atomically; a damaged file never silently los
 
 test('SSH discovery follows nested Includes from ~/.ssh once, and only suggests literal aliases', async () => {
   const home = temporaryHome(), root = join(home, '.ssh'), file = join(root, 'config');
-  assert.deepEqual(await sshHosts(file), []);
+  assert.deepEqual(await sshHosts(file, home), []);
   mkdirSync(join(root, 'conf.d'), { recursive: true });
   writeFileSync(file, `# Host ignored
     Host=lab *.example.com !never pi? 'box' -oBad # alias
@@ -61,7 +61,16 @@ test('SSH discovery follows nested Includes from ~/.ssh once, and only suggests 
   writeFileSync(join(root, 'extra'), 'Host extra\nInclude config');
   writeFileSync(join(home, 'my hosts'), 'Host more');
   symlinkSync(file, join(root, 'loop'));
-  assert.deepEqual(await sshHosts(file), ['box', 'extra', 'lab', 'more', 'one', 'other', 'two']);
+  assert.deepEqual(await sshHosts(file, home), ['box', 'extra', 'lab', 'more', 'one', 'other', 'two']);
+});
+
+test('SSH discovery expands ~/ Includes against the given home even when config lives elsewhere', async () => {
+  const home = temporaryHome(), other = temporaryHome(), dir = join(other, 'etc', 'ssh'), config = join(dir, 'ssh_config');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(config, 'Include ~/custom-hosts\nHost from-etc\n');
+  writeFileSync(join(home, 'custom-hosts'), 'Host from-home\n');
+  writeFileSync(join(other, 'etc', 'custom-hosts'), 'Host wrong-parent\n');
+  assert.deepEqual(await sshHosts(config, home), ['from-etc', 'from-home']);
 });
 
 test('machine requests and pushes: opt in by profile, retain on rename, never inherit on a different SSH target', async t => {

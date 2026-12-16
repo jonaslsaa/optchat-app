@@ -298,7 +298,9 @@ const HANDED = /^Connected conversation (?:completed by user|interrupted \(([\w-
 const HANDOFF_SOURCES = /(?:\n\[[\w-]+\] \w+(?: · parent [\w-]+)?\n(?:Full transcript: .+|No transcript available\. Run metadata: .+|Full chat: zoom\("[\w-]+"\))(?:\nTranscript read failed: .+)?)+$/;
 
 const inReply = ({ kind }: Item) => kind === 'talk' || kind === 'tool' || kind === 'echo';
-const same = (a: Item, b: Item) => a === b || a.key === b.key && a.kind === b.kind && a.date === b.date && a.text === b.text && a.streaming === b.streaming && a.call === b.call && a.handoff === b.handoff && a.pending === b.pending;
+const sameImages = (a?: string[], b?: string[]) => a === b || !!a && !!b && a.length === b.length && a.every((image, i) => image === b[i]);
+const same = (a: Item, b: Item) => a === b || a.key === b.key && a.kind === b.kind && a.date === b.date && a.text === b.text && a.streaming === b.streaming
+  && a.call === b.call && a.handoff === b.handoff && a.pending === b.pending && sameImages(a.images, b.images);
 /** One agent's report in a `work` part: the agent it is from and the title it was started under, where the report names them. */
 export interface Report { agent?: string; title?: string; body: string }
 

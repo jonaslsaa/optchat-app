@@ -230,6 +230,8 @@ async function pictures(browser: Browser, control: Client) {
     if (ready) await page.getByRole('textbox', { name: ready }).waitFor();
     return page;
   }
+  // Each page has its own context (and renderer). Release a group as soon as it is done, apart from a page used again later.
+  const closeGroup = (keep?: Page) => Promise.all(browser.contexts().filter(context => context !== keep?.context()).map(context => context.close()));
   // A code block gets its colours once Shiki's chunks are fetched: the picture waits for the page to have nothing left to fetch,
   // and then for what moves (a row that opens, 200 ms) to have come to rest.
   const shot = async (page: Page, name: string, hovered?: Locator) => { await (hovered ? hovered.hover() : page.mouse.move(0, 0)); await page.waitForLoadState('networkidle'); await page.waitForFunction(() => !document.querySelector('[aria-busy=true]')); await page.waitForTimeout(300); await page.screenshot({ path: join(out, `${name}.png`) }); console.log(join(out, `${name}.png`)); };
@@ -383,6 +385,7 @@ async function pictures(browser: Browser, control: Client) {
   await say(work, 'please crash now');
   await work.getByRole('alert').waitFor();
   await shot(work, '14-pi-stopped');
+  await closeGroup(empty);
 
   // The settings, and the same page in the dark theme chosen there (and put back, so the pictures before stay as they were).
   const settings = await open(['work']);
@@ -440,6 +443,7 @@ async function pictures(browser: Browser, control: Client) {
   await first.getByText('Finish signing in to Claude').waitFor();
   await shot(first, '22-signing-in');
   await first.getByRole('button', { name: 'Cancel' }).click();
+  await closeGroup(empty);
 
   // What an agent changed: an edit opens as the lines it took out and put in, a write as what it wrote.
   const changes = await open(['team']);
@@ -478,7 +482,7 @@ async function pictures(browser: Browser, control: Client) {
   const agentUpdates = await open(['updates']);
   await agentUpdates.getByText('Windows took four seconds').waitFor();
   await shot(agentUpdates, '26b-subagent-update');
-  await agentUpdates.context().close();
+  await closeGroup(empty);
 
   // The memory view: the lines the agent reads, the newest in sight; then the oldest opened twice, and messages as they were said.
   const memory = await open(['long']), lines = memory.locator('[data-line]');
@@ -531,7 +535,7 @@ async function pictures(browser: Browser, control: Client) {
     }
     await all.nth(2).evaluate(line => line.scrollIntoView({ block: 'start' }));
     await shot(page, dark ? '30c-memory-leaves-dark' : '30b-memory-leaves', all.nth(9));
-    await page.close();
+    await page.context().close();
   }
   // Its search: the messages that say a word, newest first; the oldest of them opened in the tree, where it is; and a word
   // nothing says.
@@ -556,6 +560,7 @@ async function pictures(browser: Browser, control: Client) {
   await slim.getByRole('searchbox', { name: 'Search the memory' }).fill('grace');
   await slim.getByRole('button', { name: /Show older ones/ }).waitFor();
   await shot(slim, '64-memory-search-narrow');
+  await closeGroup(empty);
 
   // The main chat's agents and what it named on GitHub, in one panel. The GitHub CLI is not signed in at first: the list is
   // there, and says so.
@@ -584,6 +589,7 @@ async function pictures(browser: Browser, control: Client) {
   await links.getByRole('button', { name: 'Agents and GitHub' }).click();
   await links.getByText('Release notes for 0.2.0').waitFor();
   await shot(links, '38-github-only');
+  await closeGroup();
 
   // The desktop app: its shell marks the page, whose top row is then the window's title bar and leaves the window's three
   // buttons their room (they are the window's, so not in these pictures). With two profiles that row is the tabs.
@@ -606,6 +612,7 @@ async function pictures(browser: Browser, control: Client) {
   await tux.getByRole('switch', { name: 'Keep the computer awake while agents work', checked: true }).waitFor();
   await shot(tux, '40e-linux-settings');
   await shot(await open(['long', 'work'], { width: 420, height: 800, linux: true }), '40f-linux-window-tabs-narrow');
+  await closeGroup();
 
   // A profile's own settings, as pi-optchat keeps them: a model saved at a level it has, with Enter, which leaves the focus in
   // its field; one that was changed; and one pi-optchat would not have.
@@ -630,6 +637,7 @@ async function pictures(browser: Browser, control: Client) {
     await page.locator('input[aria-label="Compactor model"][value="anthropic/claude-sonnet-5-5"]').waitFor();
     await shot(page, name);
   }
+  await closeGroup();
 
   // What a profile used, under its subscription's limits: today's, the week's (light, dark, narrow), a profile that has used
   // nothing and has no limits saved, a ledger with a line that cannot be read, and an account on a monthly spending cap alone, and with that cap reached.
@@ -644,6 +652,7 @@ async function pictures(browser: Browser, control: Client) {
   await shot(await usage('long', { height: 1200 }, 'Last 7 days'), '74-usage-week');
   await shot(await usage('long', { dark: true, height: 1200 }, 'Last 7 days'), '75-usage-week-dark');
   await shot(await usage('long', { width: 420, height: 1300 }, 'Last 7 days'), '76-usage-week-narrow');
+  await closeGroup();
   // A bar of the cost over time pointed at: lit, with its figures beside it (light, dark, and narrow, where it goes before the
   // bar for want of room), and one reached with the arrow keys.
   const bar = (page: Page, index: number) => page.getByRole('group', { name: /^Bars/ }).getByRole('img').nth(index);
@@ -655,6 +664,7 @@ async function pictures(browser: Browser, control: Client) {
   await bar(keyed, -1).focus();
   for (const _ of [1, 2, 3, 4]) await keyed.keyboard.press('ArrowLeft');
   await shot(keyed, '76e-usage-today-bar-keys');
+  await closeGroup();
   await shot(await usage('empty'), '77-usage-none');
   // Past a limit and on extra usage, which has to be said plainly (and with a ledger line that cannot be read).
   await shot(await usage('notes', { height: 1400 }, 'All time'), '78-usage-unreadable-line');
@@ -666,6 +676,7 @@ async function pictures(browser: Browser, control: Client) {
   // The month's spend used up as well as the five hours: nothing is left to run on, so both are only reached.
   limited(join(home, 'profiles', 'files'), NOW, { five: 1.01, week: 0.4, spend: 1, overage: true });
   await shot(await usage('files', { height: 600 }), '81d-usage-monthly-spend-reached');
+  await closeGroup();
 
   // Talking to an agent, under its chat. A message is worth a Pi: the app's own is started on the chat for the first one, and
   // its agents are at work with it. One at work keeps the message until it reads it.
@@ -707,6 +718,7 @@ async function pictures(browser: Browser, control: Client) {
   await tell(crew, 'Try again, the API is back.');
   await crew.getByRole('alert').waitFor();
   await shot(crew, '50-agent-refused');
+  await closeGroup();
   // The agents in the chat that started them, with the panel closed: while one works, a line each under the reply that started
   // them, and a line over the composer, which opens the list. Light, dark and narrow; and in the reply opened, under the call.
   // Its Pi is started by asking it for its commands, which says nothing in the chat: its agents are then at work with it.
@@ -728,6 +740,7 @@ async function pictures(browser: Browser, control: Client) {
   await reports.getByRole('button', { name: /Worked for/ }).nth(1).click();
   await reports.getByText('Started 2 agents:').waitFor();
   await shot(reports, '161-agents-in-chat-ended');
+  await closeGroup();
 
   // The model a chat runs on, picked in its composer: the list, a search, the model of the profile's agents, dark and narrow.
   const pick = await open(['picks']);
@@ -765,6 +778,7 @@ async function pictures(browser: Browser, control: Client) {
     await blank.getByRole('dialog', { name: 'Model' }).getByRole('option').first().waitFor();
     await shot(blank, name);
   }
+  await closeGroup(pick);
   // A message pi-optchat did not take: it says why above the composer, and the message is back in it.
   const refused = await open(['importing']);
   await say(refused, 'Summarise the release notes');
@@ -803,6 +817,7 @@ async function pictures(browser: Browser, control: Client) {
   await at.getByRole('textbox', { name: 'Message' }).pressSequentially('lose its list on Esc?');
   await at.getByRole('listbox', { name: 'Files' }).waitFor({ state: 'detached' });
   await shot(at, '262-mentions-picked');
+  await closeGroup(pick);
   // The skills and files a message names, as chips in the words while it is typed: picked from the lists, light and dark,
   // the list of skills a `/` further on opens beside them, and a file dropped on the composer (the desktop app knows its
   // path; the image dropped with it waits above).
@@ -835,6 +850,7 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('list', { name: 'Images to send' }).waitFor();
     await shot(page, '266-composer-dropped-files');
   }
+  await closeGroup(pick);
   // A fenced snippet while composing, and a large paste that starts folded.
   for (const [suffix, options] of [['', {}], ['-dark', { dark: true }]] as const) {
     const page = await open(['mentions'], options), box = page.getByRole('textbox', { name: 'Message' });
@@ -876,8 +892,9 @@ async function pictures(browser: Browser, control: Client) {
     await shot(page, '334-conversation-references');
     await page.emulateMedia({ colorScheme: 'dark' });
     await shot(page, '334-conversation-references-dark');
-    await page.close();
+    await page.context().close();
   }
+  await closeGroup(pick);
   // A line of a report selected, and the button that cites it; then the comment popover right where the Cite button was,
   // two citations (one commented, one plain) as chips over what is typed, editing a chip's comment, as cards in the message
   // once it is sent, and the same message as the log has it, dark and narrow.
@@ -994,6 +1011,7 @@ async function pictures(browser: Browser, control: Client) {
   await line.click();
   await citing.locator('[data-found]').waitFor();
   await shot(citing, '155-cited-in-memory');
+  await closeGroup(pick);
   // Find in the chat: what is typed is marked wherever the chat shows it, with the match it is at marked stronger, and under the
   // box the way on to the memory, which is all there is to press for a text the chat does not have.
   for (const [name, options, text] of [['146-find-in-chat', {}, 'snapshot'], ['147-find-in-chat-dark', { dark: true }, 'snapshot'], ['148-find-in-chat-narrow', { width: 420 }, 'snapshot'], ['149-find-nothing', {}, 'heartbeat']] as const) {
@@ -1014,6 +1032,7 @@ async function pictures(browser: Browser, control: Client) {
     await side.getByRole('search', { name: 'Find in chat' }).locator('[aria-live]').waitFor();
     await shot(page, name);
   }
+  await closeGroup(pick);
   // A message that runs a skill: the skill by its name over what was typed, and its file once the name is clicked.
   for (const [name, options] of [['162-skill-message', {}], ['163-skill-message-dark', { dark: true }]] as const) {
     const page = await open(['skills'], options);
@@ -1045,6 +1064,7 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('listbox', { name: 'Skills' }).waitFor();
     await shot(page, `165-skill-picker${suffix}`);
   }
+  await closeGroup(pick);
   // Formulas in a reply, a price beside them as written, and a table with its copy buttons.
   for (const [name, options] of [['91-formulas-and-table', {}], ['92-formulas-and-table-dark', { dark: true }], ['93-formulas-and-table-narrow', { width: 420 }]] as const) {
     const page = await open(['formulas'], options);
@@ -1066,6 +1086,7 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByLabel('Failed').waitFor();
     await shot(page, name);
   }
+  await closeGroup(pick);
   // A picture Pi made smaller: your message shows it without the note Pi wrote for the model under it.
   {
     const page = await open(['resized']);
@@ -1093,6 +1114,7 @@ async function pictures(browser: Browser, control: Client) {
     // An editor under the pointer: its row's corners follow the list's.
     await shot(page, list, page.getByRole('listbox', { name: 'Editors' }).getByRole('button').first());
   }
+  await closeGroup(pick);
   // A tool call that returned a picture, opened: light and dark, and the picture large.
   mkdirSync(join(seen, 'images'));
   copyFileSync(join(out, '11-narrow.png'), join(seen, 'images', `${SEEN_IMAGE}.png`));
@@ -1158,6 +1180,7 @@ async function pictures(browser: Browser, control: Client) {
   await pick.keyboard.press('Escape');
   await pick.waitForTimeout(300);
   if (!await pick.getByRole('button', { name: 'Stop the agent' }).isVisible()) throw new Error('Esc in the memory view\'s search box stopped the run.');
+  await closeGroup();
   // Images on their way with a message: two that go and one that cannot, then the message in the chat, and its image large.
   const sends = async (page: Page) => {
     await give(page, 'paste', [{ name: 'chart.png', type: 'image/png', data: png(240, [38, 99, 235]) }]);
@@ -1198,6 +1221,7 @@ async function pictures(browser: Browser, control: Client) {
     await large.click({ position: { x: box.width * 0.3, y: box.height * 0.35 } });
     await shot(page, light ? '212-gallery-zoomed' : '213-gallery-zoomed-dark');
   }
+  await closeGroup();
 
   // What the agent is thinking: collapsed with its last line stripped of Markdown, then opened as rendered Markdown (wide, dark and narrow).
   for (const [name, options] of [['101-thinking-opened', {}], ['102-thinking-opened-narrow', { width: 420 }], ['103-thinking-opened-dark', { dark: true }]] as const) {
@@ -1224,6 +1248,7 @@ async function pictures(browser: Browser, control: Client) {
   await typed.reload();
   await box.waitFor();
   if ((await box.innerText()).trim() !== '') throw new Error('A message that was sent is in the box again after a reload.');
+  await closeGroup();
 
   // Another profile: the list of profiles with the way to a new one under it, the dialog that names it, a name there is
   // already, and the dialog narrow and dark. Nothing is made.
@@ -1270,6 +1295,7 @@ async function pictures(browser: Browser, control: Client) {
   await retitled.getByRole('textbox', { name: 'Tab name' }).fill('Reading list');
   await shot(retitled, '303-profile-tab-rename');
   await control.request('setSettings', { names: { work: null, notes: null } });
+  await closeGroup();
 
   // The app started again after its Pis closed with agents at work, in two profiles: `work`'s Pi crashed (its agents are still
   // saved as working) and `notes`'s closed (pi-optchat marked its agent cut off). One bar offers to resume them, a line a
@@ -1298,6 +1324,7 @@ async function pictures(browser: Browser, control: Client) {
     await bar.getByRole('button', { name: 'Resume the agents of notes' }).waitFor({ state: 'detached' });
     await shot(bar, '165-cut-off-resumed');
   } finally { await restarted.close(); }
+  await closeGroup();
   // A newer pi-optchat was pulled into the checkout the Pi loads it from, while the app's Pis ran the one before: `notes` had
   // nothing to do and an agent a restart cut off, `work` was in a run. Resume starts the Pi of `notes` again on the new one and
   // then works; `work`'s is not stopped unasked, and once the setup is checked again a line offers to restart it.
@@ -1333,6 +1360,7 @@ async function pictures(browser: Browser, control: Client) {
       await shot(page, name);
     }
   } finally { asked.close(); await behind.close(); }
+  await closeGroup();
   // The Import page: its way in from the list of profiles, the sources found, the projects of two of them, a pick with what
   // the footer says of it (and its warnings), a filter, dark and narrow, a ChatGPT export given, and a profile with no messages,
   // which is not asked how they join. Then the import itself: running, the chat it takes, paused, and done.
@@ -1403,7 +1431,7 @@ async function pictures(browser: Browser, control: Client) {
     await shot(thin, '177-import-picked-narrow');
     const exported = join(home, 'conversations.json');
     writeFileSync(exported, chatgptExport(12, NOW));
-    await thin.close();
+    await thin.context().close();
     await into.getByRole('textbox', { name: 'Filter projects and conversations' }).fill('');
     await into.getByText('All', { exact: true }).click();
     await into.locator('input[type=file]').setInputFiles(exported);
@@ -1436,6 +1464,7 @@ async function pictures(browser: Browser, control: Client) {
     await into.getByRole('button', { name: 'Import…' }).waitFor();
     await shot(into, '187-memory-import-button');
   }
+  await closeGroup();
 
   // A new profile's second step: what history it brings, by source, none picked; two picked, dark and narrow; and the
   // Import page they open on.
@@ -1487,6 +1516,7 @@ async function pictures(browser: Browser, control: Client) {
       await welcome.context().close();
     } finally { await nothing.close(); }
   }
+  await closeGroup();
 
   // The desktop app's update button, at the sidebar's foot, in each thing its updater does. Last: from here on the server has
   // an updater, so every page has the button.
@@ -1516,6 +1546,7 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByText('Not a theme.').waitFor();
     await shot(page, name);
   }
+  await closeGroup();
   // Each theme in light and dark, with its drawing at the sidebar's top over a list of windows, two profiles' tabs and the
   // update button: the chat of 02, with seven connected windows more.
   for (let n = 0; n < 7; n++) await control.request('open', { profile: 'work', role: 'connected' });
@@ -1528,6 +1559,7 @@ async function pictures(browser: Browser, control: Client) {
       if (theme !== 'optchat') await page.locator('html[data-art]').waitFor();
       await shot(page, `${242 + 2 * k + Number(dark)}-theme-${theme}${dark ? '-dark' : ''}`);
     }
+    await closeGroup();
   }
   // The drawing turned off, and a narrow page with the sidebar open.
   await control.request('setSettings', { palette: { light: 'grove', dark: 'grove' }, art: false });
@@ -1536,6 +1568,7 @@ async function pictures(browser: Browser, control: Client) {
   const tiny = await open(['work'], { width: 420, height: 800, dark: true });
   await tiny.getByRole('button', { name: 'Toggle the sidebar' }).click();
   await shot(tiny, '255-theme-grove-narrow-dark');
+  await closeGroup();
   // A Complete its Pi never answers: the row is on the shelf of handoffs under way, turning, and the main chat is shown; the
   // window shown again says so in its top row. Last, as it leaves a handoff in that chat.
   await control.request('setSettings', { palette: { light: null, dark: null } });
@@ -1578,7 +1611,7 @@ async function pictures(browser: Browser, control: Client) {
     // The right click's Remove, which a page has no menu for: the event the desktop app's menu sends.
     await waiting.evaluate((row, type) => dispatchEvent(new CustomEvent(type, { detail: { window: row.getAttribute('data-row'), action: 'remove' } })), ROW_EVENT);
     await waiting.waitFor({ state: 'detached' });
-    await hung.close();
+    await hung.context().close();
   }
   // The reports of four agents that arrived together: as tabs (the setting's default), the same in the dark, the setting with its
   // preview of each, and as sections. The setting is put back after, as it is the app's and not the page's.
@@ -1586,7 +1619,7 @@ async function pictures(browser: Browser, control: Client) {
     const page = await open(['grouped'], { dark: dark || allDark });
     await page.getByRole('tab', { name: 'Security review #11952' }).waitFor();
     await shot(page, dark ? '291-grouped-reports-tabs-dark' : '290-grouped-reports-tabs');
-    if (dark) { await page.close(); continue; }
+    if (dark) { await page.context().close(); continue; }
     await page.getByRole('button', { name: 'Settings' }).click();
     await page.getByRole('tab', { name: 'Appearance' }).click();
     await page.getByRole('radiogroup', { name: 'Subagent reports' }).scrollIntoViewIfNeeded();
@@ -1598,7 +1631,7 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('region', { name: 'How T3 Code groups reports' }).waitFor();
     await shot(page, '293-grouped-reports-sections');
     await control.request('setSettings', { reports: 'tabs' });
-    await page.close();
+    await page.context().close();
   }
   // The connected windows as the main chat says they were opened: one you are talking with, opened here, and one handed off with
   // its handoff under it; then, in the light, what the main chat was told of it unfolded.
@@ -1617,7 +1650,7 @@ async function pictures(browser: Browser, control: Client) {
       await page.getByRole('button', { name: 'What the main chat was told' }).last().click();
       await shot(page, '296-window-line-told', line);
     }
-    await page.close();
+    await page.context().close();
   }
   // The same after a restart, with the window gone with the app and its handoff written in the background by the main chat's Pi,
   // at work on your next message meanwhile: on the window's line, and on the sidebar's Handing off shelf.
@@ -1627,13 +1660,13 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByText('What I found').waitFor();
     await page.getByRole('navigation', { name: 'Windows' }).getByRole('button', { name: 'Handing off 1' }).waitFor();
     await shot(page, dark ? '297-window-handing-off-dark' : '297-window-handing-off');
-    await page.close();
+    await page.context().close();
   }
   {
     const page = await open(['interrupted']);
     await page.getByRole('button', { name: 'Show handoffs after a restart' }).waitFor();
     await shot(page, '339-window-interrupted');
-    await page.close();
+    await page.context().close();
   }
   // A connected window's own agents: under the call that started them and over the composer, its panel with their list (none of
   // the main chat's, and no GitHub), one of them opened, and the list in the dark.
@@ -1656,7 +1689,7 @@ async function pictures(browser: Browser, control: Client) {
     await dark.getByRole('button', { name: 'Agents', exact: true }).click();
     await dark.getByLabel('Agents', { exact: true }).last().getByRole('button', { name: /Pull last night/ }).waitFor();
     await shot(dark, '333-window-agents-panel-dark');
-    await Promise.all([page.close(), dark.close()]);
+    await Promise.all([page.context().close(), dark.context().close()]);
   }
   // The updates: a Pi of yours and a pi-optchat from npm that are behind what is out, and the app's own update ready. The
   // popover the update button opens, Update all under way, one that failed, everything up to date, and a checkout of yours.

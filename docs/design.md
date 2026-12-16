@@ -49,22 +49,12 @@ More in [ui.md](ui.md#run-it) and [desktop.md](desktop.md#run-it).
 
 1. ~~pi-optchat: let a Pi process in RPC mode join a busy profile as a connected window.~~ Done.
 2. ~~The local server: profiles and history from disk, one `pi --mode rpc` per window, one typed protocol.~~ Done ([server.md](server.md)).
-3. ~~The first usable UI, as a web page: profile tabs, windows sidebar, chat, composer, Complete.~~ Done ([ui.md](ui.md)).
+3. ~~The first usable UI, as a web page: profile tabs, windows sidebar, chat, composer, Complete.~~ Done, including [notices, rejected messages, commands, images and recall](ui.md#what-you-see), [Find](ui.md#find) and [Cite](ui.md#citing).
 4. ~~Setup: the app's settings, installing Pi and pi-optchat from the app, and a profile a terminal already has open.~~ Done ([setup.md](setup.md)). Logging in to a model from the app is there too (macOS), and so are a profile's own settings: everything pi-optchat's settings page has in a terminal ([ui.md](ui.md#a-profiles-settings)). The model a chat and its subagents run on is picked in the composer ([ui.md](ui.md#model)).
 5. ~~The agents panel: the main chat's agents, live, each one's chat to read, and telling, interrupting, stopping and resuming one from there.~~ Done ([ui.md](ui.md#agents)). An agent's words as it writes them are next.
 6. The clickable memory tree. Reading it is done: the main chat as the agent reads it, every line opening down to its messages, and a search that finds a message and opens the tree at it ([ui.md](ui.md#memory-view)). Changing it is next.
 7. The GitHub list. Its first part is done: the issues and pull requests the main chat named by link, with how they stand ([ui.md](ui.md#github)). Tracking them is next.
 8. ~~The Electron shell around the same page.~~ Done for macOS and Linux ([desktop.md](desktop.md)): `npm run dist` builds the app and a dmg, or an AppImage for x64 and arm64, and the app updates itself from the releases ([desktop.md](desktop.md#updates)). Linux is an AppImage alone, Ubuntu 24.04 first: one file that runs anywhere and can replace itself without a password, where a `.deb` would need one for each update. Its window has no title bar, with the buttons over the page as T3 Code's, and closing it quits ([desktop.md](desktop.md#linux)). It has not run on a real Ubuntu desktop yet.
-
-## Being built
-
-Decided, and named in the README as if they were there. Take one off this list when it lands, with a link to where it is described.
-
-- Pi's notices shown in the chat, and a message Pi refuses put back in the composer.
-- A `/` menu of commands in the composer.
-- Images in the composer: paste, drop or attach.
-- ↑ to recall earlier messages, and ⌘F to find in the chat.
-- Quoting a selection into the composer.
 
 ## Open
 

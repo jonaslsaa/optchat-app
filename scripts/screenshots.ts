@@ -46,6 +46,12 @@ const reported = createProfile(home, 'reported');
 seed(reported, TEAM.length, NOW, TEAM);
 agents(reported, NOW + 42_000);
 writeRun(reported, { id: 'a41f09c2', title: 'Run the shutdown test on Windows', task: 'Run test/pi.test.ts on the Windows runner.', state: 'failed', started: NOW - 54_000, ended: NOW + 12_000, model: 'anthropic/claude-sonnet-5', report: 'The Windows runner is offline: no run could start.' });
+// An update followed by the same agent’s final report.
+seed(createProfile(home, 'updates'), 3, NOW, [
+  [['user', 'Can you check why the Windows test is failing?']],
+  [['work', '[a41f09c2 · Check the Windows timeout] Message from subagent (still running): I reproduced the timeout. I’m checking how long Windows takes to stop the process tree.']],
+  [['work', '[a41f09c2 · Check the Windows timeout] Windows took four seconds to stop the process tree. The test only waits two.\n\nFull chat: zoom("a41f09c2")']],
+]);
 const terminal = createProfile(home, 'terminal');
 seed(terminal, 2, NOW);
 // The models a profile keeps, as pi-optchat does: its main chat's, and its agents'.
@@ -461,13 +467,18 @@ async function pictures(browser: Browser, control: Client) {
     await panel.getByRole('textbox', { name: 'Tell the agent' }).waitFor();
     await shot(panel, '25-agent-working');
     // A report in the chat opens the agent it is from.
-    await panel.getByRole('button', { name: 'Report: How T3 Code reconnects' }).click();
+    await panel.getByTitle("Open this agent's chat (ce3d516d)").click();
     await panel.getByText('Completed · 1m 42s').waitFor();
     await shot(panel, '26-agent-report');
     await small.getByRole('button', { name: 'Agents and GitHub' }).click();
     await small.getByText('Draft the release notes').waitFor();
     await shot(small, '27-agents-narrow');
   } finally { await working(); }
+
+  const agentUpdates = await open(['updates']);
+  await agentUpdates.getByText('Windows took four seconds').waitFor();
+  await shot(agentUpdates, '26b-subagent-update');
+  await agentUpdates.context().close();
 
   // The memory view: the lines the agent reads, the newest in sight; then the oldest opened twice, and messages as they were said.
   const memory = await open(['long']), lines = memory.locator('[data-line]');

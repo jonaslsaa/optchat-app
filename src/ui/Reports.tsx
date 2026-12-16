@@ -1,4 +1,4 @@
-import { BotIcon, MessageSquareIcon } from 'lucide-react';
+import { BotIcon, MessageCircleMoreIcon, MessageSquareIcon } from 'lucide-react';
 import { memo, useContext, useId, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { working } from '../agent.ts';
@@ -24,14 +24,14 @@ type OnAgent = ((agent: string) => void) | undefined;
 type OnCite = CiteMessage | undefined;
 /** A report as it is drawn: what it says for you (`lead`, `text`), how its agent ended, the agent as the list has it, and what
  * a copy of it is. */
-type Shown = Report & ReturnType<typeof plainly> & { state?: Agent['state']; from?: Agent; name: string; titled: boolean; copy: string };
+type Shown = Report & ReturnType<typeof plainly> & { state?: Agent['state']; from?: Agent; name: string; copy: string };
 function shown(report: Report, agents: readonly Agent[], names: Names): Shown {
   // The list has an agent as it is now: one that was started again since has a later run, which is not this report's. It is this
   // report's run while the list's first line of its report is this one's (the server's `headline`).
   const said = plainly(report.body), headline = report.body.split('\n').find(line => line.trim())?.trim().slice(0, 200);
   const from = report.agent === undefined ? undefined : agents.find(agent => agent.id === report.agent && !working(agent) && agent.headline === headline);
   const name = report.title ?? (report.agent && names.run?.(report.agent)) ?? undefined;
-  return { ...report, ...said, from, state: from?.state ?? said.ended, name: name ?? (said.handoff ? 'Connected window' : 'Report'), titled: name !== undefined, copy: copied(report.body) };
+  return { ...report, ...said, from, state: from?.state ?? said.ended, name: name ?? (said.handoff ? 'Connected window' : said.update ? 'Subagent' : 'Report'), copy: copied(report.body) };
 }
 
 export const ReportRow = memo(function ReportRow({ part, profile, onAgent, onCite }: { part: Work; profile: string; onAgent?: (agent: string) => void; onCite?: CiteMessage }) {
@@ -39,12 +39,13 @@ export const ReportRow = memo(function ReportRow({ part, profile, onAgent, onCit
   const untitled = useMemo(() => ({ lines: [], runs: part.reports.flatMap(({ agent, title }) => agent && title === undefined ? [agent] : []) }), [part.reports]), names = useNames(profile, untitled);
   const reports = useMemo(() => part.reports.map(report => shown(report, agents, names)), [part.reports, agents, names]);
   if (reports.length === 1) {
-    const [report] = reports, Icon = report.handoff ? MessageSquareIcon : BotIcon;
+    const [report] = reports, Icon = report.handoff ? MessageSquareIcon : report.update ? MessageCircleMoreIcon : BotIcon;
     return (
       <Card>
         <div className="mb-1.5 flex items-center gap-1.5 text-secondary-label text-xs">
           <Icon className="size-3.5 shrink-0" />
-          <Name report={report} onAgent={onAgent} label={report.titled && !report.handoff ? `Report: ${report.name}` : report.name} />
+          <Name report={report} onAgent={onAgent} />
+          {report.update && <span className="shrink-0">· Update</span>}
           {report.handoff?.interrupted && <span className="shrink-0" title={report.handoff.interrupted}>· Interrupted</span>}
           <span className="flex-1" />
           <Hover><CopyButton text={report.copy} label="Copy report" /><Cites report={report} at={part.key} label="Cite report" onCite={onCite} /></Hover>
@@ -60,11 +61,10 @@ export const ReportRow = memo(function ReportRow({ part, profile, onAgent, onCit
 const Card = ({ children }: { children: ReactNode }) => <div className="group pb-4"><div className="rounded-xl border border-border/70 bg-card px-3.5 py-3 dark:bg-card/60">{children}</div></div>;
 /** What shows only with the pointer on the card, or the focus in it. */
 const Hover = ({ children, within = 'group-hover:opacity-100' }: { children: ReactNode; within?: string }) => <span className={cn('-my-1 flex items-center opacity-0 transition-opacity duration-200 focus-within:opacity-100', within)}>{children}</span>;
-function Name({ report, onAgent, label = report.name }: { report: Shown; onAgent: OnAgent; label?: string }) {
-  const { agent } = report;
+function Name({ report: { agent, name }, onAgent }: { report: Shown; onAgent: OnAgent }) {
   return agent && onAgent
-    ? <button type="button" title={`Open this agent's chat (${agent})`} onClick={() => onAgent(agent)} className="min-w-0 cursor-pointer truncate rounded-sm font-medium outline-none hover:text-foreground hover:underline hover:underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring/70">{label}</button>
-    : <span title={agent} className="min-w-0 truncate font-medium">{label}</span>;
+    ? <button type="button" title={`Open this agent's chat (${agent})`} onClick={() => onAgent(agent)} className="min-w-0 cursor-pointer truncate rounded-sm font-medium outline-none hover:text-foreground hover:underline hover:underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring/70">{name}</button>
+    : <span title={agent} className="min-w-0 truncate font-medium">{name}</span>;
 }
 const Cites = ({ report, at, label = 'Cite this report', onCite }: { report: Shown; at: number; label?: string; onCite: OnCite }) =>
   onCite && report.copy ? <CiteButton label={label} onCite={anchor => onCite(report.copy, { id: at, n: 1 }, anchor)} /> : null;

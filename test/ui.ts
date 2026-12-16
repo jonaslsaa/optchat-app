@@ -1473,7 +1473,7 @@ test('a connected window has its own agents: the line over the composer, the lin
   await started.getByRole('button', { name: /Find what runs at 02:00/ }).waitFor();
   assert.equal(await started.getByRole('button', { name: /Read the alert rule/ }).count(), 1);
   // A report names the agent it is from, which opens in the window's panel; only the window's agent resumes it.
-  await page.getByRole('button', { name: 'Report: Read the alert rule' }).click();
+  await page.getByRole('button', { name: 'Read the alert rule', exact: true }).click();
   await mine.getByRole('heading', { name: 'Read the alert rule' }).waitFor();
   await mine.getByText('This window\'s agent started this agent, so only it can resume it.').waitFor();
   assert.equal(await working.count(), 0, 'the panel says it: no line over the composer while it is open');
@@ -1506,7 +1506,7 @@ test('a connected window\'s next conversation has a panel of its own: an agent l
   await page.getByRole('heading', { name: 'New connected window' }).waitFor();
   await page.getByRole('textbox', { name: 'Message' }).fill('Find out why the alert fires; delegate it');
   await page.keyboard.press('Enter');
-  await page.getByRole('button', { name: 'Report: Read the alert rule' }).click();
+  await page.getByRole('button', { name: 'Read the alert rule', exact: true }).click();
   await mine.getByRole('heading', { name: 'Read the alert rule' }).waitFor();
   // Completed, the main chat is shown; the window, on its shelf, still has that conversation, and its panel as it was left.
   await main.getByRole('button', { name: 'Complete', exact: true }).click();
@@ -2418,7 +2418,7 @@ test('what a chat names by number is said in words, the number only in its toolt
   await rows.filter({ hasText: 'Looked at agent “How T3 Code reconnects”' }).waitFor();
   const told = rows.filter({ hasText: 'Told “Run the shutdown test on Windows”' });
   // The report of an agent started further back than the chat goes by its title.
-  await page.getByText('Report: Run the shutdown test on Windows', { exact: true }).waitFor();
+  await page.getByText('Run the shutdown test on Windows', { exact: true }).waitFor();
   assert.doesNotMatch(await page.locator('main, body').first().innerText(), hex);
   assert.equal(await told.getByText('“Run the shutdown test on Windows”').getAttribute('title'), 'a41f09c2');
   await told.click();

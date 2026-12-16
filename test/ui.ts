@@ -106,6 +106,7 @@ writeMemory(createProfile(home, 'picking'), 4, i => ['please open @src/ser now',
 writeMemory(createProfile(home, 'finds'), 40, i => i === 3 ? 'Blåbær and BLÅBÆR' : i === 5 ? `\`\`\`\n${'x'.repeat(400)} farword\n\`\`\`` : i === 20 ? `${Array.from({ length: 40 }, (_, line) => `line ${line}`).join('\n')}\nthe needle` : `message ${i}`);
 writeMemory(createProfile(home, 'paged'), 260);
 writeMemory(createProfile(home, 'scroll'), 32);
+writeMemory(createProfile(home, 'virtual'), 272, i => i === 270 ? '<cite zoom="90">line 90</cite>\n\nCan you check this?' : `line ${i}`);
 // A chat that names files, and those files in the folder its windows run in.
 seed(createProfile(home, 'files'), 1, Date.now(), NAMED);
 seed(createProfile(home, 'linked'), 1, Date.now(), [[['user', 'Show me.'], ['talk', '[![the preview](/images/linked/0123456789abcdef)](test/pi.test.ts)']]]);
@@ -2611,6 +2612,32 @@ test('in the memory view a line is cited whole by its button, and the words sele
   assert.deepEqual(await page.getByText(/^Memory · /).allInnerTexts(), ['Memory · 0+8']);
   await page.getByRole('button', { name: 'Memory · 0+8' }).click();
   assert.equal(await page.locator('[data-found]').getByTitle('8 messages').innerText(), '8');
+});
+
+test('a long chat opens at the live end, keeps the reader in place over an earlier page and jumps to an undrawn quote', async () => {
+  const page = await open('virtual'), chat = page.locator('main .overflow-y-auto').first();
+  const at = (i: number) => chat.locator(`[data-cite="${i}"]`);
+  await at(256).waitFor(); // The first screen of short rows above the tail has replaced its estimated height.
+  await at(271).evaluate(async reply => {
+    reply.style.paddingBottom = '90px';
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.ok(await chat.evaluate(box => box.scrollHeight - box.scrollTop - box.clientHeight < 1), 'growth no longer followed');
+  assert.equal(await at(90).count(), 0, 'drew the history on open');
+  await chat.locator('[data-cited]').click();
+  await chat.locator('[data-cite="90"][data-jumped="words"]').waitFor();
+  await page.getByRole('button', { name: 'New window' }).click();
+  await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+  await page.getByRole('button', { name: 'Main chat' }).click();
+  await at(256).waitFor();
+  await chat.evaluate(box => { box.scrollTop = 300; });
+  await at(76).waitFor();
+  const top = () => at(76).evaluate(row => row.getBoundingClientRect().top), before = await top();
+  await chat.evaluate(box => { box.scrollTop -= 150; });
+  await page.getByRole('button', { name: 'Load earlier messages' }).waitFor({ state: 'detached' });
+  await at(68).waitFor();
+  assert.ok(Math.abs(await top() - (before + 150)) <= 1, 'earlier page moved the chat');
+  await page.context().close();
 });
 
 test('a quote in your message goes to what it quotes: the message in the chat, lit up, or the memory view; one with no place unfolds', async () => {

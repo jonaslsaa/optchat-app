@@ -13,7 +13,7 @@ import { defaults, describeOwner, lockProfile } from 'pi-optchat/files';
 import { remotePage } from '../test/remote-page.ts';
 import { createProfile, give, launchBrowser, png, writeRun } from '../test/support.ts';
 import { chatgptExport, writeHistories } from '../test/histories.ts';
-import { agents, ALERT, CHANGES, DELEGATED, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, recalled, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, windowAgents, WINDOWED } from './seed.ts';
+import { agents, ALERT, BUILD_WINDOW, CHANGES, DELEGATED, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, recalled, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, windowAgents, WINDOWED } from './seed.ts';
 
 /** `npm run screenshots [directory] [--dark]`: a PNG of every main state of the UI, in /tmp/optchat-app-shots unless a directory
  * is named, and all of them in dark mode with `--dark`. It builds the UI, serves it against throwaway profiles under /tmp with
@@ -145,6 +145,7 @@ const history = createProfile(home, 'history');
 writeFileSync(join(history, 'config.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(history, 'config.json'), 'utf8')), compactor: defaults.compactor }));
 seed(history, 40, NOW);
 remember(history, 4);
+seed(createProfile(home, 'builds'), 1, NOW, [[['user', 'Can we ship?'], ['talk', 'The last check is the Linux build.'], ['work', BUILD_WINDOW]]]);
 // A main chat with connected windows opened from it: one handed off, and one the pictures talk with.
 seed(createProfile(home, 'windowed'), 1, NOW, WINDOWED, 6 * 60_000);
 // A main chat whose connected window's handoff its Pi writes in the background, as after a restart.
@@ -274,7 +275,7 @@ async function pictures(browser: Browser, control: Client) {
 
   // A window on another machine. Its half of the conversation is staged, never an actual SSH connection.
   {
-    const page = await open(['work']), lab = await remotePage(page, 'work', NOW);
+    const page = await open(['builds']), lab = await remotePage(page, 'builds', NOW);
     await page.getByRole('button', { name: 'Choose where to open a window' }).click();
     const folder = page.getByRole('button', { name: 'Choose folder on lab' });
     await shot(page, '360-window-destination', folder);
@@ -296,6 +297,10 @@ async function pictures(browser: Browser, control: Client) {
     await say(page, 'Could you check what’s slowing down the build on lab?');
     await page.getByText('The build is healthy.', { exact: false }).waitFor();
     await shot(page, '362-remote-window');
+    await page.getByRole('navigation', { name: 'Windows' }).getByText('Main chat', { exact: true }).click();
+    const card = page.getByRole('main').getByRole('button', { name: /Check the Linux build/ });
+    await shot(page, '377-remote-window-line', card);
+    await card.click();
     lab.disconnect();
     await page.getByText('lab is offline').waitFor();
     await say(page, 'Run the full suite and send me the slowest tests.');
@@ -310,6 +315,10 @@ async function pictures(browser: Browser, control: Client) {
     await page.keyboard.press('Escape');
     await page.getByText('lab is offline').click();
     await shot(page, '365-machines-offline', page.getByText('Offline', { exact: true }));
+    await page.keyboard.press('Escape');
+    lab.complete();
+    await page.getByRole('main').getByText('Completed', { exact: true }).waitFor();
+    await shot(page, '378-remote-window-completed');
     await page.context().close();
   }
 
@@ -1880,7 +1889,7 @@ async function pictures(browser: Browser, control: Client) {
       await page.getByRole('button', { name: 'Complete' }).first().waitFor();
       await page.getByRole('navigation', { name: 'Windows' }).getByText('Main chat', { exact: true }).click();
     }
-    await line.getByText(/^Talking with you/).waitFor();
+    await line.getByText('Open', { exact: true }).waitFor();
     await shot(page, dark ? '295-window-lines-dark' : '294-window-lines');
     if (!dark) {
       await page.getByRole('button', { name: 'What the main chat was told' }).last().click();

@@ -1,4 +1,4 @@
-import { said as recorded } from 'pi-optchat/core';
+import { parseWindowOpened, said as recorded } from 'pi-optchat/core';
 import type { Message, PiRecord, Result } from '../protocol.ts';
 import { asTyped, leadingSkills, yours, type Cite, type Place, type Skill } from './cite.ts';
 
@@ -319,12 +319,9 @@ export type Part = { key: number; items: readonly Item[] } & (
   | { type: 'note'; text: string }
   | { type: 'work'; date: string; reports: Report[] }
   | { type: 'handoff'; date: string; body: string }
-  | { type: 'window'; date: string; agent: string; task: string; by?: 'agent'; ended?: string }
+  | { type: 'window'; date: string; agent: string; task: string; by: NonNullable<ReturnType<typeof parseWindowOpened>>['by']; ended?: string }
   | { type: 'reply'; steps: Step[]; answer?: { text: string; said: readonly Item[]; streaming?: boolean }; from: string; to: string; stopped: boolean });
 
-/** What pi-optchat tells the main chat when you or an agent opens a connected window (its `agents.ts`), in the app or in a
- * terminal's Pi ("…in a Pi window of its own."): written for the agent, which it tells not to do the work itself and how to reach the window. */
-const OPENED = /^\[([\w-]+)\] (User|An agent) started a connected conversation in .+?\. That agent is handling this request with the user directly; don't do it yourself\. Initial message: ([\s\S]*)\n\n(?:Use tell with this agent ID|It runs in another Pi process)[^\n]*$/;
 /** How the handoff of a connected conversation begins, completed or cut off (pi-optchat's `deliverHandoff`). */
 const HANDED = /^Connected conversation (?:completed(?: by user)?|interrupted \(([\w-]+)\))\. This describes the conversation ending, not proof that every task succeeded\.\n/;
 /** The window and any child runs pi-optchat lists after the summary. Only remove complete records at the very end. */
@@ -418,8 +415,8 @@ function part(items: readonly Item[], opener?: { by: Opener; text: string; skill
   }
   if (first.kind === 'note') return { ...common, type: 'note', text: first.text };
   if (first.kind === 'work') {
-    const [, agent, who, task] = OPENED.exec(first.text) ?? [];
-    return agent ? { ...common, type: 'window', date: first.date, agent, task, ...who === 'An agent' && { by: 'agent' as const } } : { ...common, type: 'work', date: first.date, reports: reported(first.text) };
+    const opened = parseWindowOpened(first.text);
+    return opened ? { ...common, type: 'window', date: first.date, ...opened } : { ...common, type: 'work', date: first.date, reports: reported(first.text) };
   }
   // What the agent was saying when it was stopped stays in view, as its answer does.
   const cut = last.kind === 'echo' && last.text.startsWith('Agent aborted'), answer = closing(cut ? items.slice(0, -1) : items);

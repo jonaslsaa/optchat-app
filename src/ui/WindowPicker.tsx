@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CornerLeftUpIcon, FolderIcon, FolderOpenIcon, LaptopIcon, ServerIcon, Settings2Icon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Result, WindowState } from '../protocol.ts';
 import { MACHINE, useOverlay, walk } from './keys.ts';
 import { app, machineName, type State } from './store.ts';
@@ -9,6 +9,14 @@ const row = cn(ROW, 'hover:bg-accent focus-visible:bg-accent');
 type Place = { id?: string; name: string; cwd: string };
 type OpenWindow = (machine?: string, cwd?: string) => void;
 const here = `This ${MACHINE}`;
+
+/** Only remote windows need a location. The name can change without a change to the window. */
+export function WindowMachine({ machine, cwd, className }: { machine: string; cwd: string; className?: string }) {
+  const name = useSyncExternalStore(app.subscribe, () => machineName(app.state, machine));
+  return <span title={`${name} · ${cwd}`} className={cn('inline-flex max-w-1/3 min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs text-muted-foreground', className)}>
+    <ServerIcon className="size-3 shrink-0" /><span className="truncate">{name}</span>
+  </span>;
+}
 
 /** In the sidebar, the second half of New window: the ordinary button and shortcut always open locally.
  * In an unused connected window, the current machine and path are both buttons into the same picker. */

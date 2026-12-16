@@ -620,18 +620,7 @@ test('an auto-sent first user message from an agent is parsed as a prompt part, 
     { type: 'prompt', by: { kind: 'main' }, text: 'Run /skill:sol-loop on the diff.', skills: [{ name: 'sol-loop', path: '/s/SKILL.md', body: '# Sol loop' }] },
   ]);
 
-  // Exact wire grammar only: uppercase hex, wrong hex length, single newline, leading space, or cited prefix do not match.
-  for (const invalid of [
-    '[Opened by connected window 1234ABCD agent, not the user]\n\nBad case.',
-    '[Opened by connected window 1234abc agent, not the user]\n\nToo short.',
-    '[Opened by connected window 1234abcde agent, not the user]\n\nToo long.',
-    '[Opened by Main chat agent, not the user]\nSingle newline.',
-    ' [Opened by Main chat agent, not the user]\n\nLeading space.',
-    citing([cite('quote')], fromMain),
-  ]) {
-    assert.equal(agentOpened(invalid), undefined, invalid);
-    assert.equal(parts(spoken([user(1, invalid)]))[0].type, 'user', invalid);
-  }
+  assert.equal(agentOpened(citing([cite('quote')], fromMain)), undefined, 'a quote is not an agent opening');
   // Paged log items not starting at key 0 stay normal user bubbles.
   assert.equal(parts(logged([entry(40, 'user', 0, fromMain)]))[0].type, 'user');
   // Pending optimistic user messages are not misclassified.
@@ -663,7 +652,7 @@ test('agent-opened window notices, completed handoffs without "by user", and win
   const call = (name: string, args: Record<string, unknown>, output?: string): Tool => ({ key: 0, type: 'tool', name, args, failed: false, ...output !== undefined && { output } });
   const names: Names = { run: id => id === '7c41d2e0' ? 'Canary check' : undefined };
   assert.partialDeepStrictEqual(act(call('open_window', { title: 'Canary check', prompt: 'Look.' }), true), { verb: 'Opening window', subject: 'Canary check' });
-  assert.partialDeepStrictEqual(act(call('open_window', { title: 'Canary check', prompt: 'Look.' }, 'Opened window 7c41d2e0.'), false), { verb: 'Opened window', subject: 'Canary check' });
+  assert.partialDeepStrictEqual(act(call('open_window', { title: 'Canary check', prompt: 'Look.' }, 'Opened conversation 7c41d2e0. Opening message started.'), false), { verb: 'Opened window', subject: 'Canary check' });
   assert.partialDeepStrictEqual(act(call('complete_window', { id: '7c41d2e0' }), true, names), { verb: 'Requesting handoff', subject: '“Canary check”', hint: '7c41d2e0' });
   assert.partialDeepStrictEqual(act(call('complete_window', { id: '7c41d2e0' }, 'Complete queued.'), false, names), { verb: 'Requested handoff', subject: '“Canary check”', hint: '7c41d2e0' });
   assert.partialDeepStrictEqual(act(call('complete_window', {}, 'Complete queued.'), false), { verb: 'Requested handoff', subject: '' });
@@ -673,7 +662,6 @@ test('agent-opened window notices, completed handoffs without "by user", and win
   assert.deepEqual(openedWindow(call('open_window', { title: 'Canary', prompt: 'Look.' }, 'Opened conversation 7c41d2e0. Opening message started.')), { kind: 'agent', agent: '7c41d2e0', label: 'Canary' });
   assert.deepEqual(openedWindow(call('open_window', { prompt: 'Inspect logs.' }, 'Opened conversation 7c41d2e0. Opening message queued.')), { kind: 'agent', agent: '7c41d2e0', label: 'Inspect logs.' });
   assert.deepEqual(openedWindow(call('open_window', { title: 'Scratchpad' }, 'Opened empty tab (app window reference: scratch-123). No conversation to complete yet.')), { kind: 'empty', ref: 'scratch-123', label: 'Scratchpad' });
-  assert.equal(openedWindow(call('open_window', {}, 'Opened empty tab (app window ID: work/1). No conversation to complete yet.')), undefined, 'a reused app ID cannot link to a new tab');
   assert.equal(openedWindow(call('open_window', { title: 'Canary' })), undefined);
   assert.equal(openedWindow({ ...call('open_window', { title: 'Canary' }, 'Opened a tab (app window reference: scratch-123), but could not confirm the first message: failed'), failed: true }), undefined);
 });

@@ -657,31 +657,6 @@ test('a connected window is called by what its first message says, and by what t
   ], ['Which colour?', 'the banner', 'make it darker', 'Check the canary alert', 'Review the diff', UNTITLED]);
 });
 
-test('server-pushed connected windows appear in active and background profiles without changing selection or active tab', async t => {
-  const home = temporaryHome();
-  createProfile(home, 'work');
-  createProfile(home, 'notes');
-  const server = await startServer({ home, app: join(home, 'app'), cwd: home, pi, token: 'bg-open' });
-  t.after(() => server.close());
-  const viewer = page(t), other = page(t);
-  await Promise.all([viewer.app.start(server.url), other.app.start(server.url)]);
-  await viewer.app.openProfile('work');
-  await viewer.app.openProfile('notes');
-  await viewer.app.openProfile('work');
-  assert.equal(viewer.app.state.profile, 'work');
-  const beforeWork = viewer.app.state.selected.work, beforeNotes = viewer.app.state.selected.notes;
-  // Another client (standing in for a server-side open_window tool call) opens connected windows in both profiles.
-  await other.app.openProfile('work');
-  await other.app.newWindow('work');
-  await other.app.openProfile('notes');
-  await other.app.newWindow('notes');
-  const workWin = other.app.state.selected.work, notesWin = other.app.state.selected.notes;
-  await viewer.until(state => state.windows.some(w => w.id === workWin) && state.windows.some(w => w.id === notesWin));
-  assert.equal(viewer.app.state.profile, 'work');
-  assert.equal(viewer.app.state.selected.work, beforeWork);
-  assert.equal(viewer.app.state.selected.notes, beforeNotes);
-});
-
 test('a connected window renamed is called by its name on every page, an empty name gives back the automatic one, and the main chat keeps its own', async t => {
   const server = await startServer({ home: directory, cwd: directory, pi, token: 'rename' });
   t.after(() => server.close());

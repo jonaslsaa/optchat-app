@@ -153,8 +153,11 @@ export function slug(name: string) {
  * the conversation it is in, once it has one. */
 export function title(window: WindowState, state: State) {
   if (window.role === 'main') return 'Main chat';
-  const name = window.name ?? window.title;
-  if (name) return name;
+  return window.name ?? automaticTitle(window, state);
+}
+/** A manual name can be given before a conversation exists. */
+export function automaticTitle(window: WindowState, state: State) {
+  if (window.title) return window.title;
   const first = current(window, [...state.sessions[window.id] ?? [], ...state.live[window.id]?.messages ?? []]).find(message => message.role === 'user');
   return first ? called(words(first.content)) : UNTITLED;
 }
@@ -274,7 +277,13 @@ export class App {
     // So does one whose Complete began, at once: the handoff is on its way to the main chat, and that is where it arrives.
     const was = this.window(window.id), handing = window.completing && was && !was.completing;
     const selected = (gone || handing) && this.state.selected[window.profile] === window.id ? { ...this.state.selected, [window.profile]: mainOf(window.profile) } : this.state.selected;
-    if (!gone) { this.set({ windows: ordered([...others, window]), selected }); return; }
+    if (!gone) {
+      // The conversation's title outlives the window. Replace a cached first line, never with a manual name.
+      const { profile, agent, title } = window, known = this.state.refs[profile];
+      const refs = agent && title && title !== was?.title && known
+        ? { ...this.state.refs, [profile]: { ...known, runs: { ...known.runs, [agent]: title } } } : this.state.refs;
+      this.set({ windows: ordered([...others, window]), selected, refs }); return;
+    }
     // What a closed window said and asked goes with it, and what was being typed in it.
     this.keep(window.id, ''); this.attach(window.id, []);
     const { [window.id]: _run, ...live } = this.state.live, { [window.id]: _conversation, ...sessions } = this.state.sessions;

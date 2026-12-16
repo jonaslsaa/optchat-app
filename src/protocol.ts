@@ -96,7 +96,7 @@ export const WindowState = Type.Object({
     editing: Type.Optional(Type.String()), sending: Type.Optional(Type.String()), paused: Type.Optional(Type.String()),
   })),
   model: Type.Optional(ModelChoice), stale: Type.Optional(Type.String()), name: Type.Optional(Type.String({ maxLength: NAME })), agent: Type.Optional(Type.String()),
-  title: Type.Optional(Type.String()), titling: Type.Optional(Type.Boolean()),
+  title: Type.Optional(Type.String({ maxLength: NAME })), titling: Type.Optional(Type.Boolean()),
 });
 export type WindowState = Static<typeof WindowState>;
 

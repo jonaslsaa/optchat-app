@@ -71,6 +71,7 @@ export async function fakeOwner(directory: string, clock: () => number, optchat 
     rmSync(join(directory, 'import-done')); rmSync(pending); rmSync(progress, { force: true });
     writeFileSync(join(imports, `${done.id}.json`), JSON.stringify({ ...done, completed: new Date(clock()).toISOString() }));
   }, 100).unref();
+  const titling = new Set<string>();
   const server = createServer(socket => {
     let id: string | undefined;
     const send = wire(socket, async frame => {
@@ -83,10 +84,15 @@ export async function fakeOwner(directory: string, clock: () => number, optchat 
         if (action === 'generate-title') {
           const file = join(directory, 'window-title');
           if (!existsSync(file)) { socket.destroy(); return; }
-          appendFileSync(join(directory, 'title-requests'), text + '\n');
-          let title: string;
-          while (!(title = readFileSync(file, 'utf8')) && !socket.destroyed) await sleep(10);
-          send({ kind: 'reply', id: frame.id, text: title }); return;
+          const { id }: { id: string } = JSON.parse(text);
+          if (titling.has(id)) throw new Error('Already generating a title for this conversation');
+          titling.add(id);
+          try {
+            appendFileSync(join(directory, 'title-requests'), text + '\n');
+            let title: string;
+            while (!(title = readFileSync(file, 'utf8')) && !socket.destroyed) await sleep(10);
+            send({ kind: 'reply', id: frame.id, text: title }); return;
+          } finally { titling.delete(id); }
         }
         // An import's step, answered with how the import stands then, as pi-optchat's own Pi answers it.
         if (importing[action]) { await importing[action](text); send({ kind: 'reply', id: frame.id, text: JSON.stringify(await readImport(directory)) }); return; }

@@ -1786,7 +1786,13 @@ test('the sidebar and header dim while a title is generated, including a regener
   await page.getByRole('button', { name: 'New window' }).click();
   await row.dispatchEvent('contextmenu');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.menuTitle), undefined);
-  await page.getByRole('textbox', { name: 'Message' }).fill('What changed in the latest release?');
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await box.pressSequentially('/');
+  await page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: '/skill:sol-loop' }).waitFor();
+  await row.dispatchEvent('contextmenu');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.menuTitle), undefined, 'looking up commands starts Pi but not the conversation');
+  await page.keyboard.press('Escape');
+  await box.fill('What changed in the latest release?');
   await page.keyboard.press('Enter');
   await row.locator('.opacity-55').waitFor();
   await visible('What changed in the latest release?', true);

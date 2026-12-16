@@ -440,6 +440,9 @@ test('the first assistant start triggers a title without waiting; after Complete
   const { window: { id: window } } = await request('open', { profile: 'titles', role: 'connected' });
   const state = async () => (await request('windows', {})).windows[0];
   await assert.rejects(request('regenerateTitle', { window }), /no connected conversation/);
+  await request('commands', { window });
+  assert.ok((await state()).agent, 'typing / started Pi and assigned an id');
+  await assert.rejects(request('regenerateTitle', { window }), /no connected conversation/);
   await request('prompt', { window, text: 'ask, then wait' }); // A dialog before the assistant starts.
   assert.equal((await state()).titling, undefined);
   assert.equal(existsSync(join(directory, 'title-requests')), false);
@@ -461,6 +464,23 @@ test('the first assistant start triggers a title without waiting; after Complete
   assert.deepEqual(readFileSync(join(directory, 'title-requests'), 'utf8').trim().split('\n').map(line => JSON.parse(line)), [
     { id: 'w1', mode: 'initial' }, { id: 'w2', mode: 'initial' },
   ]);
+});
+
+test('overlapping regeneration is refused without cancelling the first title', async t => {
+  const directory = createProfile(home, 'overlap'), file = join(directory, 'window-title');
+  writeFileSync(file, '');
+  const { request } = await setup(t);
+  const { window: { id: window } } = await request('open', { profile: 'overlap', role: 'connected' });
+  await request('rename', { window, name: 'Before' });
+  await request('prompt', { window, text: 'hello' });
+  const first = request('regenerateTitle', { window });
+  while (!existsSync(join(directory, 'title-requests'))) await sleep(10);
+  await assert.rejects(request('regenerateTitle', { window }), /Already generating a title/);
+  assert.equal((await request('windows', {})).windows[0].titling, true);
+  writeFileSync(file, 'First result');
+  await first;
+  const [done] = (await request('windows', {})).windows;
+  assert.deepEqual([done.title, done.name, done.titling], ['First result', undefined, undefined]);
 });
 
 test('a late title cannot replace a newer rename; regenerate can replace it intentionally, even after both Pis stop', async t => {

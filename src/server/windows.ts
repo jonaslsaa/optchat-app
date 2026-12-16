@@ -38,7 +38,7 @@ interface Opened {
   state: WindowState; pi?: PiRpc; starting?: Promise<PiRpc>;
   /** A conversation gets one automatic attempt, after Pi has saved the user's message. */
   initialTitle?: 'waiting' | 'done';
-  /** Only the latest request may change the title. Renaming or starting a new conversation cancels it. */
+  /** One request per conversation. Renaming or starting a new conversation invalidates its result. */
   generation?: symbol;
   /** The versions of Pi and pi-optchat its Pi started on: it keeps that code until it stops, whatever is installed since. */
   loaded?: Versions;
@@ -254,24 +254,29 @@ export class Windows {
     this.changed(opened);
     return {};
   }
-  async regenerateTitle({ window }: Params<'regenerateTitle'>): Promise<Result<'regenerateTitle'>> {
+  async regenerateTitle({ window }: Params<'regenerateTitle'>, refresh: (profile: string) => Promise<void>): Promise<Result<'regenerateTitle'>> {
     const opened = this.get(window), { state } = opened;
-    await this.generate(opened, { mode: 'regenerate', previousTitle: state.name ?? state.title });
+    await this.generate(opened, { mode: 'regenerate', previousTitle: state.name ?? state.title }, refresh);
     return {};
   }
-  private async generate(opened: Opened, options: WindowTitleOptions) {
+  private async generate(opened: Opened, options: WindowTitleOptions, refresh?: (profile: string) => Promise<void>) {
     const { state } = opened, { agent, profile } = state;
-    if (isMain(opened) || !agent) throw new Error('There is no connected conversation to name yet.');
+    // Looking up slash commands starts Pi and gives it an id before the first message.
+    if (!agent || !opened.initialTitle) throw new Error('There is no connected conversation to name yet.');
+    if (opened.generation) throw new Error('Already generating a title for this conversation.');
     const generation = opened.generation = Symbol();
     const current = () => opened.generation === generation && !opened.closed;
     state.titling = true; this.changed(opened);
     try {
       // The owner can name a completed conversation even after the window's own Pi has exited.
-      if (options.mode === 'regenerate') await this.owned(profile);
+      if (options.mode === 'regenerate') { await this.owned(profile); await refresh?.(profile); }
       if (!current()) return;
       const title = await generateWindowTitle(profileDirectory(this.options.home, profile), agent, options).catch(hungUp());
       if (!title) throw new Error('Could not generate a title from this conversation.');
-      if (current()) { state.title = title; delete state.name; }
+      if (current()) {
+        state.title = title;
+        if (options.mode === 'regenerate') delete state.name;
+      }
     } catch (error) {
       if (options.mode === 'regenerate' && current()) throw error;
     } finally {
@@ -511,7 +516,7 @@ export class Windows {
       if (type === 'message_end' && role === 'user') opened.initialTitle = 'waiting';
       if (opened.initialTitle === 'waiting' && (type === 'message_start' && role === 'assistant' || type === 'agent_settled')) {
         opened.initialTitle = 'done';
-        if (!state.name && !state.title && !state.titling) void this.generate(opened, { mode: 'initial' });
+        if (!state.name && !state.title && !state.titling) void this.generate(opened, { mode: 'initial' }).catch(() => {});
       }
     }
     if (begins) { state.status = 'running'; this.changed(opened); }

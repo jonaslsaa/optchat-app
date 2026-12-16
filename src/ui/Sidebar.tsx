@@ -8,7 +8,7 @@ import { Art } from './Art.tsx';
 import { label, NEW_WINDOW_SHORTCUT, useHeld } from './keys.ts';
 import { Rename } from './Rename.tsx';
 import { isObject } from './transcript.ts';
-import { app, called, shelf, shelved, title, UNTITLED, type Shelf, type State } from './store.ts';
+import { app, automaticTitle, called, shelf, shelved, title, UNTITLED, type Shelf, type State } from './store.ts';
 import { Button, cn, Kbd, Spinner, WindowDot } from './ui.tsx';
 import { UpdateButton } from './Update.tsx';
 
@@ -41,11 +41,12 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
   const row = (window: WindowState) => {
     const active = window.id === selected, name = title(window, state), connected = window.role === 'connected', index = rows.indexOf(window), on = shelf(window, handing);
     const run = connected && !active && window.agent;
+    const started = window.agent && (window.name ? automaticTitle(window, state) : name) !== UNTITLED;
     // Complete while it can be; ✕ for a window that has nothing to hand off and is on no shelf (its Pi stopped or failed). One
     // on a shelf has neither: what is handed off stays, and a right click removes it (or a Pi that never answers Complete).
     const end = !connected ? undefined : canComplete(window) ? 'complete' : on ? undefined : 'close';
     return (
-      <li key={window.id} data-row={connected ? window.id : undefined} data-regenerate={window.titling ? 'busy' : window.agent ? 'ready' : undefined} className="group/row relative">
+      <li key={window.id} data-row={connected ? window.id : undefined} data-regenerate={window.titling ? 'busy' : started ? 'ready' : undefined} className="group/row relative">
         <button type="button" aria-current={active || undefined} onClick={() => { onPick(); app.select(window.id); }}
           draggable={!!run} title={run ? 'Drag into the message to reference this conversation' : undefined}
           onDragStart={event => { if (run) dragRun(event.dataTransfer, profile, { kind: 'window', run }); }}

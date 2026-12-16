@@ -1560,6 +1560,9 @@ async function pictures(browser: Browser, control: Client) {
     await button('Install on lab').click();
     await button('Check again').waitFor();
     await shot(first, '344-machines-login');
+    await button('ChatGPT').click();
+    await first.getByText(/OptChat will check when you return/).waitFor();
+    await shot(first, '344-machines-return');
     fixture.check = { status: 'ready', message: 'Connected. Pi is ready.' };
     await button('Check again').click();
     await button('Allow work on lab').waitFor();

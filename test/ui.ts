@@ -4185,7 +4185,20 @@ test('checking and installing on an SSH alias never grants access; explicit cons
     assert.equal(await focused(page), 'Check lab from your SSH config');
     await page.keyboard.press('Enter');
     await button('Install on lab').click();
+    // A sign-in step left behind in another tab cannot trigger SSH on focus.
+    await button('Other…').click();
+    const launched = page.getByText(/OptChat will check when you return/);
+    await launched.waitFor();
+    await page.getByRole('tab', { name: 'Appearance' }).click();
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await page.getByRole('tab', { name: 'Machines' }).click();
     await button('ChatGPT').click();
+    await launched.waitFor();
+    fixture.check = { status: 'login', message: 'Sign in on lab.', command: 'ssh -t lab pi' };
+    // Returning too early checks once, not on every focus. The manual check still works.
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await page.getByText('ssh -t lab pi').waitFor();
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
     fixture.check = { status: 'ready', message: 'Connected.' };
     await button('Check again').click();
     await page.getByText(/profile’s full memory/).waitFor();
@@ -4193,7 +4206,9 @@ test('checking and installing on an SSH alias never grants access; explicit cons
       { method: 'addMachine', params: { id: 'lab', host: 'lab', profiles: [] } },
       { method: 'checkMachine', params: { id: 'lab' } },
       { method: 'installMachine', params: { id: 'lab', plan: 'install-lab' } },
+      { method: 'signInMachine', params: { id: 'lab' } },
       { method: 'signInMachine', params: { id: 'lab', provider: 'openai-codex' } },
+      { method: 'checkMachine', params: { id: 'lab' } },
       { method: 'checkMachine', params: { id: 'lab' } },
     ]);
     await button('Allow work on lab').click();

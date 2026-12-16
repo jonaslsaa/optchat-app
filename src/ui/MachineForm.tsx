@@ -103,11 +103,11 @@ export function MachineForm({ machines, hosts, editing, onDone }: { machines: Ma
             <Row label="Pi" hint="Paths on the machine, for when they are not on its PATH.">{field('pi', 'Pi on the machine', 'pi')}</Row>
           </div>
         </details>
-        {away && <p role="status" className="col-span-2 text-warning-foreground text-xs">A new address starts with no profiles. Delete any offline copies you don’t want before changing it.</p>}
+        {away && !removing && <p role="status" className="col-span-2 text-warning-foreground text-xs">A new address starts with no profiles. Delete any offline copies you don’t want before changing it.</p>}
         {error}
         <div className="col-span-2 mt-1 flex flex-wrap items-center justify-end gap-2">
           {editing && (removing ? <>
-            <span className="me-auto text-xs">Remove {editing.name ?? editing.host}? Files and offline copies stay on the machine.</span>
+            <span className="me-auto text-xs">Remove {editing.name ?? editing.host}? Files and offline copies stay on the machine.{editing.profiles.length > 0 && ' To delete a copy first, choose ⋯ → Delete offline copy next to the profile.'}</span>
             <Button variant="ghost-muted" onClick={cancel}>Keep</Button>
             <Button variant="outline" className="text-error-foreground" disabled={saving} onClick={() => void remove()}>Remove</Button>
           </> : <Button variant="ghost-muted" className="-ms-2.5 me-auto text-error-foreground" onClick={() => setRemoving(true)}>Remove…</Button>)}

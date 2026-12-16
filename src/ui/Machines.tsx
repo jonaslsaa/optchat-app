@@ -64,7 +64,7 @@ function MachineCard({ state, machine, visible, edit }: { state: State; machine:
       <p className="flex items-center gap-2 font-medium"><Spinner />{check === 'checking' ? `Checking ${name}…` : `Installing on ${name}…`}</p>
       <p className="mt-1 text-muted-foreground">{check === 'checking' ? 'Connecting over SSH and looking for Pi.' : 'You can close Settings while this runs.'}</p>
     </div>}
-    {setup && <SetupStep id={id} name={name} check={check} start={start} cancel={cancel} />}
+    {visible && setup && <SetupStep id={id} name={name} check={check} start={start} cancel={cancel} />}
     {access ? <Confirm key={access.profile} state={state} machine={machine} access={access} cancel={cancel} /> :
       consent ? <Consent state={state} machine={machine} choices={choices} cancel={cancel} /> :
       !pending && <div className="ps-9 pe-3 empty:hidden">
@@ -78,11 +78,23 @@ function MachineCard({ state, machine, visible, edit }: { state: State; machine:
 
 function SetupStep({ id, name, check, start, cancel }: { id: string; name: string; check: MachineCheck; start: (plan?: string) => void; cancel: () => void }) {
   const { status, command, terminal, plan } = check, login = status === 'login', install = status === 'install';
-  const [problem, setProblem] = useState<string>();
-  const signIn = async (provider?: Params<'signInMachine'>['provider']) => setProblem(await app.signInMachine({ id, provider }));
+  const [problem, setProblem] = useState<string>(), [launched, setLaunched] = useState(false);
+  useEffect(() => {
+    if (!launched) return;
+    const back = () => { if (!document.hidden) void app.checkMachine(id); };
+    addEventListener('focus', back, { once: true });
+    return () => removeEventListener('focus', back);
+  }, [launched, id]);
+  const signIn = async (provider?: Params<'signInMachine'>['provider']) => {
+    const issue = await app.signInMachine({ id, provider });
+    setProblem(issue);
+    setLaunched(!issue);
+  };
+  const instructions = !terminal ? 'Run the command in a terminal and use /login in Pi. When you finish there, check again here.' :
+    launched ? 'Finish signing in at the terminal. For Other, use /login in Pi. OptChat will check when you return.' : 'Choose a provider to open a terminal. For Other, use /login in Pi.';
   return <div className={PANEL} onKeyDown={event => escapes(event, cancel)}>
     <p className="font-medium">{install ? `Set up ${name}?` : login ? `Sign in to Pi on ${name}` : <><TriangleAlertIcon className="me-1.5 inline size-4 text-warning-foreground" />Couldn’t set up {name}</>}</p>
-    <p className="mt-1 text-muted-foreground">{login ? `${terminal ? 'Choose a provider to open a terminal. For Other, use /login in Pi.' : 'Run the command in a terminal and use /login in Pi.'} When you finish there, check again here.` : check.message}</p>
+    <p className="mt-1 text-muted-foreground">{login ? instructions : check.message}</p>
     {login && terminal && <div className="mt-3 flex flex-wrap gap-2">
       {(Object.keys(ACCOUNTS) as (keyof typeof ACCOUNTS)[]).map(provider => <Button key={provider} variant="outline" onClick={() => void signIn(provider)}>{ACCOUNTS[provider]}</Button>)}
       <Button variant="outline" onClick={() => void signIn()}>Other…</Button>

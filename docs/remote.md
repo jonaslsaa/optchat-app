@@ -92,3 +92,8 @@ editable follow-up queue. Commands and operations on Pi cannot be queued. Only t
 can flush on a confirmed idle snapshot. Manual pauses and ambiguous deliveries stay paused. A failed
 attachment at app startup retains its subscription: the next SSH connection can restore the window without
 a restart. A local edit or removal of an unsent item never needs the connection.
+
+An SSH outage is different from losing the remote processes. If the remote Pi and daemon exit, an idle
+window can reopen its saved session with the same window ID and transcript. Its previous run still ended:
+Home gets an interrupted handoff for it, and the reopened window has a new agent ID. Do not assume that
+work interrupted mid-turn continued or replay a prompt whose delivery is uncertain.

@@ -323,10 +323,10 @@ function OpenedWindowCard({ item, profile, onWindow }: { item: OpenedWindow; pro
   const listed = useContext(ListedWindows);
   if (item.kind === 'agent' && listed.has(item.agent)) return null;
   const completed = !!window?.completed, handingOff = !completed && !!(window?.completing || writing);
-  const working = !completed && !handingOff && (window?.status === 'running' || window?.status === 'starting');
+  const working = !completed && !handingOff && !window?.offline && (window?.status === 'running' || window?.status === 'starting');
   const go = window && onWindow ? () => onWindow(window.id) : undefined;
   const label = window?.name ?? window?.title ?? known ?? (item.label ? <span className="text-foreground/80">“{called(item.label)}”</span> : UNTITLED);
-  const status = completed ? 'Handed off' : handingOff ? 'Handing off' : working ? 'Working' : window ? (item.kind === 'empty' ? 'Ready' : 'Open') : undefined;
+  const status = completed ? 'Handed off' : handingOff ? 'Handing off' : window?.offline ? 'Offline' : working ? 'Working' : window ? (item.kind === 'empty' ? 'Ready' : 'Open') : undefined;
   const body = <>
     {completed ? <CheckIcon role="img" aria-label="Handed off" className="size-3.5 shrink-0 text-muted-foreground" />
       : working || handingOff ? <StatusDot tone="working" pulse />

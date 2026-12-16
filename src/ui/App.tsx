@@ -170,7 +170,7 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
           {!own && (
             <Choice label="What the page shows" name={`shows-${profile}`} title={`Chat or memory view (${label('alt+m')})`} options={SHOWS} value={memory} onChange={setMemory} />
           )}
-          {window.completed ? <span title="Handed to the main chat" className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          {window.completed ? <span title="Handed to the main chat" className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground [-webkit-app-region:no-drag]">
             <CircleCheckIcon className="size-3.5" /><span className="@max-xl:sr-only">Completed</span>
           </span> : window.completing ? <Button variant="outline" disabled><Spinner />Handing off…</Button>
             : canComplete(window) && <Complete key={`complete:${window.id}`} window={window} compact={!!window.machine && !wide} />}

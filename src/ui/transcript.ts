@@ -319,7 +319,7 @@ export type Part = { key: number; items: readonly Item[] } & (
   | { type: 'note'; text: string }
   | { type: 'work'; date: string; reports: Report[] }
   | { type: 'handoff'; date: string; body: string }
-  | { type: 'window'; date: string; agent: string; task: string; by: 'user' | 'agent'; ended?: string }
+  | { type: 'window'; date: string; agent: string; task: string; by: NonNullable<ReturnType<typeof parseWindowOpened>>['by']; ended?: string }
   | { type: 'reply'; steps: Step[]; answer?: { text: string; said: readonly Item[]; streaming?: boolean }; from: string; to: string; stopped: boolean });
 
 /** How the handoff of a connected conversation begins, completed or cut off (pi-optchat's `deliverHandoff`). */

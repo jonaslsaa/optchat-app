@@ -106,7 +106,8 @@ const profile = process.argv[process.argv.indexOf('--optchat-profile') + 1], joi
 const write = (record: object) => process.stdout.write(`${JSON.stringify(record)}\n`);
 // The isolated sign-in process, never a window. Only a fake code completes this fixture.
 if (process.argv.includes('-ne') && process.argv.includes('-e')) {
-  const extension = readFileSync(process.argv[process.argv.indexOf('-e') + 1], 'utf8');
+  const path = process.argv[process.argv.indexOf('-e') + 1], extension = readFileSync(path, 'utf8');
+  if (folder) writeFileSync(join(folder, 'latest-login'), path);
   const message = (message: string) => write({ type: 'extension_ui_request', method: 'notify', message });
   if (extension.includes("const provider = 'github-copilot'")) message(JSON.stringify(['https://github.com/login/device', 'TEST-CODE']));
   else if (extension.includes("const provider = 'openai-codex'")) { console.error('private login error'); process.exit(1); }

@@ -55,17 +55,19 @@ const endpoints = {
 /** One attempt per socket, never a chat window or part of the broadcast setup state. */
 export class ProviderLogin {
   private readonly ended = Promise.withResolvers<Status>();
+  private cancelled = false;
   private answer?: (code: string) => void;
   readonly attempt: string;
   constructor(attempt: string) { this.attempt = attempt; }
   reply(code?: string) {
-    if (code === undefined) this.ended.resolve('cancelled');
+    if (code === undefined) { this.cancelled = true; this.ended.resolve('cancelled'); }
     else this.answer?.(code);
     this.answer = undefined;
   }
   async run(provider: Login['provider'], target: Launch | Machine, cwd: string, challenge: (value: Challenge) => void) {
     const remote = 'host' in target;
     const command = remote ? signInCommand(target, provider) : localSignIn(target, provider, process.env.PI_CODING_AGENT_DIR);
+    if (this.cancelled) return { status: 'cancelled' as const, command };
     if (!provider) return { status: 'terminal' as const, command };
     let temp: string | undefined, pi: Pi | undefined;
     const finish = this.ended.resolve;

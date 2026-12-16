@@ -402,8 +402,8 @@ export class App {
       if (machine) await this.request('signInMachine', { id: machine, provider });
       else if (provider) return this.signIn(provider);
       else await this.request('signIn', {});
-      return true;
-    } catch { return false; }
+      return 'open' as const;
+    } catch { return 'failed' as const; }
   }
   async machineMemory(method: 'machineMemory' | 'deleteMachineMemory', params: Params<'machineMemory'>): Promise<Result<'machineMemory'>> {
     try { return await this.request(method, params); }
@@ -504,19 +504,22 @@ export class App {
   async signIn(provider: Provider) {
     const mine = ++this.waiting, over = () => this.closed || mine !== this.waiting;
     this.set({ signingIn: provider });
-    let done = false;
-    try { await this.request('signIn', { provider }); }
-    catch { if (!over()) this.set({ signingIn: undefined }); return false; }
-    for (let asked = 0; !done && !over() && asked < SIGN_IN_ASKS; asked++) {
-      await new Promise(resolve => setTimeout(resolve, this.poll));
-      if (over()) return;
-      const answer = await this.ask('signedIn', { provider });
-      if (over()) return;
-      if (answer?.status === 'ready') await this.refreshProviders();
-      done = answer?.status !== 'not_ready';
-    }
-    if (!over()) this.set({ signingIn: undefined });
-    return done;
+    try {
+      try { await this.request('signIn', { provider }); }
+      catch { return 'failed' as const; }
+      for (let asked = 0; !over() && asked < SIGN_IN_ASKS; asked++) {
+        await new Promise(resolve => setTimeout(resolve, this.poll));
+        if (over()) return;
+        const answer = await this.ask('signedIn', { provider });
+        if (over()) return;
+        if (!answer) return 'unchecked' as const;
+        if (answer.status === 'ready') {
+          await this.refreshProviders();
+          return 'done' as const;
+        }
+      }
+      if (!over()) return 'timeout' as const;
+    } finally { if (!over()) this.set({ signingIn: undefined }); }
   }
   cancelSignIn() { this.waiting++; this.set({ signingIn: undefined }); }
   /** Installs or updates Pi or pi-optchat, or `all` that can be; how it goes is pushed as the setup. `wait`: the answer comes

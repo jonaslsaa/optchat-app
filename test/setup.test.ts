@@ -508,3 +508,27 @@ test('only the requesting socket can see or answer a one-shot provider challenge
   assert.doesNotMatch(JSON.stringify(failed), /private login error/);
   assert(!seen.some(push => push.push === 'challenge'));
 });
+
+test('a replacement sign-in and server shutdown wait for the previous Pi to exit', async t => {
+  const folder = process.env.FAKE_PI_HOME = mkdtempSync(join(home, 'login-'));
+  const server = await startServer({ home, app: join(folder, 'app'), cwd: home, pi: node('fake-pi.ts') });
+  let next = Promise.withResolvers<void>();
+  const client = await connect(server.url, push => { if (push.push === 'challenge') next.resolve(); });
+  t.after(() => { client.close(); delete process.env.FAKE_PI_HOME; });
+  const start = (attempt: string) => client.request('providerLogin', { attempt, provider: 'anthropic' });
+  const file = () => readFileSync(join(folder, 'latest-login'), 'utf8');
+  const first = start('first');
+  await next.promise;
+  const before = file();
+  assert(existsSync(before));
+  next = Promise.withResolvers();
+  const second = start('second');
+  await next.promise;
+  assert(!existsSync(before));
+  assert.equal((await first).status, 'cancelled');
+  const after = file();
+  assert(existsSync(after));
+  await server.close();
+  assert(!existsSync(after));
+  assert.equal((await second).status, 'cancelled');
+});

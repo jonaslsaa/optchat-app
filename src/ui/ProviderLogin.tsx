@@ -10,6 +10,11 @@ import { Button, CopyButton, Spinner } from './ui.tsx';
 
 type Provider = Params<'signedIn'>['provider'];
 const names = { anthropic: 'Claude', 'openai-codex': 'ChatGPT', 'github-copilot': 'GitHub Copilot' } satisfies Record<Provider, string>;
+type Terminal = Exclude<Awaited<ReturnType<typeof app.terminalLogin>>, 'done' | undefined> | 'copied' | 'polling';
+const terminalErrors: Partial<Record<Terminal, string>> = {
+  failed: 'Couldn’t open a terminal.', unchecked: 'Pi couldn’t confirm sign-in.',
+  timeout: 'Still not signed in. Check again when you finish in Terminal.',
+};
 type Attempt = { id: string; provider?: Provider; challenge?: Challenge; result?: Result<'providerLogin'> };
 
 export function ConnectedProvider({ state, machine }: { state: State; machine?: string }) {
@@ -49,7 +54,7 @@ function Approval({ challenge: { attempt, url, code }, remote }: { challenge: Ch
 /** The same sign-in here and over SSH. Leaving the panel ends the attempt, including Pi's callback listener. */
 export function ProviderLogin({ machine, ready, onOpen }: { machine?: Machine; ready?: boolean; onOpen?: () => void }) {
   const [expanded, expand] = useState(false), [login, set] = useState<Attempt>();
-  const [terminal, launched] = useState<'open' | 'failed' | 'copied'>();
+  const [terminal, launched] = useState<Terminal>();
   const fallback = useRef(false);
   const current = useRef<string | undefined>(undefined);
   const stop = () => {
@@ -62,19 +67,20 @@ export function ProviderLogin({ machine, ready, onOpen }: { machine?: Machine; r
   const { result, challenge, provider } = login ?? {}, label = provider ? names[provider] : 'Pi';
   const check = useEffectEvent(() => { if (!document.hidden) { cancel(); void app.refreshProviders(machine?.id); } });
   useEffect(() => {
-    if (terminal !== 'open' && terminal !== 'copied' && result?.status !== 'terminal') return;
+    if (terminal !== 'open' && terminal !== 'copied' && !(result?.status === 'terminal' && !terminal)) return;
     window.addEventListener('focus', check);
     return () => window.removeEventListener('focus', check);
   }, [result, terminal]);
   const openTerminal = async () => {
     const id = current.current;
-    launched('open');
-    const ok = await app.terminalLogin(machine?.id, provider);
-    if (id !== current.current) return;
-    if (!ok) launched('failed');
-    else if (!machine && provider) cancel();
+    launched(!machine && provider ? 'polling' : 'open');
+    const status = await app.terminalLogin(machine?.id, provider);
+    if (id !== current.current || !status) return;
+    if (status === 'done') cancel();
+    else launched(status);
   };
   const begin = async (provider?: Provider) => {
+    if (!machine) app.cancelSignIn();
     fallback.current = false;
     const id = current.current = crypto.randomUUID();
     launched(undefined);
@@ -90,7 +96,8 @@ export function ProviderLogin({ machine, ready, onOpen }: { machine?: Machine; r
     if (result.status === 'terminal' && result.terminal) void openTerminal();
   };
   if (ready && !expanded) return <Button variant="ghost-muted" size="xs" className="-ms-2" onClick={() => expand(true)}><PlusIcon />Add provider…</Button>;
-  const problem = terminal === 'failed' ? 'Couldn’t open a terminal.' : result?.status === 'timeout' ? 'Sign-in timed out.' : result?.status === 'failed' ? `Pi couldn’t finish signing in to ${label}.` : undefined;
+  const problem = terminal ? terminalErrors[terminal] : result?.status === 'timeout' ? 'Sign-in timed out.'
+    : result?.status === 'failed' ? `Pi couldn’t finish signing in to ${label}.` : undefined;
   const back = <Button size="xs" variant="ghost-muted" onClick={cancel}>Cancel</Button>;
   return <div data-keys="panel" className="mt-2 space-y-2" onKeyDown={event => { if (login || ready) escapes(event, cancel); }}>
     {!login ? <div className="flex flex-wrap items-center gap-2">
@@ -100,12 +107,12 @@ export function ProviderLogin({ machine, ready, onOpen }: { machine?: Machine; r
     </div> : result ? <>
       {problem && <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-error-foreground">{problem}</p><Button size="xs" variant="outline" onClick={() => void begin(provider)}><RefreshCwIcon />Retry</Button></div>}
       {result.command && <>
-        <p className="text-muted-foreground">{terminal === 'open' ? 'Finish signing in at the terminal.' : 'Run this command in a terminal.'} {!provider && 'Use /login in Pi. '}OptChat will check when you return.</p>
-        <div className="flex items-start gap-2 rounded-md border bg-muted/50 py-1 pe-1 ps-2"><code className="min-w-0 grow py-1 text-xs break-all">{result.command}</code><CopyButton label="Copy command" text={result.command} onCopied={() => launched('copied')} /></div>
+        <p className="text-muted-foreground">{terminal === 'polling' ? 'Finish signing in at the terminal. OptChat is checking automatically.' : <>{terminal === 'open' ? 'Finish signing in at the terminal.' : 'Run this command in a terminal.'} {!provider && 'Use /login in Pi. '}OptChat will check when you return.</>}</p>
+        <div className="flex items-start gap-2 rounded-md border bg-muted/50 py-1 pe-1 ps-2"><code className="min-w-0 grow py-1 text-xs break-all">{result.command}</code><CopyButton label="Copy command" text={result.command} onCopied={() => { if (terminal !== 'polling') launched('copied'); }} /></div>
       </>}
       <div className="flex flex-wrap items-end gap-2">
         {problem && <Diagnostics snapshot={loginDiagnostic(label, machine, problem)} onOpen={onOpen} />}
-        {result.terminal && <Button variant="outline" size="xs" onClick={() => void openTerminal()}><TerminalIcon />Open Terminal</Button>}
+        {result.terminal && terminal !== 'polling' && <Button variant="outline" size="xs" onClick={() => void openTerminal()}><TerminalIcon />Open Terminal</Button>}
         {back}
       </div>
     </> : <>

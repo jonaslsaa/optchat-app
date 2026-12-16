@@ -4440,6 +4440,29 @@ test('Ask my agent quotes a failed SSH check in an unsent local draft without gr
   assert.deepEqual(fixture.calls.map(call => call.method), ['addMachine', 'checkMachine']);
 });
 
+test('looking back at a local terminal sign-in does not cancel the automatic check', async t => {
+  const at = join(home, 'login-focus');
+  createProfile(at, 'work');
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, sshConfig: NO_SSH_CONFIG, opener: { command: process.execPath, args: ['-e', ''] } });
+  t.after(() => own.close());
+  const page = await browser.newPage({ viewport: WIDE });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.goto(own.page);
+  await button('Settings').click();
+  await button('Add provider…').click();
+  await button('GitHub Copilot').click();
+  await button('Use terminal instead').click();
+  await button('Open Terminal').click();
+  const waiting = page.getByText(/OptChat is checking automatically/);
+  await waiting.waitFor();
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await page.mouse.move(0, 0);
+  assert(await waiting.isVisible());
+  assert.equal(await button('Open Terminal').count(), 0);
+  await button('Cancel').click();
+  await button('Add provider…').waitFor();
+});
+
 test('provider sign-in: device codes, private approvals, recheck, add another and SSH fallback', async t => {
   const at = join(home, 'manual-login'), sshConfig = join(at, 'ssh-config');
   createProfile(at, 'work');

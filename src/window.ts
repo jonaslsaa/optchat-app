@@ -10,3 +10,5 @@ export const busy = ({ status, completing }: WindowState) => status === 'startin
 /** Whether Complete has something to hand to the main chat: a connected window whose Pi is up, with a conversation that is not
  * handed off yet, nor being handed off. The server refuses Complete by this, and the UI offers it by this. */
 export const canComplete = ({ role, status, completed, completing }: WindowState) => role === 'connected' && (status === 'idle' || status === 'running') && !completed && !completing;
+/** Pi runs extension commands immediately, even while streaming. A /skill: is part of the prompt instead. */
+export const command = (text: string) => text.startsWith('/') && !text.startsWith('/skill:') || text.trim() === '/complete';

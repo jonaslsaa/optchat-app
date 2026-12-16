@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
 import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
-import { current } from '../window.ts';
+import { command, current } from '../window.ts';
 import type { Image } from './images.ts';
 import { asTyped, yours, type Place } from './cite.ts';
 import type { Scans, Source } from './imports.ts';
@@ -767,8 +767,8 @@ export class App {
     this.quiet(window);
     // It is in the chat at once, as Pi will have it (`Live.sent`). Not a command, which is no message (a skill is one), and not in a run, where
     // it waits under the chat until the agent reads it (`queued`).
-    const command = text.startsWith('/') && !text.startsWith('/skill:') || text.trim() === '/complete', target = this.window(window);
-    const shown = !command && target?.status !== 'running' && !(later && target?.queue);
+    const isCommand = command(text), target = this.window(window);
+    const shown = !isCommand && target?.status !== 'running' && !(later && target?.queue);
     if (shown) this.live(window, live => ({ ...live, sent: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }, ...images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))] } }));
     const answer = await this.ask('prompt', { window, text, images, whenBusy: later ? 'followUp' : 'steer' });
     // Taken back unless it began a run, whose first record is Pi's copy of it: it was refused, it failed, or a run that began
@@ -776,7 +776,7 @@ export class App {
     if (shown && answer?.disposition !== 'started') this.live(window, live => ({ ...live, sent: undefined }));
     // A message an extension answered itself (`handled`) was not sent, unless it is a command: pi-optchat refused it, and its
     // notice says why. So it is not lost, it counts as not sent.
-    return answer !== undefined && (answer.disposition !== 'handled' || command);
+    return answer !== undefined && (answer.disposition !== 'handled' || isCommand);
   }
   /** Takes a notice off the page, or all of a window's: they stand until they are dismissed or the next message is sent. */
   quiet(window: string, text?: string) { this.live(window, live => quiet(live, text)); }

@@ -41,7 +41,7 @@ The Memory view shows what the agent reads this turn, one line each: an icon say
 
 In **Settings → Machines**, pick an SSH alias or enter `user@host`. OptChat checks the machine, offers to install missing tools and walks you through signing in to Pi there. On Linux, choose a provider, copy its command into a terminal and come back. OptChat checks the sign-in when you return. Your sign-in stays on that machine. The list shows which machines are connected without waking idle ones.
 
-Choose which profiles can use it. Each one shares a full copy of its memory. Work can start while the copy catches up. To remove the copy, use the profile’s **⋯ → Delete offline copy** before turning off access.
+Choose which profiles can use it. Each one shares a full copy of its memory. Work can start while the copy catches up. To remove the copy, use the profile’s **⋯ → Delete offline copy** before turning off access. When you remove a machine, you can delete the offline copies for all profiles that still have access.
 
 Ask your agent to send work there, or click **⌄** beside **New window** to choose the machine and a folder yourself. Work keeps going when your laptop disconnects. In an existing remote window you can queue messages and images while offline. OptChat reconnects, delivers them and brings reports back to the main chat.
 

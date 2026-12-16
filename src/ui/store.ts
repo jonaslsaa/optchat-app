@@ -359,6 +359,21 @@ export class App {
     try { return await this.request(method, params); }
     catch (error) { return { state: 'failed', error: reason(error) }; }
   }
+  /** Deletion needs the existing opt-ins. Keep them on any failure so the user can retry or explicitly remove only. */
+  async removeMachine({ id, profiles }: Machine, deleteCopies: boolean) {
+    if (deleteCopies) {
+      // The server won't remove a machine with open windows. Don't delete memory out from under them first.
+      const window = this.state.windows.find(w => w.machine === id);
+      if (window) return `Close the connected windows on ${id} for ${window.profile} first.`;
+      const results = await Promise.all(profiles.map(profile => this.machineMemory('deleteMachineMemory', { id, profile })));
+      const failed = profiles.filter((_, i) => results[i].state !== 'deleted');
+      if (failed.length) {
+        const reason = results.find(result => result.error)?.error;
+        return `Couldn’t confirm deletion for ${failed.join(', ')}.${reason ? ` ${reason}` : ''} Retry or choose “Remove only” to leave any remaining copies.`;
+      }
+    }
+    return this.editMachine('removeMachine', { id });
+  }
   /** Adds, changes or removes a machine, or turns a profile's use of it on or off. Why not, when the server refuses: that is
    * said beside the machine, and not above the page. */
   async editMachine<M extends 'addMachine' | 'updateMachine' | 'removeMachine' | 'enableMachine'>(method: M, params: Params<M>) {

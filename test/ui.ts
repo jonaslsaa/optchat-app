@@ -4454,3 +4454,48 @@ test('checking and installing on an SSH alias never grants access; explicit cons
     await context.close();
   } finally { await own.close(); }
 });
+
+test('removing a machine deletes copies only by choice and keeps the local-only option after an SSH failure', async t => {
+  const at = join(home, 'remove');
+  for (const profile of ['work', 'notes']) createProfile(at, profile);
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, sshConfig: NO_SSH_CONFIG });
+  t.after(() => own.close());
+  const client = await connect(own.url);
+  t.after(() => client.close());
+  await client.request('addMachine', { id: 'lab', host: 'lab', profiles: ['work', 'notes'] });
+  await client.request('addMachine', { id: 'away', host: 'away', profiles: ['work'] });
+  await client.request('addMachine', { id: 'unused', host: 'unused', profiles: [] });
+  const page = await browser.newPage({ viewport: WIDE, reducedMotion: 'reduce' });
+  const fixture = await machinePage(page);
+  await page.goto(own.page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Settings').click();
+  await page.getByRole('tab', { name: 'Machines' }).click();
+  const confirm = async (id: string) => {
+    await button(`Edit ${id}`).click();
+    await button('Remove…').click();
+  };
+  await confirm('lab');
+  await page.keyboard.press('Escape');
+  await button('Remove…').click();
+  await button('Remove and delete copies').click();
+  await page.getByRole('listitem', { name: 'lab' }).waitFor({ state: 'detached' });
+  fixture.deleteError = 'SSH timed out.';
+  await confirm('away');
+  await button('Remove and delete copy').click();
+  await page.getByRole('alert').filter({ hasText: 'SSH timed out.' }).waitFor();
+  assert.deepEqual((await client.request('machines', {})).machines.map(m => m.id), ['away', 'unused']);
+  await button('Remove only').click();
+  await page.getByRole('listitem', { name: 'away' }).waitFor({ state: 'detached' });
+  await confirm('unused');
+  await button('Remove').click();
+  await page.getByRole('form', { name: 'New machine' }).waitFor();
+  assert.deepEqual(fixture.calls.filter(call => call.method !== 'machineMemory'), [
+    { method: 'deleteMachineMemory', params: { id: 'lab', profile: 'work' } },
+    { method: 'deleteMachineMemory', params: { id: 'lab', profile: 'notes' } },
+    { method: 'removeMachine', params: { id: 'lab' } },
+    { method: 'deleteMachineMemory', params: { id: 'away', profile: 'work' } },
+    { method: 'removeMachine', params: { id: 'away' } },
+    { method: 'removeMachine', params: { id: 'unused' } },
+  ]);
+});

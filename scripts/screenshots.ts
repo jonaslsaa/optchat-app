@@ -1649,6 +1649,10 @@ async function pictures(browser: Browser, control: Client) {
     await shot(first, '348-machines-edit');
     await button('Remove…').click();
     await shot(first, '349-machines-remove');
+    fixture.deleteError = 'SSH timed out.';
+    await button('Remove and delete copies').click();
+    await first.getByRole('alert').waitFor();
+    await shot(first, '349-machines-remove-offline');
   } finally { await remote.close(); }
   await closeGroup();
 

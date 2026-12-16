@@ -2,7 +2,7 @@ import { CheckIcon, ChevronRightIcon, CornerDownLeftIcon, ServerIcon, TerminalIc
 import { useId, useRef, useState, type ReactNode } from 'react';
 import type { Machine } from '../protocol.ts';
 import { escapes, walk } from './keys.ts';
-import { draftOf, fromAddress, machineId, machineOf, moved, needsCheck, suggested, type Draft } from './machines.ts';
+import { address, draftOf, fromAddress, machineId, machineOf, moved, needsCheck, suggested, type Draft } from './machines.ts';
 import { app } from './store.ts';
 import { Button, cn, Kbd, Spinner } from './ui.tsx';
 
@@ -47,22 +47,15 @@ export function MachineForm({ machines, hosts, editing, onDone }: { machines: Ma
     onDone();
     if (!editing || needsCheck(editing, made.machine)) void app.checkMachine(destination.id);
   };
-  const remove = async () => {
-    if (!editing) return;
-    setSaving(true);
-    const issue = await app.editMachine('removeMachine', { id: editing.id });
-    setSaving(false);
-    if (issue) setProblem({ problem: issue }); else onDone();
-  };
+  if (editing && removing) return <Remove machine={editing} cancel={() => setRemoving(false)} onDone={onDone} />;
   const made = machineOf(edited), away = editing && 'machine' in made && editing.profiles.length > 0 && moved(editing, made.machine);
   const cancel = () => {
-    if (removing) setRemoving(false);
-    else if (!editing && advanced) { setAdvanced(false); setProblem(undefined); }
+    if (!editing && advanced) { setAdvanced(false); setProblem(undefined); }
     else onDone();
   };
   const error = problem && <p role="alert" className="enter col-span-2 text-error-foreground text-xs">{problem.problem}</p>;
   return (
-    <form aria-label={editing ? `Edit ${editing.name ?? editing.host}` : 'New machine'} onSubmit={event => { event.preventDefault(); if (!saving && !removing) void check(); }}
+    <form aria-label={editing ? `Edit ${editing.name ?? editing.host}` : 'New machine'} onSubmit={event => { event.preventDefault(); if (!saving) void check(); }}
       onKeyDown={event => { if (advanced || machines.length) escapes(event, cancel); }}>
       {!advanced ? <>
         <div className="mb-3 flex items-center gap-2">
@@ -103,20 +96,38 @@ export function MachineForm({ machines, hosts, editing, onDone }: { machines: Ma
             <Row label="Pi" hint="Paths on the machine, for when they are not on its PATH.">{field('pi', 'Pi on the machine', 'pi')}</Row>
           </div>
         </details>
-        {away && !removing && <p role="status" className="col-span-2 text-warning-foreground text-xs">A new address starts with no profiles. Delete any offline copies you don’t want before changing it.</p>}
+        {away && <p role="status" className="col-span-2 text-warning-foreground text-xs">A new address starts with no profiles. Delete any offline copies you don’t want before changing it.</p>}
         {error}
         <div className="col-span-2 mt-1 flex flex-wrap items-center justify-end gap-2">
-          {editing && (removing ? <>
-            <span className="me-auto text-xs">Remove {editing.name ?? editing.host}? Files and offline copies stay on the machine.{editing.profiles.length > 0 && ' To delete a copy first, choose ⋯ → Delete offline copy next to the profile.'}</span>
-            <Button variant="ghost-muted" onClick={cancel}>Keep</Button>
-            <Button variant="outline" className="text-error-foreground" disabled={saving} onClick={() => void remove()}>Remove</Button>
-          </> : <Button variant="ghost-muted" className="-ms-2.5 me-auto text-error-foreground" onClick={() => setRemoving(true)}>Remove…</Button>)}
-          {!removing && <>
-            <Button variant="ghost-muted" onClick={cancel}>Cancel</Button>
-            <Button type="submit" variant="outline" disabled={saving}>{saving ? <Spinner /> : <CheckIcon />}{editing ? 'Save' : 'Check'}</Button>
-          </>}
+          {editing && <Button variant="ghost-muted" className="-ms-2.5 me-auto text-error-foreground" disabled={saving} onClick={() => setRemoving(true)}>Remove…</Button>}
+          <Button variant="ghost-muted" onClick={cancel}>Cancel</Button>
+          <Button type="submit" variant="outline" disabled={saving}>{saving ? <Spinner /> : <CheckIcon />}{editing ? 'Save' : 'Check'}</Button>
         </div>
       </div>}
     </form>
   );
+}
+
+function Remove({ machine, cancel, onDone }: { machine: Machine; cancel: () => void; onDone: () => void }) {
+  const [saving, save] = useState(false), [problem, setProblem] = useState<string>();
+  const name = machine.name ?? machine.host, count = machine.profiles.length;
+  const remove = async (deleteCopies: boolean) => {
+    save(true);
+    setProblem(undefined);
+    const issue = await app.removeMachine(machine, deleteCopies);
+    if (issue) { setProblem(issue); save(false); } else onDone();
+  };
+  return <div onKeyDown={event => escapes(event, () => { if (!saving) cancel(); })}>
+    <p className="font-medium">Remove {name}{address(machine) !== name && ` (${address(machine)})`}?</p>
+    <p className="mt-1 text-muted-foreground">{count ? <>
+      Also delete {count === 1 ? 'the offline memory copy' : `the offline memory copies for ${count} profiles`} on {name}? Your original memory stays here. Other files on {name} stay there.
+    </> : 'Files and any offline copies stay on the machine.'}</p>
+    {problem && <p role="alert" className="mt-2 text-error-foreground text-xs">{problem}</p>}
+    <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+      {saving && <Spinner />}
+      <Button autoFocus variant="ghost-muted" disabled={saving} onClick={cancel}>Cancel</Button>
+      <Button variant="outline" disabled={saving} onClick={() => void remove(false)}>{count ? 'Remove only' : 'Remove'}</Button>
+      {count > 0 && <Button variant="outline" className="text-error-foreground" disabled={saving} onClick={() => void remove(true)}>Remove and delete {count === 1 ? 'copy' : 'copies'}</Button>}
+    </div>
+  </div>;
 }

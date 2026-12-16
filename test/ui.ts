@@ -24,9 +24,9 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
-for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
+for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
-  if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'chart', 'arrows', 'unread', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
+  if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'chart', 'arrows', 'unread', 'backlog', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
   seed(profile, TEAM.length, Date.now(), TEAM);
   agents(profile, Date.now());
   // More that ended than the list shows at first.
@@ -283,6 +283,29 @@ test('Esc stops the run when the keys are in the chat, or outside every part tha
   await stop(page).click();
   await stop(page).waitFor({ state: 'detached' });
   assert.equal(await focused(page), 'Message');
+});
+
+test('a tall queue scrolls with the chat and ⌥↑ takes back even the folded messages', async () => {
+  const page = await open('backlog'), box = page.getByRole('textbox', { name: 'Message' }), waiting = page.getByLabel('Messages waiting for the agent');
+  await run(page);
+  const messages = ['Check the layout on a small screen. '.repeat(150).trim(), 'Check dark mode', 'Include screenshots', 'Open the pull request'];
+  const control = await connect(server.url);
+  try { for (const text of messages) await control.request('prompt', { window: 'backlog/main', text }); }
+  finally { control.close(); }
+  const more = page.getByRole('button', { name: 'Show 2 more messages' });
+  await more.waitFor({ timeout: 3000 });
+  assert.equal(await waiting.getByText('waiting to be read').count(), 2);
+  await more.click();
+  await waiting.getByText(messages[3]).waitFor();
+  await page.getByRole('button', { name: 'Show fewer messages' }).click();
+  const top = () => waiting.evaluate(list => list.getBoundingClientRect().top);
+  assert.ok(await top() < 0, 'the queue is taller than the window');
+  await page.getByText('wait', { exact: true }).evaluate(message => message.scrollIntoView({ block: 'end' }));
+  assert.ok(await top() > 0, 'scrolling to the previous message moved the queue out of the way');
+  assert.ok(await box.evaluate(editor => editor.getBoundingClientRect().bottom <= innerHeight), 'the composer stays on screen');
+  await box.press('Alt+ArrowUp');
+  await settles(async () => await value(box) === messages.join('\n\n'), 3000);
+  await page.context().close();
 });
 
 test('⌥↑ takes the messages still waiting back into the box, in front of what is typed, and the run goes on', async () => {

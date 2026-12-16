@@ -1700,13 +1700,15 @@ test('the windows over a narrow chat are open for one pick: a window picked, a n
 });
 
 test('Complete queues on double-click, the menu cancels, and a deliberate second click interrupts', async () => {
-  const page = await open('queue-complete'), row = page.locator('nav li[data-row]'), main = page.getByRole('main');
+  const page = await open('queue-complete', WIDE, 'no-preference'), row = page.locator('nav li[data-row]'), main = page.getByRole('main');
   await page.getByRole('button', { name: 'New window' }).click();
   await page.getByRole('heading', { name: 'New connected window' }).waitFor();
   await run(page);
-  await row.hover();
+  await row.getByRole('button').first().focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(page), 'Complete');
   await row.getByRole('button', { name: 'Complete', exact: true }).dblclick();
-  const clock = row.getByRole('button', { name: 'Stop and complete now' });
+  const clock = row.getByRole('button', { name: 'Queued — Stop now and complete' });
   await page.mouse.move(0, 0);
   await clock.waitFor();
   await main.getByText('Queued', { exact: true }).waitFor();
@@ -1716,7 +1718,7 @@ test('Complete queues on double-click, the menu cancels, and a deliberate second
     assert.ok(await clock.isVisible(), 'opening the context menu must not cancel');
   }
   await page.getByRole('button', { name: 'Toggle the sidebar' }).click();
-  await main.getByRole('button', { name: 'Stop and complete now' }).click({ button: 'right' });
+  await main.getByRole('button', { name: 'Queued — Stop now and complete' }).click({ button: 'right' });
   await page.evaluate(type => dispatchEvent(new CustomEvent(type, { detail: { window: document.documentElement.dataset.menuCompletion, action: 'cancelCompletion' } })), ROW_EVENT);
   await page.getByRole('button', { name: 'Toggle the sidebar' }).click();
   await main.getByRole('button', { name: 'Complete', exact: true }).focus();
@@ -1724,6 +1726,9 @@ test('Complete queues on double-click, the menu cancels, and a deliberate second
   await clock.waitFor();
   await page.keyboard.down('Enter'); // Auto-repeat isn't a second press.
   await page.keyboard.up('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await main.getByText('Stop now', { exact: true }).waitFor();
   await clock.hover();
   await clock.click();
   await page.getByRole('button', { name: /^Completed 1$/ }).waitFor();

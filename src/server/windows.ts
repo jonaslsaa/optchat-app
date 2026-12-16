@@ -543,13 +543,14 @@ export class Windows {
       opened.settled++;
       state.status = 'idle';
       // Only a successful settlement ends the work, not a tool boundary, retry or Stop.
-      if (state.completionQueued && !record.aborted && !opened.failed && !this.closing && !opened.closed) {
+      const queued = state.completionQueued;
+      delete state.completionQueued;
+      if (queued && !record.aborted && !opened.failed && !this.closing && !opened.closed) {
         void this.complete({ window: state.id }).catch(error => {
-          this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
+          if (!this.closing) this.options.push({ push: 'window', window: { ...state }, error: `Could not hand off: ${reason(error)}` });
         });
         return;
       }
-      delete state.completionQueued;
       this.changed(opened);
       if (record.aborted || opened.failed) opened.followUps.pause(record.aborted ? 'Stopped.' : 'The last run failed.', true);
       else this.flush(opened);

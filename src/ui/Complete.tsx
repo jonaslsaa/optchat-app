@@ -26,8 +26,9 @@ export function useCompletionMenu() {
 /** The same action in the title bar and the sidebar. Show the clock after clicking, even while the pointer is
  * still on the button. Coming back to it previews the interrupt instead. */
 export function Complete({ window, compact, onHandOff }: { window: WindowState; compact?: boolean; onHandOff?: () => void }) {
-  const [preview, setPreview] = useState(false);
-  const queued = !!window.completionQueued, running = window.status === 'running', force = queued && preview;
+  const [preview, setPreview] = useState<'pointer' | 'keyboard'>();
+  const queued = !!window.completionQueued, running = window.status === 'running', force = queued && !!preview;
+  if (!queued && preview) setPreview(undefined);
   // Stack the faces in one grid cell: the longest label sets the width, even mid-transition.
   const face = (label: string, shown: boolean, Icon: typeof CheckIcon) => (
     <span aria-hidden className={cn('col-start-1 row-start-1 inline-flex items-center gap-1.5 motion-safe:transition-[opacity,scale,visibility] motion-safe:ease-out',
@@ -39,18 +40,20 @@ export function Complete({ window, compact, onHandOff }: { window: WindowState; 
     : running ? 'Complete when the agent finishes' : 'Complete: hand this conversation to the main chat';
   return (
     <Button variant={compact ? 'ghost-muted' : 'outline'} size={compact ? 'icon-xs' : 'sm'} title={title}
-      aria-label={queued ? 'Stop and complete now' : 'Complete'} aria-description={title}
+      aria-label={queued ? 'Queued — Stop now and complete' : 'Complete'}
       className={cn('transition duration-150 ease-out motion-reduce:transition-none',
         queued && !force && 'border-violet-500/20 bg-violet-500/10 text-violet-700 hover:bg-violet-500/15 hover:text-violet-700 dark:bg-violet-400/12 dark:text-violet-300 dark:hover:bg-violet-400/15 dark:hover:text-violet-300',
-        force && 'border-destructive/25 bg-destructive/10 text-destructive-foreground hover:bg-destructive/15 hover:text-destructive-foreground dark:hover:bg-destructive/20')}
+        force && 'border-destructive/25 bg-destructive/10 text-destructive-foreground hover:bg-destructive/15 hover:text-destructive-foreground dark:bg-destructive/15 dark:hover:bg-destructive/20')}
       onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
-      onMouseEnter={() => setPreview(queued)} onMouseLeave={() => setPreview(false)}
+      onFocus={event => { if (queued && event.currentTarget.matches(':focus-visible')) setPreview('keyboard'); }}
+      onBlur={() => { if (preview === 'keyboard') setPreview(undefined); }}
+      onMouseEnter={() => { if (queued && !preview) setPreview('pointer'); }}
+      onMouseLeave={() => { if (preview === 'pointer') setPreview(undefined); }}
       data-completion={!compact && queued ? window.id : undefined}
       onClick={event => {
         if (event.detail > 1) return; // A double-click on Complete is not consent to interrupt.
         if (queued && event.shiftKey) { void app.complete(window.id, 'cancel'); return; }
         if (!running || queued) onHandOff?.();
-        setPreview(false);
         void app.complete(window.id, queued ? 'force' : undefined);
       }}>
       <span className="grid place-items-center">

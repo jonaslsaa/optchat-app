@@ -1536,7 +1536,7 @@ async function pictures(browser: Browser, control: Client) {
     const window = (await waiting.getAttribute('data-row'))!;
     await control.request('rename', { window, name: 'Review the repository' });
     const complete = waiting.getByRole('button', { name: 'Complete', exact: true });
-    const clock = waiting.getByRole('button', { name: 'Stop and complete now' });
+    const clock = waiting.getByRole('button', { name: 'Queued — Stop now and complete' });
     const capture = (name: string, hover?: Locator) => shot(hung, `342-${name}${dark ? '-dark' : ''}`, hover);
     await capture('running');
     await capture('running-header-hover', hung.getByRole('main').getByRole('button', { name: 'Complete', exact: true }));
@@ -1546,7 +1546,7 @@ async function pictures(browser: Browser, control: Client) {
     await clock.waitFor();
     await capture('queued');
     await capture('queued-hover', clock);
-    await capture('queued-header-hover', hung.getByRole('main').getByRole('button', { name: 'Stop and complete now' }));
+    await capture('queued-header-hover', hung.getByRole('main').getByRole('button', { name: 'Queued — Stop now and complete' }));
     await clock.click({ button: 'right' });
     await hung.evaluate(type => dispatchEvent(new CustomEvent(type, { detail: { window: document.documentElement.dataset.menuCompletion, action: 'cancelCompletion' } })), ROW_EVENT);
     await clock.waitFor({ state: 'detached' });

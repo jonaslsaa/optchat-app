@@ -112,7 +112,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
           </span>
         </button>
         {renaming === window.id ? <Rename window={window.id} name={name} done={() => setRenaming(undefined)} className="absolute inset-y-1 right-1.5 left-8" /> : end && (
-          <span className={cn('absolute inset-y-0 right-1.5 flex items-center motion-safe:transition-[opacity,visibility] motion-safe:duration-150', !window.completionQueued && 'invisible opacity-0 group-focus-within/row:visible group-focus-within/row:opacity-100 group-hover/row:visible group-hover/row:opacity-100 pointer-coarse:visible pointer-coarse:opacity-100')}>
+          <span className={cn('absolute inset-y-0 right-1.5 flex items-center motion-safe:transition-opacity motion-safe:duration-150', !window.completionQueued && 'invisible opacity-0 group-focus-within/row:visible group-focus-within/row:opacity-100 group-hover/row:visible group-hover/row:opacity-100 pointer-coarse:visible pointer-coarse:opacity-100')}>
             {end === 'complete' ? <Complete window={window} compact onHandOff={active ? onPick : undefined} />
               : <Button variant="ghost-muted" size="icon-xs" aria-label="Close window" title="Close window" onClick={() => void app.closeWindow(window.id)}><XIcon /></Button>}
           </span>

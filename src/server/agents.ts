@@ -91,7 +91,7 @@ export class Agents {
     const agents = runs.map((run): Agent => {
       const { id, title, task, model, machine, started, ended, parentId, report } = run, state = !owned && workingHere(run) ? 'interrupted' : run.state;
       const headline = report?.split('\n').find(line => line.trim())?.trim().slice(0, 200);
-      return { id, ...title && { title }, task, model, ...machine && { machine, offline: !this.remote?.online(profile, machine) }, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
+      return { id, ...title && { title }, task, model, ...machine && { machine, offline: this.remote?.offline(profile, machine) ?? true }, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
         doing: working({ state }) ? pending(this.sessions.chat(run)?.messages ?? []) : [], ...headline && { headline } };
     });
     const ended = agents.filter(agent => !working(agent));
@@ -116,8 +116,9 @@ export class Agents {
       : this.sessions.page(run, after);
     // What you told it and it has not read: pi-optchat keeps that in the record, and the chat has it once it is read.
     const queued = run.guidance.flatMap(({ state, from, text }) => state === 'queued' && from === 'user' ? [text] : []);
+    // If SSH is down, Home can still deliver the report. Preserve the reader’s existing cursor.
     const chat = isObject(page) && typeof page.total === 'number' && Array.isArray(page.messages)
-      ? { total: page.total, messages: page.messages } : { total: 0, messages: [] };
+      ? { total: page.total, messages: page.messages } : { total: after, messages: [] };
     return { ...chat, ...run.report !== undefined && { report: run.report }, ...run.ended !== undefined && { ended: run.ended }, ...queued.length && { queued } };
   }
 

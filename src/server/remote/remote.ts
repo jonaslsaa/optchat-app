@@ -76,9 +76,9 @@ export class Remote {
     return link.replica.delete(link.destination.ssh);
   }
   useMemory(profile: string, id: string) { this.memoryLink({ profile, id }).replica.use(); }
-  online(profile: string, machine: string) {
+  offline(profile: string, machine: string) {
     const destination = this.destinations.get(machine);
-    return !!destination?.machine.profiles.includes(profile) && destination.ssh.status.status === 'online';
+    return !destination?.machine.profiles.includes(profile) || destination.ssh.status.status === 'offline';
   }
   /** Called as soon as Pi owns the profile, before the first prompt, and on a change of owner. */
   announce(profile: string) { return this.catalogs.get(profile)?.start(); }

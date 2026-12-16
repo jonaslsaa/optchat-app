@@ -178,7 +178,7 @@ export type Setup = Static<typeof Setup>;
 /** A subagent of a profile's main agent, from the record pi-optchat keeps of it (its `RunInfo`). `state` is pi-optchat's:
  * `running`, `waiting` (for its own agents' reports), `paused`, `stopping`, or ended as `completed`, `failed`, `stopped` or
  * `interrupted`. A local agent saved as working when no Pi has the profile open is `interrupted`; one on another `machine`
- * keeps its last reported state (`offline` if that machine is not connected). `started` and `ended` are times in milliseconds, `parent` the agent that started it, when one
+ * keeps its last reported state (`offline` on a connection failure or withdrawn access, not deliberate sleep). `started` and `ended` are times in milliseconds, `parent` the agent that started it, when one
  * did. `doing`: the tool calls it is waiting on now. `headline`: the first line of what it reported. */
 export const Agent = Type.Object({
   id: Type.String(), title: Type.Optional(Type.String()), task: Type.String(), model: Type.String(), state: Type.Unsafe<RunState>(Type.String()),

@@ -37,6 +37,8 @@ test('the agent panel reads live pages and tool images on their machine, then th
   writeRun(worker('dev'), { ...run, id: 'other' }, [{ role: 'assistant', content: 'Dev' }]);
   const agent = { profile, id: run.id }, read = () => client.request('agent', agent);
   const image = () => fetch(new URL(`/images/${profile}/${run.id}/0?token=${new URL(server.page).hash.slice(1)}`, server.page));
+  // No transport exists yet. A sleeping machine is not evidence of an outage.
+  assert.equal((await client.request('agents', { profile })).agents.find(a => a.id === run.id)?.offline, false);
   const first = await read();
   assert.deepEqual(first.messages, [{ role: 'user', content: 'Read the chart' }, { role: 'toolResult', content: [{ type: 'image', ref: `${run.id}/0` }] }]);
   const result = await image();
@@ -53,7 +55,8 @@ test('the agent panel reads live pages and tool images on their machine, then th
   await client.request('enableMachine', { id: 'lab', profile, enabled: false });
   assert.equal((await read()).total, 3);
   assert.deepEqual(Buffer.from(await (await image()).arrayBuffer()), picture);
-  assert.equal((await client.request('agent', { profile, id: child.id })).total, 0);
+  writeRun(dir, { ...child, machine: 'lab', sessionFile: undefined, state: 'completed', report: 'Done' });
+  assert.deepEqual(await client.request('agent', { profile, id: child.id, after: 1 }), { total: 1, messages: [], report: 'Done' });
   assert.equal((await client.request('agents', { profile })).agents.find(a => a.id === child.id)?.offline, true);
   await assert.rejects(client.request('stopAgent', agent), /not enabled/);
   assert.equal(readFileSync(join(account, 'count'), 'utf8'), 'connected\nconnected\n');

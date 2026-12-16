@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
-import { hostname } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { dataHome } from 'pi-optchat/files';
@@ -9,19 +8,21 @@ import { Value } from 'typebox/value';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Envelope, methods, REFUSED, type Method, type Params, type Push, type Result, type ServerMessage, type Settings, type Updating } from '../protocol.ts';
 import { Agents } from './agents.ts';
-import { inside, installed, picture, opening, preferred, EDITORS, type Installed, type Launch as Opened } from './files.ts';
+import { chatFiles } from './chat-files.ts';
+import { installed, opening, preferred, EDITORS, type Installed, type Launch as Opened } from './files.ts';
 import { GitHub } from './github.ts';
 import { Imports } from './imports.ts';
 import { localWork } from './lifecycle.ts';
-import { mentions } from './mentions.ts';
 import { reason } from './pi.ts';
 import { profileDirectory, Profiles } from './profiles.ts';
 import { Remote } from './remote/remote.ts';
+import { signInCommand } from './remote/onboarding.ts';
 import { Machines } from './remote/machines.ts';
 import { sshHosts } from './remote/ssh-config.ts';
 import { appHome, isDirectory, readSettings, readThemes, writeSettings } from './settings.ts';
 import { Setup, type Launch, type SetupOptions } from './setup.ts';
 import { usage } from './usage.ts';
+import { MINIMUM_REMOTE, older } from './versions.ts';
 import { Windows, type WindowsOptions } from './windows.ts';
 
 export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'grace'>> {
@@ -79,7 +80,7 @@ const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 const loopback = (url: string) => { try { return LOOPBACK.includes(new URL(url).hostname); } catch { return false; } };
 
 /** Starts the app's server on this machine only: the protocol of `protocol.ts` on a WebSocket at `/ws`, a profile's images at
- * `/images/<profile>/<name>`, a picture on this machine a reply shows at `/file?path=<path>&token=<token>` (`picture`), and the
+ * `/images/<profile>/<name>`, a picture a reply shows at `/file?path=<path>&token=<token>&window=<id>` (`picture`), and the
  * UI's page everywhere else. `close` stops every Pi it started and waits for them. */
 export async function startServer({ port = 0, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), sshConfig, cwd, pi, flags = [], npm, gh, opener, latest, built, launcher, editors = () => installed(), update, changed, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
   ui = resolve(ui);
@@ -92,46 +93,54 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   const machines = new Machines(app, home, list => {
     remote.configure(machines.homeId, list);
     push({ push: 'machines', machines: list });
-  });
+  }, list => remote.checkWindows(list, windows.list().windows));
+  function machine(id: string) {
+    const found = machines.list().machines.find(m => m.id === id);
+    if (!found) throw new Error(`No machine named ${id}.`);
+    return found;
+  }
   let settings = readSettings(app), updating: Updating | undefined;
   const setup = new Setup({ app, cwd, pi, npm, opener, push: setup => push({ push: 'setup', setup }), installed: () => void everywhere(), latest, built });
-  const remote = new Remote({ home, owned: profile => windows.owned(profile), warn(profile, error) {
-    const window = windows.list().windows.find(w => w.profile === profile && w.role === 'main');
-    if (window) push({ push: 'window', window, error });
-  } });
+  const remote = new Remote({
+    home, owned: profile => windows.owned(profile),
+    changed: () => push({ push: 'connections', connections: remote.connections() }),
+    warn(profile, error) {
+      const window = windows.list().windows.find(w => w.profile === profile && w.role === 'main');
+      if (window) push({ push: 'window', window, error });
+    },
+  });
   const agents = new Agents(home, { remote, start: profile => windows.owned(profile) });
   // A window runs in the folder the settings name, unless that folder is gone since it was kept.
-  const windows: Windows = new Windows({ home, app, grace, push, announce: profile => remote.announce(profile), cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
+  const windows: Windows = new Windows({ home, app, grace, push, remote, announce: profile => remote.announce(profile), cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
   const imports = new Imports({ home, histories, app, owned: profile => windows.owned(profile) });
   // A Pi of the app's on a pi-optchat older than the one installed now is started again while nothing is at work in its
   // profile (`Windows.current`): before what an older one may not know (resuming agents, regenerating a title), and once
   // pi-optchat may have changed (an install here, the setup's "Check again" after a pull in a checkout).
   const { current, working, keepAwake } = localWork(windows, agents, imports);
   const everywhere = () => Promise.all(windows.list().windows.filter(window => window.role === 'main').map(({ profile }) => current(profile).catch(() => {})));
-  // The folder the files a window's chat names are read from: where its Pi runs, which for a main chat a Pi outside the app
-  // holds is that Pi's, and none when that Pi is on another machine or does not say.
-  const folder = (id: string) => {
-    const window = windows.list().windows.find(window => window.id === id);
-    if (!window) throw new Error(`No window ${id}.`);
-    const { outside } = window;
-    return !outside ? window.cwd : outside !== 'unknown' && outside.host === hostname() ? outside.cwd : undefined;
-  };
+  const files = chatFiles(home, () => windows.list().windows, remote, machines);
   // A file opens in the editor in the settings, or the one `preferred` finds: only ever one of `EDITORS`, given the path whole.
   const open = (file: string, line?: number) => {
     if (!launcher) throw new Error('This server opens no editor.');
     const found = editors();
     launcher(opening(found, preferred(found, settings.editor), file, line));
   };
+  const checkMachine = async (id: string, plan?: string): Promise<Result<'checkMachine'>> => {
+    const version = await setup.optchatVersion();
+    if (!version || older(version, MINIMUM_REMOTE)) return { status: 'error',
+      message: `Remote work needs pi-optchat ${MINIMUM_REMOTE} or newer on this computer. Update it in Settings → General, then try again.` };
+    return remote.check(machine(id), !!opener, plan);
+  };
   const handlers: { [M in Method]: (params: Params<M>, client: WebSocket) => Result<M> | Promise<Result<M>> } = {
     agents: params => agents.list(params), agent: params => agents.one(params), github: params => github.list(params),
-    isFile: ({ window, path }) => { const at = folder(window); return { file: at !== undefined && inside(at, path) !== undefined }; },
-    openFile: ({ window, path, line }) => {
-      const at = folder(window), file = at && inside(at, path);
-      if (!file) throw new Error(`${path} is not a file in the folder this chat runs in.`);
-      open(file, line);
+    remoteFolders: files.folders, mentions: files.mentions,
+    isFile: params => ({ file: files.local(params) !== undefined }),
+    openFile: params => {
+      const file = files.local(params);
+      if (!file) throw new Error(`${params.path} is not a file in the folder this chat runs in.`);
+      open(file, params.line);
       return {};
     },
-    mentions: async ({ window, query }) => { const at = folder(window); return { mentions: at === undefined ? [] : await mentions(at, query) }; },
     openInstructions: ({ profile }) => { open(join(profileDirectory(home, profile), 'AGENTS.md')); return {}; },
     editors: () => {
       const found = editors();
@@ -164,7 +173,14 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     update: () => ({ ...updating && { update: updating } }),
     updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },
     machineMemory: params => remote.machineMemory(params), deleteMachineMemory: params => remote.deleteMachineMemory(params),
-    machines: () => machines.list(), addMachine: params => machines.add(params), updateMachine: params => machines.update(params),
+    checkMachine: ({ id }) => checkMachine(id),
+    installMachine: ({ id, plan }) => checkMachine(id, plan),
+    signInMachine: async ({ id, provider }) => {
+      await setup.openTerminal(`remote-${id}-${provider ?? 'pi'}`, signInCommand(machine(id), provider));
+      return {};
+    },
+    machines: () => ({ ...machines.list(), connections: remote.connections() }),
+    addMachine: params => machines.add(params), updateMachine: params => machines.update(params),
     removeMachine: params => machines.remove(params), enableMachine: params => machines.enable(params), sshHosts: async () => ({ hosts: await sshHosts(sshConfig) }),
     settings: () => settings,
     setSettings: params => { settings = writeSettings(app, settings, params); push({ push: 'settings', settings }); changed?.(settings); return settings; },
@@ -227,9 +243,9 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost'), image = /^\/images\/([^/]+)\/([0-9a-f]{16})$/.exec(pathname);
       const tool = /^\/images\/([^/]+)\/([a-zA-Z0-9-]+)\/(\d+)$/.exec(pathname);
       if (tool || pathname === '/file') {
-        // A file on this machine or a tool's result in an agent session is for the page alone.
+        // A file on either machine or a tool's result in an agent session is for the page alone.
         if (searchParams.get('token') !== token) { response.writeHead(404).end(); return; }
-        const shown = tool ? await agents.image(tool[1], tool[2], Number(tool[3])) : picture(searchParams.get('path') ?? '');
+        const shown = tool ? await agents.image(tool[1], tool[2], Number(tool[3])) : await files.image(searchParams);
         if (shown) response.writeHead(200, { 'content-type': shown.type, 'cache-control': 'no-store' }).end(shown.data);
         else response.writeHead(404).end();
         return;
@@ -258,6 +274,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   try {
     const list = machines.list().machines;
     if (list.length) remote.configure(machines.homeId, list);
+    windows.restoreRemote();
   } catch (error) { console.warn('Remote machines:', error); }
   const address = server.address() as AddressInfo;
   return {

@@ -63,11 +63,11 @@ export function useMentions(window: WindowState, text: string, caret: number, ar
   latest.current = at;
   const [found, setFound] = useState<{ query: string; mentions: Mention[] }>(), [shut, setShut] = useState<number>(), [moved, setMoved] = useState<{ query: string; at: number }>();
   useEffect(() => {
-    if (query === undefined) { setFound(undefined); setShut(undefined); return; }
+    if (query === undefined || window.offline) { setFound(undefined); setShut(undefined); return; }
     let asked = true;
     void app.mentions(window.id, query).then(mentions => { if (asked) setFound({ query, mentions }); });
     return () => { asked = false; };
-  }, [window.id, query]);
+  }, [window.id, window.offline, query]);
   // While the next answer is on its way, the last one stays: the list does not flicker with each letter.
   const rows = at && found ? found.mentions : [], open = !!at && shut !== at.start && rows.length > 0, index = moved && moved.query === query ? Math.min(moved.at, rows.length - 1) : 0;
   useOverlay(open, () => setShut(latest.current?.start), root, area);

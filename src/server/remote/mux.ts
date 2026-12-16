@@ -1,19 +1,22 @@
+import type { Check } from './probe.ts';
 import type { Duplex, Readable, Writable } from 'node:stream';
+import type { FileChannel } from './files.ts';
 import type { AgentChannel } from './agent.ts';
+import type { WindowChannel } from './window-wire.ts';
 
-export const VERSION = 6;
+export const VERSION = 14;
 export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
 export type ReplicaChannel = { kind: 'replica'; key: string } & ({ action: 'delete' } | { action: 'sync'; generation: string; used: boolean });
 export type WorkerChannel = { kind: 'worker'; key: string };
+export type Request = { op: 'ping' | 'probe'; pi?: string } | { op: 'worker'; worker: WorkerSpec } | { op: 'check'; check: Check };
 export type Control =
   | { type: 'hello'; v: number; home: string; gen: number }
   | { type: 'welcome'; v: number; boot: string; gen: number }
   | { type: 'incompatible'; version: number }
   | { type: 'superseded' }
-  | { type: 'req'; id: number; op: 'ping' | 'probe'; pi?: string }
-  | { type: 'req'; id: number; op: 'worker'; worker: WorkerSpec }
+  | ({ type: 'req'; id: number } & Request)
   | { type: 'res'; id: number; value?: unknown; error?: string }
-  | ({ type: 'open'; ch: number } & ({ kind: 'echo' } | WorkerChannel | ReplicaChannel | AgentChannel));
+  | ({ type: 'open'; ch: number } & ({ kind: 'echo' } | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel | WindowChannel));
 type Frame = Control | { type: 'data'; ch: number; bytes: string } | { type: 'credit'; ch: number; n: number } | { type: 'close'; ch: number; abort?: true };
 
 const CHUNK = 48 * 1024, WINDOW = 2 * CHUNK, MAX_LINE = 128 * 1024, MAX_QUEUE = 1024 * 1024;
@@ -78,7 +81,7 @@ export class Mux {
     }
   }
 
-  open(stream: Duplex, target: 'echo' | WorkerChannel | ReplicaChannel | AgentChannel) {
+  open(stream: Duplex, target: 'echo' | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel | WindowChannel) {
     const ch = ++this.next;
     this.attach(ch, stream);
     this.send({ type: 'open', ch, ...(target === 'echo' ? { kind: target } : target) });
@@ -120,6 +123,8 @@ export class Mux {
   private pump(ch: number, channel: Channel) {
     const { stream } = channel;
     while (!this.blocked && !channel.sendEnded && !stream.destroyed && this.channels.has(ch)) {
+      // With buffered bytes, read(0) can rearm readable forever and starve the credit frame.
+      if (!channel.send && stream.readableLength) break;
       // A delayed EOF notifies us with an empty readable buffer. read(0) lets Node emit end without spending credit.
       const bytes: Buffer | null = stream.read(Math.min(CHUNK, channel.send, stream.readableLength));
       if (!bytes) break;

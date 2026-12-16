@@ -97,7 +97,7 @@ test('a dialog goes when its time is up, when its answer has arrived, and with i
   app.receive(window('idle'));
   const ask = (id: string, timeout?: number): Push => ({ push: 'record', window: 'work/1', seq: id === 'a' ? 1 : 2, record: { type: 'extension_ui_request', id, method: 'confirm', title: 'Go on?', ...timeout && { timeout } } });
   app.receive(ask('a', 30));
-  app.receive(ask('b'));
+  app.receive(ask('b', 3_000_000_000)); // A delay above the timer limit must not turn into 1 ms.
   assert.deepEqual(app.state.live['work/1'].dialogs.map(dialog => dialog.id), ['a', 'b']);
   // No window is shown here: the time runs in the store, not in the dialog on the page.
   assert.deepEqual((await until(state => state.live['work/1'].dialogs.length === 1)).live['work/1'].dialogs.map(dialog => dialog.id), ['b']);
@@ -693,4 +693,21 @@ test('the sidebar has a window on the shelf its state says, a closed shelf shows
   assert.deepEqual(placed({ completing: true, completed: true }), [['completing', 3, ['2', 'dead'], ['gone']], ['completed', 1, ['done'], []]]);
   assert.deepEqual(shelved(live, { completing: true, completed: true }, 'work/main', handing).rows.map(({ id }) => id.slice(5)), ['main', '2', 'dead', 'done'], 'nothing for ⌥ and a digit');
   assert.deepEqual(placed({ completing: false, completed: true }, windows.slice(0, 1)), [['completing', 4, [], []]]);
+});
+
+test('a machine added on one page is on every page, and one the server refuses says why and changes nothing', async t => {
+  const home = temporaryHome(), sshConfig = join(home, 'ssh-config');
+  createProfile(home, 'work');
+  writeFileSync(sshConfig, 'Host lab box\n');
+  const server = await startServer({ home, app: join(home, 'app'), cwd: home, pi, sshConfig });
+  t.after(() => server.close());
+  const one = page(t), other = page(t);
+  await Promise.all([one.app.start(server.url), other.app.start(server.url)]);
+  await other.app.readMachines();
+  assert.deepEqual([other.app.state.machines, other.app.state.sshHosts], [[], ['box', 'lab']]);
+  const lab = { id: 'lab', host: 'lab', profiles: ['work'] };
+  assert.equal(await one.app.editMachine('addMachine', lab), undefined);
+  assert.deepEqual((await other.until(state => state.machines?.length === 1)).machines, [lab]);
+  assert.match(await one.app.editMachine('addMachine', lab) ?? '', /already exists/);
+  assert.deepEqual(one.app.state.machines, [lab]);
 });

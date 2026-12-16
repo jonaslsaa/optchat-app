@@ -5,7 +5,7 @@ import { working } from '../agent.ts';
 import type { Agent } from '../protocol.ts';
 import { stood } from './agents.ts';
 import { CiteButton, type CiteMessage } from './Cite.tsx';
-import { Markdown } from './Markdown.tsx';
+import { FilesOffline, InRun, Markdown } from './Markdown.tsx';
 import { AgentsInChat, Clamp, Mark, Time, Took, TONES, useNames } from './Rows.tsx';
 import { app } from './store.ts';
 import { copied, plainly, type Names, type Part, type Report } from './transcript.ts';
@@ -79,12 +79,14 @@ function State({ report: { state } }: { report: Shown }) {
  * ended; the rest is the agent's, and is cited as the report's entry in the log (`at`). Both are cited as the report, so both are
  * where a quote of it is followed to. The reports of one message share its place, and each says which of them it is (`index`,
  * `data-report`), so a quote of one is followed to it and not to the first. */
-function Body({ report: { lead, text, state }, at, index, short = false }: { report: Shown; at: number; index?: number; short?: boolean }) {
+function Body({ report: { agent, lead, text, state }, at, index, short = false }: { report: Shown; at: number; index?: number; short?: boolean }) {
+  // The panel can show its agent’s raw report before the transcript arrives. Only a nested report names a different run.
+  const parent = useContext(InRun), host = useContext(FilesOffline), offline = useContext(AgentsInChat).agents.find(item => item.id === agent)?.offline ?? host;
   if (!lead && !text) return null;
   return (
     <div data-cite={at} data-report={index}>
       {lead && <p className={cn('text-sm leading-relaxed', text && 'mb-1', state === 'failed' ? 'text-destructive-foreground' : 'text-muted-foreground')}>{lead}</p>}
-      {text && <Clamp text={text} lines={short ? 9 : 14} short={short}><Markdown text={text} className={cn(lead && state !== 'failed' && 'text-muted-foreground')} /></Clamp>}
+      {text && <Clamp text={text} lines={short ? 9 : 14} short={short}><InRun value={agent ?? parent}><FilesOffline value={offline}><Markdown text={text} className={cn(lead && state !== 'failed' && 'text-muted-foreground')} /></FilesOffline></InRun></Clamp>}
     </div>
   );
 }

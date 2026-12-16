@@ -1,3 +1,4 @@
+import { machinePage } from './machine-page.ts';
 import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,11 +9,13 @@ import { agents, CHANGES, DELEGATED, FILES, FORMULAS, GONE, grouped, GROUPED, GR
 import type { Launch } from '../src/server/files.ts';
 import { connect } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
+import type { Agent, Method } from '../src/protocol.ts';
 import { startServer } from '../src/server/server.ts';
 import { cite, cited, citing, named } from '../src/ui/cite.ts';
 import { copied } from '../src/ui/transcript.ts';
 import { describeOwner, lockProfile } from 'pi-optchat/files';
 import { writeHistories } from './histories.ts';
+import { remotePage } from './remote-page.ts';
 import { createProfile, give, launchBrowser, png, temporaryHome, writeMemory, writeRun, type Given } from './support.ts';
 
 /** `npm run test:ui`: whose a key is and where the focus goes, which only a browser decides. The page is built and driven in
@@ -25,6 +28,8 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
+createProfile(home, 'remote-window');
+createProfile(home, 'remote-agent');
 for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'editing', 'paused', 'finish', 'queue-complete', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
   if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'chart', 'arrows', 'unread', 'backlog', 'editing', 'paused', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
@@ -124,14 +129,16 @@ writeHistories(join(home, 'mac'), Date.now());
 const brought = createProfile(home, 'brought');
 createProfile(home, 'priced');
 
+/** Your SSH config is not read: the machines' tab offers the aliases of none. */
+const NO_SSH_CONFIG = join(home, 'no-ssh-config');
 let server: Awaited<ReturnType<typeof startServer>>, fresh: typeof server, browser: Browser;
 // What would have started your editor: nothing does here. The editors found are these, whatever this machine has.
 const launched: Launch[] = [], EDITORS = [['cursor', '/Applications/Cursor.app/Contents/Resources/app/bin/cursor'], ['vscode', '/usr/local/bin/code'], ['zed', '/Applications/Zed.app/Contents/MacOS/cli'], ['finder', '/usr/bin/open']] as const;
 before(async () => {
   await build({ logLevel: 'warn' });
-  server = await startServer({ home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, launcher: launch => launched.push(launch), editors: () => new Map(EDITORS) });
+  server = await startServer({ home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, sshConfig: NO_SSH_CONFIG, launcher: launch => launched.push(launch), editors: () => new Map(EDITORS) });
   // A machine with no profile yet, for the first one's name.
-  fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, pi });
+  fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, pi, sshConfig: NO_SSH_CONFIG });
   browser = await launchBrowser();
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map(context => context.close().catch(() => {})) ?? []); });
@@ -428,12 +435,12 @@ test('stopping leaves follow-ups paused; remove one and resume the rest', async 
   await resume.waitFor();
   await box.fill('A new draft');
   await page.getByRole('button', { name: 'Send', exact: true }).waitFor();
-  assert.equal(await resume.count(), 0);
-  await box.fill('');
+  await waiting.getByRole('button', { name: 'Resume queue' }).waitFor();
   await resume.click();
   await waiting.waitFor({ state: 'detached' });
   await page.locator('.bg-message').filter({ hasText: 'Send this' }).waitFor();
   assert.equal(await page.getByText('Discard this').count(), 0);
+  assert.equal(await value(box), 'A new draft');
   await page.context().close();
 });
 
@@ -1271,6 +1278,54 @@ test('Esc in the panel beside the chat is the panel\'s: back from an agent to th
   assert.equal(await back(page).count(), 1);
 });
 
+test('an offline agent keeps its draft but takes no actions, and can be resumed after reconnect', async () => {
+  const page = await open('remote-agent'), actions: string[] = [];
+  const run: Agent = { id: 'abcdabcd', machine: 'lab', state: 'running', started: Date.now(), task: 'Check the build', model: 'm', doing: [] };
+  await page.routeWebSocket('**/*', socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(frame => {
+      const { id, method }: { id: number; method: Method } = JSON.parse(String(frame));
+      if (method === 'agents') return socket.send(JSON.stringify({ id, result: { agents: [run], more: 0 } }));
+      if (method === 'tellAgent' || method === 'interruptAgent' || method === 'stopAgent') {
+        actions.push(method);
+        return socket.send(JSON.stringify({ id, result: { resumed: true } }));
+      }
+      server.send(frame);
+    });
+  });
+  await page.clock.install();
+  await page.reload();
+  await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+  await agent(page, run.task).click();
+  const box = panel(page).getByRole('textbox', { name: 'Tell the agent' });
+  await box.fill('Run the tests too');
+  run.offline = true;
+  await page.clock.fastForward(2100);
+  await settles(() => box.isDisabled(), 5000);
+  for (const name of ['Steer the agent', 'Interrupt', 'Stop']) assert.ok(await panel(page).getByRole('button', { name, exact: true }).isDisabled());
+  await page.keyboard.press('Escape');
+  await agent(page, run.task).waitFor();
+  await agent(page, run.task).click();
+  run.offline = false;
+  await page.clock.fastForward(2100);
+  await settles(() => box.isEnabled(), 5000);
+  assert.equal(await box.inputValue(), 'Run the tests too');
+  assert.ok(await panel(page).getByRole('button', { name: 'Interrupt' }).isEnabled());
+  // No working agents remain to keep the list polling. A finished remote chat still needs to see reconnects.
+  run.state = 'completed'; run.ended = Date.now(); run.offline = true;
+  await page.clock.fastForward(2100);
+  const resume = panel(page).getByRole('button', { name: 'Send', exact: true });
+  await resume.waitFor({ timeout: 5000 });
+  assert.ok(await resume.isDisabled());
+  run.offline = false;
+  await page.clock.fastForward(2100);
+  await settles(() => resume.isEnabled(), 5000);
+  assert.deepEqual(actions, []);
+  await resume.click();
+  await settles(async () => await box.inputValue() === '', 3000);
+  assert.deepEqual(actions, ['tellAgent']);
+});
+
 test('Esc in the panel as a sheet goes back from an agent to the list, then closes the sheet, and the run goes on', async () => {
   const page = await open('sheet', NARROW);
   await run(page);
@@ -1652,6 +1707,86 @@ test('a menu that lies over the page takes Esc and gives the focus back to its b
   assert.equal(await page.getByRole('dialog', { name: 'Model' }).count(), 0);
   assert.equal(await panel(page).getByText('Working ·').count(), 1, 'the agent works on');
   assert.equal(await back(page).count(), 1, 'its chat is still open');
+});
+
+test('the window picker owns Esc; a remote window queues only prompts offline and recovers missed messages and records', async () => {
+  const page = await open('remote-window'), choose = page.getByRole('button', { name: 'Choose where to open a window' });
+  assert.equal(await choose.count(), 0);
+  const lab = await remotePage(page, 'remote-window');
+  await run(page);
+  await choose.click();
+  const menu = page.getByRole('dialog', { name: 'New connected window' });
+  await menu.waitFor();
+  assert.equal(await menu.getByText('private').count(), 0);
+  await goesOn(page, 'in the window picker');
+  assert.equal(await choose.evaluate(button => document.activeElement === button), true);
+  await choose.click();
+  await menu.getByRole('button', { name: 'Choose folder on lab' }).click();
+  const docs = menu.getByRole('button', { name: 'docs' });
+  await docs.waitFor();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await docs.evaluate(item => item === document.activeElement), true);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await menu.getByRole('button', { name: 'Open here' }).click();
+  await page.getByTitle('lab · /home/dev/workspace/optchat-app').waitFor();
+  const sidebar = page.getByRole('navigation', { name: 'Windows' });
+  await sidebar.getByTitle('On lab').waitFor();
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await box.fill('Check the build');
+  await box.press('Enter');
+  await page.getByText('The build is healthy.', { exact: false }).waitFor();
+  lab.disconnect('running');
+  await page.getByText('lab is offline').waitFor();
+  await sidebar.getByTitle('lab is offline').waitFor();
+  assert.equal(await sidebar.getByRole('button', { name: /Check the Linux build/ }).getByRole('img', { name: 'Working' }).count(), 0);
+  assert.ok(await page.getByRole('main').getByRole('button', { name: 'Complete' }).isDisabled());
+  assert.ok(await page.getByRole('button', { name: 'Model', exact: true }).isDisabled());
+  await box.fill('/complete');
+  await box.press('Enter');
+  assert.equal(await value(box), '/complete');
+  await box.fill('Run the tests');
+  await box.press('Enter');
+  const queue = page.getByLabel('Messages waiting for the agent');
+  await queue.getByText('Queued until reconnect').waitFor();
+  assert.equal(await queue.getByText('Send now').count(), 0);
+  await queue.getByRole('button', { name: 'Edit queued message' }).click();
+  await page.getByText('Editing queued message').waitFor();
+  await box.fill('Run the full suite');
+  await box.press('Enter');
+  await queue.getByText('Run the full suite').waitFor();
+  const row = sidebar.getByText('Check the Linux build', { exact: true });
+  const forget = page.getByRole('button', { name: 'Forget window' }), question = page.getByRole('dialog', { name: 'Forget window' });
+  const confirm = question.getByRole('button', { name: 'Forget window' });
+  await row.hover();
+  await forget.click();
+  assert.ok(await confirm.isDisabled());
+  await page.keyboard.press('Escape');
+  await question.waitFor({ state: 'hidden' });
+  await queue.getByText('Run the full suite').waitFor();
+  await page.getByText('lab is offline').click();
+  const card = page.getByRole('listitem', { name: 'lab' });
+  await card.getByText('Offline', { exact: true }).waitFor();
+  assert.equal(await focused(page), 'Check lab');
+  lab.reconnect();
+  await card.getByText('Connected', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByText('The full suite passed.').waitFor();
+  await page.getByText('2 summaries to write').waitFor();
+  assert.equal(await queue.count(), 0);
+  lab.disconnect();
+  await row.hover();
+  await forget.click();
+  await question.getByText(/won’t stop Pi on lab/).waitFor();
+  await confirm.click();
+  await row.waitFor({ state: 'detached' });
+  await choose.click();
+  await page.keyboard.press('ControlOrMeta+Shift+o');
+  await page.getByRole('main').getByText('Connected window', { exact: true }).waitFor();
+  assert.equal(await menu.count(), 0);
+  await choose.click();
+  await menu.getByRole('button', { name: 'Manage machines…' }).click();
+  await page.getByRole('tab', { name: 'Machines', selected: true }).waitFor();
 });
 
 test('the windows over a narrow chat are open for one pick: a window picked, a new one and Esc close them, and that Esc does nothing else', async () => {
@@ -3090,10 +3225,12 @@ test('the settings are in tabs: the arrows go from one to the next, the page ope
   await page.keyboard.press('ArrowRight');
   await page.getByRole('radiogroup', { name: 'Color scheme' }).waitFor();
   await page.keyboard.press('ArrowRight');
+  await page.getByRole('textbox', { name: 'SSH host or user@host' }).waitFor();
+  await page.keyboard.press('ArrowRight');
   await page.getByRole('textbox', { name: 'Max active agents' }).waitFor();
   assert.equal(await theme.count(), 0);
   assert.equal(await focused(page), 'Profile');
-  assert.deepEqual(await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => (tab as HTMLElement).tabIndex)), [-1, -1, 0, -1]); // One stop for Tab.
+  assert.deepEqual(await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => (tab as HTMLElement).tabIndex)), [-1, -1, -1, 0, -1]); // One stop for Tab.
   await page.keyboard.press('End');
   const instructions = page.getByRole('textbox', { name: 'Instructions' });
   await instructions.fill('Not saved yet.');
@@ -3386,6 +3523,54 @@ test('a reply shows a picture on this machine by its path, large on a click; one
   assert.match(await large.locator('img').getAttribute('src') ?? '', /^\/file\?/);
   assert.equal(await large.getByRole('button', { name: 'Next image' }).count(), 0);
   await page.context().close();
+});
+
+test('a remote agent’s raw report in the panel never shows a same-named picture or editor link from Home', async () => {
+  const profile = 'remote-report', id = 'ab12', title = 'Check the chart';
+  // The report arrived before the transcript: no [id · title] header on the agent’s own words.
+  writeRun(createProfile(home, profile), { id, title, machine: 'lab', state: 'completed', started: 1, ended: 2,
+    report: `See \`src/server/pi.ts\` and ![chart](${join(home, 'chart.png')})` });
+  const control = await connect(server.url);
+  await control.request('open', { profile, cwd: home });
+  control.close();
+  const page = await open(profile);
+  await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === '/file');
+  await agent(page, title).click();
+  const picture = await response;
+  assert.equal(new URL(picture.url()).searchParams.get('run'), id);
+  assert.equal(picture.status(), 404);
+  await panel(page).getByText('src/server/pi.ts', { exact: true }).waitFor();
+  assert.equal(await panel(page).getByRole('button', { name: 'src/server/pi.ts' }).count(), 0);
+});
+
+test('a picture that failed while offline reloads once on reconnect, not on every window update', async () => {
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('optchat-app', JSON.stringify({ tabs: ['pictured'], profile: 'pictured', selected: {} })));
+  let attempts = 0, online = false;
+  await page.route('**/file?*', route => {
+    if (!new URL(route.request().url()).searchParams.get('path')?.endsWith('/chart.png')) return route.continue();
+    attempts++;
+    return online ? route.continue() : route.abort();
+  });
+  // Drop and restore just the remote link. The page's connection to its own server stays open.
+  let status!: (offline: boolean) => void;
+  await page.routeWebSocket('**/ws?*', socket => {
+    socket.connectToServer();
+    status = offline => socket.send(JSON.stringify({ push: 'window', window: {
+      id: 'pictured/main', role: 'main', profile: 'pictured', cwd: home, status: 'idle', seq: 0, offline,
+    } }));
+  });
+  await page.goto(server.page);
+  await page.getByText('No image at').filter({ hasText: 'chart.png' }).waitFor();
+  status(true);
+  await page.getByText('Image unavailable offline').first().waitFor();
+  status(true);
+  online = true;
+  status(false);
+  const picture = page.getByRole('button', { name: 'Show the image large: Cache share by day' });
+  await picture.locator('img').evaluate(async img => { if (img instanceof HTMLImageElement) await img.decode(); });
+  assert.equal(attempts, 2);
 });
 
 test('an image that is pasted, dropped or chosen goes with the message, one that cannot says why, and in the chat it is shown large, where Esc is the picture\'s', async () => {
@@ -4154,4 +4339,118 @@ test('a Pi at work on an older pi-optchat has its line only in its own profile: 
   await lines.first().waitFor();
   assert.deepEqual(await lines.allTextContents(), ['Started before pi-optchat 0.12.3 was installed.Restart']);
   await control.request('restart', { profile: 'back' });
+});
+
+test('manual sign-in checks only the visible setup step on return and copies a provider command for SSH', async t => {
+  const at = join(home, 'manual-login'), sshConfig = join(at, 'ssh-config');
+  createProfile(at, 'work');
+  writeFileSync(sshConfig, 'Host lab\n');
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, sshConfig });
+  t.after(() => own.close());
+  const context = await browser.newContext({ viewport: WIDE, permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await context.newPage(), fixture = await machinePage(page, true);
+  const back = () => page.evaluate(() => dispatchEvent(new Event('focus')));
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.goto(own.page);
+  await button('Settings').click();
+  const model = page.getByRole('listitem').filter({ hasText: 'pi auth login anthropic' });
+  await model.getByRole('button', { name: 'Check again' }).waitFor();
+  await tab('Machines');
+  await button('Check lab from your SSH config').click();
+  await button('ChatGPT').click();
+  await button('Copy command').click();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /ssh -t .*lab .*auth login openai-codex --no-browser/);
+  await button('Other…').click();
+  await page.getByText(/--no-session --no-extensions/).waitFor();
+  await tab('Appearance');
+  await back();
+  fixture.setup!.login = { state: 'ok', providers: ['anthropic'] };
+  fixture.check = { status: 'ready', message: 'Connected.' };
+  await tab('General');
+  await back();
+  await page.getByText('logged in: anthropic').waitFor();
+  await tab('Machines');
+  await button('Check again').waitFor();
+  await back();
+  await button('Allow work on lab').waitFor();
+  assert.deepEqual(fixture.calls.map(call => call.method), ['addMachine', 'checkMachine', 'setup', 'checkMachine']);
+});
+
+test('checking and installing on an SSH alias never grants access; explicit consent, removing the copy and a change of address', async () => {
+  const at = join(home, 'machines'), sshConfig = join(at, 'ssh-config');
+  createProfile(at, 'work');
+  writeFileSync(sshConfig, 'Host lab\n');
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, sshConfig });
+  try {
+    const context = await browser.newContext({ viewport: WIDE, reducedMotion: 'reduce' });
+    await context.addInitScript(saved => localStorage.setItem('optchat-app', saved), JSON.stringify({ tabs: ['work'], profile: 'work', selected: {} }));
+    const page = await context.newPage();
+    const fixture = await machinePage(page);
+    await page.goto(own.page);
+    await page.getByRole('textbox', { name: 'Message' }).waitFor();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('tab', { name: 'Machines' }).click();
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('Advanced').click();
+    assert.equal(await focused(page), 'Host');
+    await page.keyboard.press('Escape');
+    await page.getByRole('tab', { name: 'Machines', selected: true }).waitFor();
+    await page.getByRole('textbox', { name: 'SSH host or user@host' }).fill('la');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await focused(page), 'Check lab from your SSH config');
+    await page.keyboard.press('Enter');
+    await button('Install on lab').click();
+    // A sign-in step left behind in another tab cannot trigger SSH on focus.
+    await button('Other…').click();
+    const launched = page.getByText(/OptChat will check when you return/);
+    await launched.waitFor();
+    await page.getByRole('tab', { name: 'Appearance' }).click();
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await page.getByRole('tab', { name: 'Machines' }).click();
+    await button('ChatGPT').click();
+    await launched.waitFor();
+    fixture.check = { status: 'login', message: 'Sign in on lab.', command: 'ssh -t lab pi', terminal: true };
+    // Returning too early checks once, not on every focus. The manual check still works.
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await launched.waitFor({ state: 'detached' });
+    await button('ChatGPT').waitFor();
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    fixture.check = { status: 'ready', message: 'Connected.' };
+    await button('Check again').click();
+    await page.getByText(/profile’s full memory/).waitFor();
+    assert.deepEqual(fixture.calls, [
+      { method: 'addMachine', params: { id: 'lab', host: 'lab', profiles: [] } },
+      { method: 'checkMachine', params: { id: 'lab' } },
+      { method: 'installMachine', params: { id: 'lab', plan: 'install-lab' } },
+      { method: 'signInMachine', params: { id: 'lab' } },
+      { method: 'signInMachine', params: { id: 'lab', provider: 'openai-codex' } },
+      { method: 'checkMachine', params: { id: 'lab' } },
+      { method: 'checkMachine', params: { id: 'lab' } },
+    ]);
+    await button('Allow work on lab').click();
+    const row = page.getByRole('listitem', { name: 'lab' });
+    await row.getByText('Memory synced').waitFor();
+    await button('Manage work').click();
+    await button('Delete offline copy…').click();
+    await page.keyboard.press('Escape');
+    assert(!fixture.calls.some(call => call.method === 'deleteMachineMemory'));
+    await button('Manage work').click();
+    await button('Delete offline copy…').click();
+    await button('Delete offline copy').click();
+    await row.getByText('Offline copy deleted').waitFor();
+    // Another address: the form says the profiles go, and once saved they have.
+    await row.getByRole('button', { name: 'Edit lab' }).click();
+    const edit = page.getByRole('form', { name: 'Edit lab' });
+    await edit.getByRole('textbox', { name: 'Port' }).fill('2222');
+    await edit.getByText('A new address starts with no profiles.', { exact: false }).waitFor();
+    await page.keyboard.press('Enter');
+    await button('Allow work on lab').waitFor();
+    assert.equal(await button('Manage work').count(), 0);
+    await row.getByText('lab:2222').waitFor();
+    // With no form open, Esc closes the settings as it always did.
+    await page.keyboard.press('Escape');
+    await page.getByRole('tab', { name: 'Machines' }).waitFor({ state: 'detached' });
+    await context.close();
+  } finally { await own.close(); }
 });

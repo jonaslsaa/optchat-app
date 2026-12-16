@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
-import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
-import { command, current } from '../window.ts';
+import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Machine, type MachineCheck, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
+import { command, current, dialogTimeout } from '../window.ts';
+import { needsCheck } from './machines.ts';
 import type { Image } from './images.ts';
 import { asTyped, yours, type Place } from './cite.ts';
 import type { Scans, Source } from './imports.ts';
@@ -67,6 +68,12 @@ export interface State {
   /** Your own themes, as the files in the app's themes folder (`folder`) are read (`themes.ts`), once the server has said. */
   themes?: { folder: string; files: (Theme | Unread)[] };
   setup?: Setup;
+  /** The machines set up for this home and the aliases your SSH config names, the latter only once Settings has read them. */
+  machines?: Machine[];
+  connections?: Result<'machines'>['connections'];
+  sshHosts?: string[];
+  /** Checking and installing continue even when Settings is closed. No check ever grants access. */
+  machineChecks?: Record<string, MachineCheck | 'checking' | 'installing'>;
   /** What the desktop app's updater is doing, where the app updates itself: the update button shows it. */
   update?: Updating;
   /** The provider you are signing in to in a terminal, while the page waits for Pi to say it is done. */
@@ -137,6 +144,7 @@ export const cutOffShown = ({ cutOff, dismissed }: Pick<State, 'cutOff' | 'dismi
   cutOff.filter(({ profile, agents }) => agents.some(({ started }) => started > (Object.hasOwn(dismissed, profile) ? dismissed[profile] : -Infinity)));
 /** The name you gave a profile (`names` in the settings), if you gave it one: only its own, as an id may be `constructor`. */
 export const givenName = ({ settings }: Pick<State, 'settings'>, profile: string) => settings?.names && Object.hasOwn(settings.names, profile) ? settings.names[profile] : undefined;
+export const machineName = (state: Pick<State, 'machines'>, id: string) => state.machines?.find(machine => machine.id === id)?.name ?? id;
 /** What a profile is called: the name you gave it, else its id, which is pi-optchat's and its folder's. */
 export const profileName = (state: Pick<State, 'settings'>, profile: string) => givenName(state, profile) ?? profile;
 /** The profiles in the order of the names they are shown by, as the list of profiles has them. */
@@ -261,7 +269,8 @@ export class App {
     const sidebarWidth = isObject(saved) && typeof saved.sidebarWidth === 'number' ? saved.sidebarWidth : this.state.sidebarWidth;
     this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, sidebarWidth, windows: ordered(windows.windows),
       live: kept(this.state.live), sessions: kept(this.state.sessions), models: kept(this.state.models), commands: kept(this.state.commands), attached: typed(this.state.attached), error: undefined });
-    // Neither is waited for: looking for Pi takes a moment, and the chat does not need it to show.
+    // None is waited for: looking for Pi takes a moment, and the chat does not need it to show.
+    void this.ask('machines', {}).then(result => result && this.set(result));
     void this.ask('settings', {}).then(settings => settings && this.set({ settings }));
     void this.readThemes();
     void this.ask('update', {}).then(said => said && this.set({ update: said.update }));
@@ -320,6 +329,41 @@ export class App {
   }
   /** Opens the folder your themes are in. */
   openThemes() { return this.ask('openThemes', {}); }
+  /** The machines, and the aliases of your SSH config to start a new one from, as they are now. */
+  async readMachines() {
+    const [machines, ssh] = await Promise.all([this.ask('machines', {}), this.ask('sshHosts', {})]);
+    if (machines) this.machinesChanged(machines.machines);
+    if (ssh) this.set({ sshHosts: ssh.hosts });
+  }
+  private machinesChanged(machines: Machine[]) {
+    // Don't show an old install offer or readiness result after the destination has changed in another page.
+    const machineChecks = { ...this.state.machineChecks };
+    for (const old of this.state.machines ?? []) {
+      const next = machines.find(machine => machine.id === old.id);
+      if (!next || needsCheck(old, next)) delete machineChecks[old.id];
+    }
+    this.set({ machines, machineChecks });
+  }
+  async checkMachine(id: string, plan?: string) {
+    const pending = plan ? 'installing' : 'checking';
+    this.set({ machineChecks: { ...this.state.machineChecks, [id]: pending } });
+    let result: MachineCheck;
+    try { result = await (plan ? this.request('installMachine', { id, plan }) : this.request('checkMachine', { id })); }
+    catch (error) { result = { status: 'error', message: reason(error) }; }
+    if (this.state.machineChecks?.[id] === pending) this.set({ machineChecks: { ...this.state.machineChecks, [id]: result } });
+  }
+  async signInMachine(params: Params<'signInMachine'>) {
+    try { await this.request('signInMachine', params); } catch (error) { return reason(error); }
+  }
+  async machineMemory(method: 'machineMemory' | 'deleteMachineMemory', params: Params<'machineMemory'>): Promise<Result<'machineMemory'>> {
+    try { return await this.request(method, params); }
+    catch (error) { return { state: 'failed', error: reason(error) }; }
+  }
+  /** Adds, changes or removes a machine, or turns a profile's use of it on or off. Why not, when the server refuses: that is
+   * said beside the machine, and not above the page. */
+  async editMachine<M extends 'addMachine' | 'updateMachine' | 'removeMachine' | 'enableMachine'>(method: M, params: Params<M>) {
+    try { this.machinesChanged((await this.request(method, params)).machines); } catch (error) { return reason(error); }
+  }
   /** A profile's settings and instructions as its files have them now. */
   async readConfig(profile: string) {
     const config = await this.ask('config', { profile });
@@ -425,15 +469,16 @@ export class App {
     this.set({ live: { ...this.state.live, [id]: live } });
     // Pi stops waiting after a dialog's `timeout` and says nothing when it does: the dialog goes then, in whichever window.
     for (const { id: dialog, timeout } of live.dialogs) {
-      const key = `${id} ${dialog}`;
-      if (typeof timeout === 'number' && timeout > 0 && !this.deadlines.has(key)) this.deadlines.set(key, setTimeout(() => this.expire(id, String(dialog)), timeout));
+      const key = `${id} ${dialog}`, delay = dialogTimeout(timeout);
+      if (delay && !this.deadlines.has(key)) this.deadlines.set(key, setTimeout(() => this.expire(id, String(dialog)), delay));
     }
   }
   private window(id: string) { return this.state.windows.find(window => window.id === id); }
   /** Replay the latest run, catching up to any pushes that overtook the snapshot. Even a push covered by the
    * snapshot may have ended a turn since we read the log. */
   private async replayed(id: string, missed = 0) {
-    if (this.loading.has(id)) return;
+    const pending = this.loading.get(id);
+    if (pending) { pending.seq = Math.max(pending.seq, missed); return; }
     const latest = { seq: missed };
     this.loading.set(id, latest);
     try {
@@ -456,7 +501,7 @@ export class App {
   }
   private async session(id: string) {
     const window = this.window(id);
-    if (window?.role !== 'connected' || window.status === 'stopped') return;
+    if (window?.role !== 'connected' || window.offline || window.status === 'stopped') return;
     const answer = await this.client?.request('command', { window: id, command: { type: 'get_messages' } }).catch(() => undefined);
     const messages = isObject(answer?.data) && Array.isArray(answer.data.messages) ? answer.data.messages.filter(isMessage) : undefined;
     if (messages && this.window(id)) this.set({ sessions: { ...this.state.sessions, [id]: messages } });
@@ -466,11 +511,15 @@ export class App {
   receive(push: Push) {
     if (push.push === 'settings') { this.set({ settings: push.settings }); return; }
     if (push.push === 'setup') { this.set({ setup: push.setup }); return; }
+    if (push.push === 'connections') { this.set({ connections: push.connections }); return; }
+    if (push.push === 'machines') { this.machinesChanged(push.machines); return; }
     if (push.push === 'update') { this.set({ update: push.update }); return; }
     if (push.push === 'window') {
       const { window } = push, was = this.window(window.id), outside = was?.outside, live = this.state.live[window.id];
       this.put(window);
       if (push.error) this.set({ error: push.error });
+      // The remote Pi may have finished whole turns without this page seeing a record.
+      if (was?.offline && !window.offline && window.status !== 'closed') void this.replayed(window.id, window.seq);
       // A Pi outside the app had the chat and let it go: what it wrote meanwhile is in the log.
       if (outside && !window.outside) void this.read(window.profile);
       // A Pi that died in a run never says the run is over; what it had logged by then is in the log.
@@ -516,11 +565,14 @@ export class App {
     const status = await this.ask('importStatus', { profile });
     if (!status) return;
     this.importing(profile, status);
-    if (askProfile(this.state) === profile) return this.newWindow(profile, draft);
+    if (askProfile(this.state) === profile) return this.newWindow(profile, { draft });
+  }
+  async remoteFolders(params: Params<'remoteFolders'>) {
+    try { return await this.request('remoteFolders', params); } catch (error) { return { error: reason(error) }; }
   }
   /** A new connected window beside the profile's main chat. */
-  async newWindow(profile: string, draft?: string) {
-    const opened = await this.ask('open', { profile, role: 'connected' });
+  async newWindow(profile: string, { draft, machine, cwd }: { draft?: string; machine?: string; cwd?: string } = {}) {
+    const opened = await this.ask('open', { profile, role: 'connected', machine, cwd });
     if (!opened) return;
     if (draft) this.keep(opened.window.id, draft);
     this.put(opened.window);
@@ -769,9 +821,9 @@ export class App {
     // It is in the chat at once, as Pi will have it (`Live.sent`). Not a command, which is no message (a skill is one), and not in a run, where
     // it waits under the chat until the agent reads it (`queued`).
     const isCommand = command(text), target = this.window(window);
-    const shown = !isCommand && target?.status !== 'running' && !(later && target?.queue);
+    const shown = !isCommand && !target?.offline && target?.status !== 'running' && !(later && target?.queue);
     if (shown) this.live(window, live => ({ ...live, sent: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }, ...images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))] } }));
-    const answer = await this.ask('prompt', { window, text, images, whenBusy: later ? 'followUp' : 'steer' });
+    const answer = await this.ask('prompt', { window, text, images, whenBusy: target?.offline || later ? 'followUp' : 'steer' });
     // Taken back unless it began a run, whose first record is Pi's copy of it: it was refused, it failed, or a run that began
     // meanwhile has it waiting.
     if (shown && answer?.disposition !== 'started') this.live(window, live => ({ ...live, sent: undefined }));
@@ -809,11 +861,11 @@ export class App {
   private files = new Map<string, Promise<boolean>>();
   /** Whether a path the chat named is a file in the window's folder: asked once a path and window, so a component can wait on
    * it with `use`. A file made since is a link once the page is opened again. */
-  isFile(window: string, path: string) {
-    const key = `${window}\n${path}`;
+  isFile(window: string, path: string, run?: string) {
+    const key = `${window}\n${run ?? ''}\n${path}`;
     let file = this.files.get(key);
     // A request that failed (the server was away) is asked again the next time, not remembered as no file.
-    if (!file) this.files.set(key, file = Promise.resolve().then(() => this.request('isFile', { window, path })).then(({ file }) => file, () => { this.files.delete(key); return false; }));
+    if (!file) this.files.set(key, file = Promise.resolve().then(() => this.request('isFile', { window, path, run })).then(({ file }) => file, () => { this.files.delete(key); return false; }));
     return file;
   }
   /** The files and folders of the window's folder a message's `@` can name, for what is typed after it; none when the server
@@ -821,8 +873,9 @@ export class App {
   async mentions(window: string, query: string) {
     return (await this.client?.request('mentions', { window, query }).catch(() => undefined))?.mentions ?? [];
   }
-  async openFile(window: string, path: string, line?: number) { await this.ask('openFile', { window, path, line }); }
+  async openFile(window: string, path: string, line?: number, run?: string) { await this.ask('openFile', { window, path, line, run }); }
   async closeWindow(window: string) { await this.ask('close', { window }); }
+  async forgetWindow(window: string) { await this.ask('close', { window, forget: true }); }
   resizeSidebar(sidebarWidth: number) { this.set({ sidebarWidth }); }
   toggleSidebar() { this.set({ sidebar: !this.state.sidebar }); }
   toggleShelf(shelf: Shelf) { this.set({ shelves: { ...this.state.shelves, [shelf]: !this.state.shelves[shelf] } }); }

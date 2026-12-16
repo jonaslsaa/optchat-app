@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -54,7 +54,10 @@ export class Workers {
     // A different daemon version may still own the Pi. Its own socket lock arbitrates concurrent starts.
     if (await listening(socket)) { forget(); return; }
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const directory = resolve(homedir(), cwd === '~' ? '' : cwd?.replace(/^~\//, '') ?? '');
+    // A deleted project must not strand overnight reports. The link supplies the real default
+    // for new spawns, so Pi still rejects a missing task folder instead of running it elsewhere.
+    const requested = resolve(homedir(), cwd === '~' ? '' : cwd?.replace(/^~\//, '') ?? '');
+    const directory = statSync(requested, { throwIfNoEntry: false })?.isDirectory() ? requested : homedir();
     const child = spawn(pi.path, ['--mode', 'rpc', '--no-session', '--optchat-worker', dir], { cwd: directory, stdio: ['pipe', 'ignore', 'pipe'] });
     let failure = '', stderr = '';
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-2000); });
@@ -62,7 +65,7 @@ export class Workers {
     child.once('error', error => { failure = error.message; });
     child.once('close', (code, signal) => {
       failure ||= `Worker exited (${code ?? signal}). ${stderr.trim().split('\n').at(-1)}`.trim();
-      if (!child.killed) console.error(`${key}: ${failure}`);
+      if (!child.killed && code !== 0) console.error(`${key}: ${failure}`);
       forget();
     });
     try {

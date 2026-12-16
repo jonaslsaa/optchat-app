@@ -7,7 +7,10 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type Params, type Result, type Setup as State } from '../protocol.ts';
 import { catalog } from './models.ts';
+import { older } from './versions.ts';
 import { killTree } from './pi.ts';
+
+export { older };
 
 /** What a chat needs before it can run, and getting it: Pi, pi-optchat installed in that Pi, and a model provider that is logged
  * in. The shape follows T3 Code's provider checks (its `provider-pi/src/server/status.ts` and `providerMaintenanceRunner.ts`):
@@ -60,11 +63,6 @@ const ALONE: Record<Exclude<Source, 'npm'>, string> = { pinned: 'Pinned to its v
 interface Checked { found?: Found; source?: Source; state: Omit<State, 'job'> }
 /** How much of what an install printed is kept to explain its failure, and how much of one line. */
 const TAIL = 4000, LINE = 1000;
-/** Whether a version is before another, by its three numbers: a pre-release counts as its release. */
-export const older = (version: string, than: string) => {
-  const [a, b] = [version, than].map(v => /(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number) ?? [0, 0, 0]);
-  return a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2];
-};
 const Manifest = Type.Object({ name: Type.Literal('pi-optchat'), version: Type.String() });
 /** pi-optchat's `package.json` in `path`, if that is where it is. */
 const manifest = (path: string) => {
@@ -99,7 +97,13 @@ const where = (command: string) => command.includes(sep) ? resolve(command)
 /** A word as a shell reads it, whole and as it is: in single quotes when it has more in it than a plain path does. */
 const word = (text: string) => /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 /** A command as a line for a terminal. */
-const shown = ({ command, args }: Launch, more: readonly string[] = []) => [command, ...args, ...more].map(word).join(' ');
+export const shown = ({ command, args }: Launch, more: readonly string[] = []) => [command, ...args, ...more].map(word).join(' ');
+
+export function missingLogin(pi: Launch, terminal: boolean): State['login'] {
+  const instructions = terminal ? 'Log in with your account here, or in a terminal (anthropic, openai-codex, github-copilot or another), then check again:'
+    : 'Run this in a terminal, replacing anthropic with your provider if needed. OptChat will check when you return.';
+  return { state: 'missing', providers: [], terminal, message: `No model provider is logged in. ${instructions}`, command: shown(pi, ['auth', 'login', 'anthropic']) };
+}
 
 /** Runs a command to its end, without a terminal: in its own session it cannot ask one a question, and is killed with what it
  * started when its time is up, or when `signal` says so. `missing`: there is no such command. `output` is everything it
@@ -312,13 +316,15 @@ export class Setup {
    * and Pi: the app reads none of it. */
   async signIn(params: Params<'signIn'>) {
     if (!Value.Check(methods.signIn.params, params)) throw new Error('Not a provider the app signs in to.');
-    const { opener, app } = this.options, pi = await this.launch();
-    // A file for each provider, so that a second sign-in started meanwhile cannot change what the first terminal runs.
-    const file = join(app, `sign-in-${params.provider}.command`);
-    if (!opener) throw new Error(`The app cannot open a terminal on this system. Run this in one: ${shown(pi, ['auth', 'login', params.provider])}`);
-    // The Pi in the terminal keeps its files where the app's Pi does, should that not be the usual place.
     const folder = process.env.PI_CODING_AGENT_DIR;
-    const lines = ['#!/bin/sh', ...folder ? [`export PI_CODING_AGENT_DIR=${word(folder)}`] : [], shown(pi, ['auth', 'login', params.provider]), 'echo', `echo 'You can close this window and go back to OptChat.'`];
+    return this.openTerminal(params.provider, shown(await this.launch(), ['auth', 'login', params.provider]), folder);
+  }
+  /** Open a fixed sign-in command assembled on the server. Only a local Pi inherits our Pi folder. */
+  async openTerminal(name: string, command: string, folder?: string) {
+    const { opener, app } = this.options;
+    const file = join(app, `sign-in-${name}.command`);
+    if (!opener) throw new Error(`The app cannot open a terminal on this system. Run this in one: ${command}`);
+    const lines = ['#!/bin/sh', ...folder ? [`export PI_CODING_AGENT_DIR=${word(folder)}`] : [], command, 'echo', `echo 'You can close this window and go back to OptChat.'`];
     mkdirSync(app, { recursive: true });
     rmSync(file, { force: true }); // Written anew, so that it is this server's file with this mode, whatever was there.
     writeFileSync(file, `${lines.join('\n')}\n`, { mode: 0o700, flag: 'wx' });
@@ -413,7 +419,7 @@ export class Setup {
     const providers = [...new Set(offered?.map(model => model.provider))].sort();
     const login: State['login'] = !offered ? { state: 'unknown', providers, message: 'Pi did not say which models it can use.' }
       : providers.length ? { state: 'ok', providers, terminal }
-      : { state: 'missing', providers, terminal, message: `No model provider is logged in. Log in ${terminal ? 'with your account here, or ' : 'to one '}in a terminal (anthropic, openai-codex, github-copilot or another), then check again:`, command: shown(named, ['auth', 'login', 'anthropic']) };
+      : missingLogin(named, terminal);
     return { found, source, state: { pi, optchat, login } };
   }
   /** pi-optchat as this Pi has it: `pi list` prints each package's source and under it the folder it is in. A package from npm

@@ -1,3 +1,4 @@
+import { machinePage } from '../test/machine-page.ts';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
 import { startServer } from '../src/server/server.ts';
 // pi-optchat's own lock, which only Pi takes: here it stands for a Pi in a terminal.
 import { defaults, describeOwner, lockProfile } from 'pi-optchat/files';
+import { remotePage } from '../test/remote-page.ts';
 import { createProfile, give, launchBrowser, png, writeRun } from '../test/support.ts';
 import { chatgptExport, writeHistories } from '../test/histories.ts';
 import { agents, ALERT, CHANGES, DELEGATED, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, recalled, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, windowAgents, WINDOWED } from './seed.ts';
@@ -181,7 +183,8 @@ await build({ logLevel: 'warn' });
 // The editors it finds are these, whatever this machine has. What is out is what it has (the updates have pictures of their
 // own); on the machine with nothing on it yet, a newer minor of Pi is out, which the setup tells of.
 const latest = async (what: 'pi' | 'optchat') => ({ pi: '1.5.2', optchat: '0.12.2' })[what];
-const server = await startServer({ home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, gh, latest, now: () => NOW + 42_000, editors: () => new Map([['cursor', '/c'], ['vscode', '/v'], ['zed', '/z'], ['finder', '/usr/bin/open']]) });
+// Your SSH config is not read, here or anywhere below: only the machines' own pictures have one, of their own.
+const server = await startServer({ home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, sshConfig: join(home, 'no-ssh-config'), gh, latest, now: () => NOW + 42_000, editors: () => new Map([['cursor', '/c'], ['vscode', '/v'], ['zed', '/z'], ['finder', '/usr/bin/open']]) });
 // A machine with nothing on it yet: no Pi, no profile.
 mkdirSync(join(home, 'new'));
 const fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, histories: join(home, 'mac'), pi: { command: join(home, 'no-such-pi'), args: [] }, npm: { command: process.execPath, args: [join(import.meta.dirname, '../test/fake-npm.ts')] }, latest: async what => ({ pi: '1.6.0', optchat: '0.12.2' })[what],
@@ -236,6 +239,38 @@ async function pictures(browser: Browser, control: Client) {
   // and then for what moves (a row that opens, 200 ms) to have come to rest.
   const shot = async (page: Page, name: string, hovered?: Locator) => { await (hovered ? hovered.hover() : page.mouse.move(0, 0)); await page.waitForLoadState('networkidle'); await page.waitForFunction(() => !document.querySelector('[aria-busy=true]')); await page.waitForTimeout(300); await page.screenshot({ path: join(out, `${name}.png`) }); console.log(join(out, `${name}.png`)); };
   const say = async (page: Page, text: string, key = 'Enter') => { await page.getByRole('textbox', { name: 'Message' }).fill(text); await page.keyboard.press(key); };
+
+  // A window on another machine. Its half of the conversation is staged, never an actual SSH connection.
+  {
+    const page = await open(['work']), lab = await remotePage(page, 'work', NOW);
+    await page.getByRole('button', { name: 'Choose where to open a window' }).click();
+    const folder = page.getByRole('button', { name: 'Choose folder on lab' });
+    await shot(page, '360-window-destination', folder);
+    await folder.click();
+    const project = page.getByRole('button', { name: 'optchat-app', exact: true });
+    await shot(page, '361-window-folder', project);
+    await project.click();
+    await page.getByRole('button', { name: 'Open here' }).click();
+    await page.getByTitle('lab · /home/dev/workspace/optchat-app').waitFor();
+    await say(page, 'Could you check what’s slowing down the build on lab?');
+    await page.getByText('The build is healthy.', { exact: false }).waitFor();
+    await shot(page, '362-remote-window');
+    lab.disconnect();
+    await page.getByText('lab is offline').waitFor();
+    await say(page, 'Run the full suite and send me the slowest tests.');
+    await page.getByText('Queued until reconnect').waitFor();
+    await shot(page, '363-window-offline');
+    lab.reconnect();
+    await page.getByText('The full suite passed.').waitFor();
+    lab.disconnect();
+    await page.getByRole('navigation', { name: 'Windows' }).getByText('Check the Linux build', { exact: true }).hover();
+    await page.getByRole('button', { name: 'Forget window' }).click();
+    await shot(page, '364-forget-window');
+    await page.keyboard.press('Escape');
+    await page.getByText('lab is offline').click();
+    await shot(page, '365-machines-offline', page.getByText('Offline', { exact: true }));
+    await page.context().close();
+  }
 
   const empty = await open(['empty']);
   await shot(empty, '01-empty-profile');
@@ -298,6 +333,9 @@ async function pictures(browser: Browser, control: Client) {
   await paused.getByRole('button', { name: 'Stop the agent' }).click();
   await paused.getByRole('button', { name: 'Resume queue' }).waitFor();
   await shot(paused, '05e-queue-paused-narrow');
+  await paused.getByRole('textbox', { name: 'Message' }).fill('I’ll send the notes later');
+  await paused.getByLabel('Messages waiting for the agent').getByRole('button', { name: 'Resume queue' }).waitFor();
+  await shot(paused, '05f-queue-paused-draft');
   await paused.getByRole('button', { name: 'Remove queued message' }).click();
   await paused.context().close();
 
@@ -487,13 +525,13 @@ async function pictures(browser: Browser, control: Client) {
     { role: 'user', content: 'Task', timestamp: NOW - 378_000 },
     { role: 'assistant', content: [{ type: 'text', text: 'The client sends the last sequence number it saw.' }], timestamp: NOW - 276_000 },
   ]);
-  const remote = await open(['remote-agents']);
-  await remote.getByRole('button', { name: 'Agents and GitHub' }).click();
-  await remote.getByRole('complementary').getByText('Offline · Last seen running').waitFor();
-  await shot(remote, '27b-remote-agents');
-  await remote.getByRole('complementary').getByText('How T3 Code reconnects').click();
-  await remote.getByText('Check how T3 Code catches up after a disconnect.').waitFor();
-  await shot(remote, '27c-remote-agent-finished');
+  const remotePanel = await open(['remote-agents']);
+  await remotePanel.getByRole('button', { name: 'Agents and GitHub' }).click();
+  await remotePanel.getByRole('complementary').getByText('Offline · Last seen running').waitFor();
+  await shot(remotePanel, '27b-remote-agents');
+  await remotePanel.getByRole('complementary').getByText('How T3 Code reconnects').click();
+  await remotePanel.getByText('Check how T3 Code catches up after a disconnect.').waitFor();
+  await shot(remotePanel, '27c-remote-agent-finished');
 
   const agentUpdates = await open(['updates']);
   await agentUpdates.getByText('Windows took four seconds').waitFor();
@@ -1533,6 +1571,85 @@ async function pictures(browser: Browser, control: Client) {
       await welcome.context().close();
     } finally { await nothing.close(); }
   }
+  await closeGroup();
+
+  // Real machine list, profile access and edits, with an SSH config of our own and the remote end played by machinePage.
+  const remoteHome = join(home, 'remote'), sshConfig = join(remoteHome, 'ssh-config');
+  for (const name of ['work', 'notes', 'team']) createProfile(remoteHome, name);
+  writeFileSync(sshConfig, 'Host lab gpu-box pi5\n');
+  const remote = await startServer({ home: remoteHome, app: join(remoteHome, 'app'), cwd: home, pi, sshConfig, now: () => NOW + 42_000 });
+  try {
+    const machines = async (page: Page) => {
+      const fixture = await machinePage(page);
+      await page.reload();
+      await page.getByRole('button', { name: 'Settings' }).click();
+      await page.getByRole('tab', { name: 'Machines' }).click();
+      return fixture;
+    };
+    const first = await open(['work'], { at: remote.page }), fixture = await machines(first);
+    const button = (name: string) => first.getByRole('button', { name, exact: true });
+    const alias = button('Check lab from your SSH config');
+    await shot(first, '343-machines-empty', alias);
+    await alias.click();
+    await button('Install on lab').waitFor();
+    await shot(first, '344-machines-install');
+    const linux = await open(['work'], { at: remote.page, linux: true });
+    await machinePage(linux, true);
+    await linux.reload();
+    await linux.getByRole('button', { name: 'Settings' }).click();
+    await linux.getByText('pi auth login anthropic').waitFor();
+    await shot(linux, '366-manual-sign-in');
+    await linux.getByRole('tab', { name: 'Machines' }).click();
+    await linux.getByRole('button', { name: 'Check lab' }).click();
+    await linux.getByRole('button', { name: 'ChatGPT' }).click();
+    await shot(linux, '367-machine-manual-sign-in');
+    await linux.context().close();
+    await button('Install on lab').click();
+    await button('Check again').waitFor();
+    await shot(first, '344-machines-login');
+    await button('ChatGPT').click();
+    await first.getByText(/OptChat will check when you return/).waitFor();
+    await shot(first, '344-machines-return');
+    fixture.check = { status: 'ready', message: 'Connected. Pi is ready.' };
+    await button('Check again').click();
+    await button('Allow work on lab').waitFor();
+    await shot(first, '344-machines-allow');
+    await button('Allow work on lab').click();
+    await first.getByText('Memory synced').waitFor();
+    await shot(first, '344-machines-ready');
+    await button('Manage work').click();
+    await shot(first, '344-machines-manage');
+    await button('Delete offline copy…').click();
+    await shot(first, '344-machines-delete');
+    await button('Cancel').click();
+    await button('Allow another profile…').click();
+    await first.getByRole('combobox', { name: 'Profile to allow' }).selectOption('team');
+    await button('Allow team on lab').click();
+    const asked = await connect(remote.url);
+    await asked.request('addMachine', { id: 'studio', name: 'Studio Mac', host: 'studio.local', port: 2222, cwd: '~/code', profiles: [] });
+    asked.close();
+    await first.getByRole('listitem', { name: 'Studio Mac' }).waitFor();
+    await shot(first, '345-machines');
+    for (const [options, name] of [[{ dark: true }, '346-machines-dark'], [{ width: 420, height: 800 }, '347-machines-narrow']] as const) {
+      const page = await open(['work'], { at: remote.page, ...options });
+      await machines(page);
+      await page.getByRole('listitem', { name: 'Studio Mac' }).waitFor();
+      await shot(page, name);
+    }
+    fixture.check = { status: 'error', message: 'SSH timed out. Check your connection or edit the host, then try again.' };
+    await button('Check Studio Mac').click();
+    await button('Retry').waitFor();
+    await shot(first, '347-machines-retry');
+    fixture.check = { status: 'ready', message: 'Connected. Pi is ready.' };
+    await button('Retry').click();
+    await button('Not now').click();
+    await button('Edit lab').click();
+    await first.getByRole('textbox', { name: 'Host' }).fill('lab.example.com');
+    await first.getByText('A new address starts with no profiles.', { exact: false }).waitFor();
+    await shot(first, '348-machines-edit');
+    await button('Remove…').click();
+    await shot(first, '349-machines-remove');
+  } finally { await remote.close(); }
   await closeGroup();
 
   // The desktop app's update button, at the sidebar's foot, in each thing its updater does. Last: from here on the server has

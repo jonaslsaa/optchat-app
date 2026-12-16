@@ -9,9 +9,9 @@ type Connection = Awaited<ReturnType<Transport['connect']>>;
 type Status = Result<'machineMemory'>;
 
 /** Recheck cheap log sizes and mutable metadata, not the entire image inventory, between transfers. */
-function revision(dir: string) {
+function revision(dir: string, scope: 'seed' | 'replica') {
   const root = memoryDirectory(dir);
-  return JSON.stringify([root, fingerprint(root), loadConfig(dir), readInstructions(dir)]);
+  return JSON.stringify([root, scope === 'replica' && fingerprint(root), loadConfig(dir), readInstructions(dir)]);
 }
 
 async function copy(dir: string, key: string, link: Connection, used: boolean, signal: AbortSignal): Promise<Status> {
@@ -55,6 +55,7 @@ export class Replica {
   status: Status = { state: 'idle' };
   constructor(dir: string, key: string) { this.dir = dir; this.key = key; }
 
+  get seedRevision() { return revision(this.dir, 'seed'); }
   ready(connection: Connection, active: boolean, useMemory = false) {
     this.connection = connection;
     // Busy can also mean Home is only collecting reports. Only a new task can undo Delete.
@@ -73,7 +74,7 @@ export class Replica {
     while (!signal.aborted) {
       let current: string | undefined;
       try {
-        current = revision(this.dir);
+        current = revision(this.dir, 'replica');
         if (last !== current || retry || (this.status.state === 'failed' && this.demand === 'new')) {
           // Keep permission across a failed attempt or reconnect; Delete always clears it.
           const used = !!this.demand;

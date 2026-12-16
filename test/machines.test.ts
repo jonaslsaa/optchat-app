@@ -84,7 +84,7 @@ test('machine requests and pushes: opt in by profile, retain on rename, never in
   const pushed: Push[] = [], client = await connect(server.url), other = await connect(server.url, push => { if (push.push === 'machines') pushed.push(push); });
   t.after(() => { client.close(); other.close(); });
   assert.deepEqual(await client.request('sshHosts', {}), { hosts: ['lab'] });
-  assert.deepEqual(await client.request('machines', {}), { machines: [] });
+  assert.deepEqual(await client.request('machines', {}), { machines: [], connections: {} });
   for (const host of ['-oBad', 'dev@host', 'a b', 'box\t', 'box\n', 'box\0', 'box;true', '*']) {
     await assert.rejects(client.request('addMachine', { ...lab, host }), /Invalid addMachine/);
   }
@@ -93,6 +93,7 @@ test('machine requests and pushes: opt in by profile, retain on rename, never in
   }
   await assert.rejects(client.request('addMachine', { ...lab, profiles: ['nobody'] }), /No profile/);
   assert.deepEqual(await client.request('addMachine', lab), { machines: [lab] });
+  assert.deepEqual((await other.request('machines', {})).connections, { [lab.id]: 'disconnected' });
   await assert.rejects(client.request('addMachine', lab), /already exists/);
   const enable = (profile: string, enabled: boolean) => client.request('enableMachine', { id: lab.id, profile, enabled });
   assert.deepEqual((await enable('personal', true)).machines[0].profiles, ['work', 'personal']);
@@ -107,7 +108,7 @@ test('machine requests and pushes: opt in by profile, retain on rename, never in
   await assert.rejects(client.request('updateMachine', { ...lab, port: 65536 }), /Invalid updateMachine/);
   assert.deepEqual(await client.request('removeMachine', { id: lab.id }), { machines: [] });
   await assert.rejects(client.request('updateMachine', lab), /No machine/);
-  assert.deepEqual(await other.request('machines', {}), { machines: [] });
+  assert.deepEqual(await other.request('machines', {}), { machines: [], connections: {} });
   assert.deepEqual(pushed[0], { push: 'machines', machines: [lab] });
   assert.deepEqual(pushed.at(-1), { push: 'machines', machines: [] });
   assert.equal(readFileSync(config, 'utf8'), before);

@@ -1,15 +1,16 @@
-import { FileTextIcon, PaletteIcon, Settings2Icon, UserRoundIcon, XIcon } from 'lucide-react';
+import { FileTextIcon, PaletteIcon, ServerIcon, Settings2Icon, UserRoundIcon, XIcon } from 'lucide-react';
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { PROFILE_NAME, type Settings as Kept } from '../protocol.ts';
 import { Appearance } from './Appearance.tsx';
 import { Config, Instructions } from './Config.tsx';
 import { MACHINE } from './keys.ts';
+import { Machines } from './Machines.tsx';
 import { missing, Setup } from './Setup.tsx';
 import { app, givenName, mainOf, profileName, type State } from './store.ts';
 import { Button, cn, Switch } from './ui.tsx';
 
 /** The settings page, in place of the chat, in tabs: where new windows run and what a chat needs (`Setup`); how the app looks
- * (`Appearance`);
+ * (`Appearance`); the other computers agents can work on (`Machines`);
  * the settings of the profile in front as pi-optchat keeps them (`Config`); and its instructions. Before there is a profile the app's
  * own parts are the first page (`Welcome`), with what a chat needs first. The first profile can be made in either
  * (`onMade`). */
@@ -85,17 +86,17 @@ function Choices({ settings }: { settings: Kept }) {
 const Needs = (props: Parameters<typeof Setup>[0]) => <Section title="Setup" hint="What a chat needs. Pi and pi-optchat do all the work; the app only shows it."><Setup {...props} /></Section>;
 
 /** The page's tabs, each with its icon as in T3 Code's settings: what is the app's, and what is the profile's in front. */
-const TABS = { general: ['General', Settings2Icon], appearance: ['Appearance', PaletteIcon], profile: ['Profile', UserRoundIcon], instructions: ['Instructions', FileTextIcon] } as const;
+const TABS = { general: ['General', Settings2Icon], appearance: ['Appearance', PaletteIcon], machines: ['Machines', ServerIcon], profile: ['Profile', UserRoundIcon], instructions: ['Instructions', FileTextIcon] } as const;
 type Tab = keyof typeof TABS;
 /** The tab last chosen: the page opens on it again while the app runs. */
 let chosen: Tab = 'general';
 const ORDER = Object.keys(TABS) as Tab[];
 
-export function Settings({ state, onClose, onMade }: { state: State; onClose: () => void; onMade: (profile: string) => void }) {
+export function Settings({ state, initial, onClose, onMade }: { state: State; initial?: Tab; onClose: () => void; onMade: (profile: string) => void }) {
   const { profile } = state, config = profile === undefined ? undefined : state.config[profile], id = useId();
   // It opens on what a chat still needs, if it needs something. With no profile there is only what is the app's, and no tabs.
   // With no profile there is nothing of one's to show: only the app's own tabs.
-  const order = profile === undefined ? ORDER.slice(0, 2) : ORDER, [picked, setPicked] = useState(missing(state) ? 'general' : chosen), tab = order.includes(picked) ? picked : 'general';
+  const order = profile === undefined ? ORDER.slice(0, 3) : ORDER, [picked, setPicked] = useState(initial ?? (missing(state) ? 'general' : chosen)), tab = order.includes(picked) ? picked : 'general';
   // Read each time the page is opened: a terminal may have changed them since. The models are those the profile's chat can
   // run on, which its Pi lists while it runs.
   useEffect(() => { if (profile !== undefined) { void app.readImport(profile); void app.readConfig(profile); void app.readModels(mainOf(profile)); } }, [profile]);
@@ -110,8 +111,14 @@ export function Settings({ state, onClose, onMade }: { state: State; onClose: ()
     document.getElementById(`${id}-${next}`)?.focus();
   };
   const pages: Record<Tab, ReactNode> = {
-    general: <>{state.settings && <Choices settings={state.settings} />}<Needs state={state} onMade={onMade} onOpen={onClose} /></>,
+    general: <>{state.settings && <Choices settings={state.settings} />}<Needs visible={tab === 'general'} state={state} onMade={onMade} onOpen={onClose} /></>,
     appearance: state.settings && <Appearance state={state} settings={state.settings} onOpen={onClose} />,
+    // Read when the tab is first shown, not with the page: most never look at it.
+    machines: tab === 'machines' || state.sshHosts ? (
+      <Section title="Machines" hint="Run agents and connected windows on other computers over SSH.">
+        <Machines state={state} visible={tab === 'machines'} />
+      </Section>
+    ) : null,
     profile: profile !== undefined && config && <>
       <Section title="Display name" hint="Shown in tabs and menus in this app. Leave blank to show the profile ID.">
         <ProfileName key={profile} profile={profile} kept={givenName(state, profile)} />
@@ -132,9 +139,10 @@ export function Settings({ state, onClose, onMade }: { state: State; onClose: ()
         {order.map(name => {
           const [title, Icon] = TABS[name];
           return (
-            <button key={name} id={`${id}-${name}`} type="button" role="tab" aria-selected={name === tab} aria-controls={`${id}-${name}-panel`} tabIndex={name === tab ? 0 : -1} onClick={() => pick(name)}
+            <button key={name} id={`${id}-${name}`} type="button" role="tab" aria-selected={name === tab} aria-controls={`${id}-${name}-panel`} tabIndex={name === tab ? 0 : -1} title={title} onClick={() => pick(name)}
               className="flex h-8 cursor-pointer items-center gap-2 rounded-[var(--control-radius)] px-2.5 font-medium text-muted-foreground text-sm outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-accent aria-selected:text-foreground [&>svg]:size-4">
-              <Icon />{title}
+              {/* On a narrow page only the tab shown says its name: five would not fit in a row. */}
+              <Icon /><span className={cn(name !== tab && 'max-sm:sr-only')}>{title}</span>
             </button>
           );
         })}

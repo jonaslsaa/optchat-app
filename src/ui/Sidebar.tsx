@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, MessageSquareIcon, MessagesSquareIcon, SquarePenIcon, XIcon } from 'lucide-react';
+import { CheckIcon, ChevronDownIcon, MessageSquareIcon, MessagesSquareIcon, ServerIcon, SquarePenIcon, WifiOffIcon, XIcon } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { ROW_EVENT } from '../menu.ts';
 import type { Handing, WindowState } from '../protocol.ts';
@@ -6,11 +6,12 @@ import { canComplete } from '../window.ts';
 import { dragRun } from './drop.ts';
 import { Art } from './Art.tsx';
 import { Complete } from './Complete.tsx';
-import { label, NEW_WINDOW_SHORTCUT, useHeld } from './keys.ts';
+import { label, NEW_WINDOW_SHORTCUT, useHeld, useOverlay } from './keys.ts';
 import { Rename } from './Rename.tsx';
 import { isObject } from './transcript.ts';
-import { app, automaticTitle, called, shelf, shelved, title, UNTITLED, type Shelf, type State } from './store.ts';
+import { app, automaticTitle, called, machineName, shelf, shelved, title, UNTITLED, type Shelf, type State } from './store.ts';
 import { Button, cn, Kbd, Spinner, WindowDot } from './ui.tsx';
+import { WindowPicker } from './WindowPicker.tsx';
 import { UpdateButton } from './Update.tsx';
 
 const MIN = 208;
@@ -64,7 +65,7 @@ export function SidebarFrame({ ref, wide, panel, width, children }: { ref: Ref<H
  * held. `onPick`: a window was picked or a new one asked for, which is what the sidebar was opened for where it lies over the
  * chat. A double-click on a connected window's name, F2 on its row, or the desktop app's right-click Rename, renames it (`Rename`), and its
  * right-click Remove removes it. The shelves are T3 Code's "Working" and "Settled" ones, and the row and its states are T3 Code's sidebar thread row (MIT, see THIRD_PARTY_NOTICES.md). */
-export function Sidebar({ state, profile, list: { top, shelves, rows }, selected, onPick }: { state: State; profile: string; list: ReturnType<typeof shelved>; selected: string; onPick: () => void }) {
+export function Sidebar({ state, profile, list: { top, shelves, rows }, selected, onPick, onMachines }: { state: State; profile: string; list: ReturnType<typeof shelved>; selected: string; onPick: () => void; onMachines: () => void }) {
   const hints = useHeld(event => event.altKey), [renaming, setRenaming] = useState<string>();
   useEffect(() => {
     const asked = ({ detail }: Event & { detail?: unknown }) => {
@@ -86,13 +87,16 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
   const handing = state.agents[profile]?.handing;
   const row = (window: WindowState) => {
     const active = window.id === selected, name = title(window, state), connected = window.role === 'connected', index = rows.indexOf(window), on = shelf(window, handing);
+    const machine = window.machine && machineName(state, window.machine);
     const run = connected && !active && window.agent;
     const started = window.agent && (window.name ? automaticTitle(window, state) : name) !== UNTITLED;
     // Complete while it can be; ✕ for a window that has nothing to hand off and is on no shelf (its Pi stopped or failed). One
     // on a shelf has neither: what is handed off stays, and a right click removes it (or a Pi that never answers Complete).
-    const end = !connected ? undefined : canComplete(window) ? 'complete' : on ? undefined : 'close';
+    // Offline the only action is a confirmed local removal, even for windows on a shelf.
+    const clock = window.completionQueued && !window.offline;
+    const end = !connected ? undefined : window.offline || window.closeFailed ? 'forget' : canComplete(window) ? 'complete' : on ? undefined : 'close';
     return (
-      <li key={window.id} data-row={connected ? window.id : undefined} data-completion={window.completionQueued ? window.id : undefined} data-regenerate={window.titling ? 'busy' : started ? 'ready' : undefined} className="group/row relative">
+      <li key={window.id} data-row={connected && !window.offline ? window.id : undefined} data-completion={clock ? window.id : undefined} data-regenerate={window.titling ? 'busy' : started ? 'ready' : undefined} className="group/row relative">
         <button type="button" aria-current={active || undefined} onClick={() => { onPick(); app.select(window.id); }}
           draggable={!!run} title={run ? 'Drag into the message to reference this conversation' : undefined}
           onDragStart={event => { if (run) dragRun(event.dataTransfer, profile, { kind: 'window', run }); }}
@@ -102,18 +106,20 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
           {!connected ? <MessagesSquareIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />
             : on === 'completing' ? <span title="Handing off to the main chat" className="flex"><Spinner className="size-4 shrink-0 text-sidebar-muted-foreground" /></span>
             : window.completed ? <span title="Completed: handed to the main chat" className="flex"><CheckIcon aria-label="Completed" className="size-4 shrink-0 text-sidebar-muted-foreground" /></span>
+            : machine ? <RemoteIcon machine={machine} offline={window.offline} />
             : <MessageSquareIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />}
           {/* The queued clock stays visible. Other actions show on hover or focus, and always where there is no
               pointer to hover with. The title gives it room, so it is cut short before it. */}
           <span onDoubleClick={connected ? () => setRenaming(window.id) : undefined} className={cn('min-w-0 flex-1 truncate text-sm', window.titling && 'opacity-55', active ? 'font-medium text-foreground' : 'text-sidebar-foreground/80', (window.completed || name === UNTITLED) && 'text-sidebar-muted-foreground',
-            window.completionQueued ? 'pe-4' : end && 'group-focus-within/row:pe-4 group-hover/row:pe-4 pointer-coarse:pe-4')}>{name}</span>
-          <span className={cn('flex h-6 shrink-0 items-center justify-end gap-1', window.completionQueued ? 'invisible' : end && 'group-focus-within/row:invisible group-hover/row:invisible pointer-coarse:invisible')}>
+            clock ? 'pe-4' : end && 'group-focus-within/row:pe-4 group-hover/row:pe-4 pointer-coarse:pe-4')}>{name}</span>
+          <span className={cn('flex h-6 shrink-0 items-center justify-end gap-1', clock ? 'invisible' : end && 'group-focus-within/row:invisible group-hover/row:invisible pointer-coarse:invisible')}>
             <WindowDot windows={[window]} />{hints && index < 9 && <Kbd className="bg-transparent text-2xs text-sidebar-muted-foreground/70 max-md:hidden">{label(`alt+${index + 1}`)}</Kbd>}
           </span>
         </button>
         {renaming === window.id ? <Rename window={window.id} name={name} done={() => setRenaming(undefined)} className="absolute inset-y-1 right-1.5 left-8" /> : end && (
-          <span className={cn('absolute inset-y-0 right-1.5 flex items-center motion-safe:transition-opacity motion-safe:duration-150', !window.completionQueued && 'invisible opacity-0 group-focus-within/row:visible group-focus-within/row:opacity-100 group-hover/row:visible group-hover/row:opacity-100 pointer-coarse:visible pointer-coarse:opacity-100')}>
+          <span className={cn('absolute inset-y-0 right-1.5 flex items-center motion-safe:transition-opacity motion-safe:duration-150', !clock && 'invisible opacity-0 group-focus-within/row:visible group-focus-within/row:opacity-100 group-hover/row:visible group-hover/row:opacity-100 pointer-coarse:visible pointer-coarse:opacity-100')}>
             {end === 'complete' ? <Complete window={window} compact onHandOff={active ? onPick : undefined} />
+              : end === 'forget' && machine ? <ForgetWindow window={window} name={name} machine={machine} />
               : <Button variant="ghost-muted" size="icon-xs" aria-label="Close window" title="Close window" onClick={() => void app.closeWindow(window.id)}><XIcon /></Button>}
           </span>
         )}
@@ -126,8 +132,11 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
       <Art />
       <div className="window-bar window-start max-md:window-corner relative flex h-(--topbar-height) shrink-0 items-center justify-between ps-4.5 pe-2.5">
         <span className="text-sidebar-muted-foreground text-xs art:text-white/75"><b className="font-semibold text-sidebar-foreground art:text-white">Opt</b>Chat</span>
-        <Button variant="ghost-muted" size="icon-sm" aria-label="New window" title={`New window (${label(NEW_WINDOW_SHORTCUT)})`} onClick={() => { onPick(); void app.newWindow(profile); }}
-          className="art:text-white/80 art:hover:bg-white/15 art:hover:text-white"><SquarePenIcon /></Button>
+        <div className="flex items-center">
+          <Button variant="ghost-muted" size="icon-sm" aria-label="New window" title={`New window (${label(NEW_WINDOW_SHORTCUT)})`} onClick={() => { onPick(); void app.newWindow(profile); }}
+            className="art:text-white/80 art:hover:bg-white/15 art:hover:text-white"><SquarePenIcon /></Button>
+          <WindowPicker key={selected} state={state} profile={profile} onPick={onPick} onMachines={onMachines} />
+        </div>
       </div>
       <ul className="relative flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-2">
         {top.map(row)}
@@ -142,6 +151,35 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
       <div className="flex shrink-0 px-2.5 pb-2.5"><UpdateButton state={state} onOpen={onPick} /></div>
     </nav>
   );
+}
+
+function RemoteIcon({ machine, offline }: { machine: string; offline?: boolean }) {
+  const Icon = offline ? WifiOffIcon : ServerIcon, label = offline ? `${machine} is offline` : `On ${machine}`;
+  return <span title={label} className="flex"><Icon aria-label={label} className="size-4 shrink-0 text-sidebar-muted-foreground" /></span>;
+}
+
+/** Mounted while offline or after a failed close of a stopped window. A reconnect dismisses the question rather than changing what the button does. */
+function ForgetWindow({ window, name, machine }: { window: WindowState; name: string; machine: string }) {
+  const box = useRef<HTMLDialogElement>(null), inside = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
+  const [shown, show] = useState(false), close = () => box.current?.close();
+  useEffect(() => { if (shown) box.current?.showModal(); }, [shown]);
+  useOverlay(shown, close, inside, button);
+  return <>
+    <Button ref={button} variant="ghost-muted" size="icon-xs" aria-label="Forget window" title="Forget window…" aria-haspopup="dialog"
+      onClick={() => show(true)}><XIcon /></Button>
+    {shown && <dialog ref={box} aria-label="Forget window" onClose={() => show(false)}
+      className="enter enter-grow m-auto w-96 max-w-[calc(100vw-2rem)] rounded-xl border bg-popover p-0 text-popover-foreground shadow-xl outline-none backdrop:enter backdrop:bg-black/20 dark:backdrop:bg-black/60">
+      <div ref={inside} className="p-4 text-sm [overflow-wrap:anywhere]">
+        <h2 className="font-medium">Forget “{name}”?</h2>
+        <p className="mt-1 text-muted-foreground">This removes the window from OptChat. It won’t stop Pi on {machine} or reconnect to this window.</p>
+        {window.queue && <p className="mt-2 text-warning-foreground">Remove the queued messages or wait for them to send first.</p>}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="ghost-muted" onClick={close}>Cancel</Button>
+          <Button variant="outline" className="text-error-foreground" disabled={!!window.queue} onClick={() => { close(); void app.forgetWindow(window.id); }}>Forget window</Button>
+        </div>
+      </div>
+    </dialog>}
+  </>;
 }
 
 /** A handoff the main chat's Pi writes in the background, on the Handing off shelf: a window's row as it looks there, but no

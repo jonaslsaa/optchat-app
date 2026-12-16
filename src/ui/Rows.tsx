@@ -7,7 +7,7 @@ import { among, doing, named, stood } from './agents.ts';
 import { CiteButton, CiteGroup, type CiteMessage } from './Cite.tsx';
 import { asTyped, inlined, previewed, written, type Cite, type Place } from './cite.ts';
 import { lookupText } from './memory.ts';
-import { Markdown } from './Markdown.tsx';
+import { Markdown, useImageFailure } from './Markdown.tsx';
 import { act, started, thoughtLine, took, wanted, worked, type Names, type Part, type Step, type Thinking, type Tool, type Wanted } from './transcript.ts';
 import { Button, cn, CopyButton, Spinner, StatusDot } from './ui.tsx';
 import { token } from './safe.ts';
@@ -92,9 +92,9 @@ const Output = ({ children, className }: { children: ReactNode; className?: stri
 const CHANGES = { removed: 'bg-destructive/8 text-destructive-foreground dark:bg-destructive/14', added: 'bg-success-foreground/8 text-success-foreground dark:bg-success-foreground/12' };
 /** A picture a tool returned, small (T3 Code's 16rem), and in its place a word that it is gone when the profile no longer has it. */
 function ToolImage({ src }: { src: string }) {
-  const [gone, setGone] = useState(false);
+  const { gone, onError } = useImageFailure(src);
   if (gone) return <p className="text-2xs text-secondary-label">Image unavailable</p>;
-  return <Picture src={src} alt="What the tool returned" className="max-h-64 max-w-full rounded-md border border-border/60" onError={() => setGone(true)} />;
+  return <Picture src={src} alt="What the tool returned" className="max-h-64 max-w-full rounded-md border border-border/60" onError={onError} />;
 }
 /** Whether a chat's rows are numbered as the profile's log is (the main chat, the memory view), so that how far back a call
  * looked can be counted in messages. */

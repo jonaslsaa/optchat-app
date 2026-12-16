@@ -94,12 +94,26 @@ export class FollowUps {
   }
   /** A transport outage must not replace a Stop or a lost acknowledgement. Once the host has refreshed the window's
    * identity it can call onReconnected and run its usual flush. A changed conversation permits take-back, not delivery. */
-  pauseForReconnect() { this.offline = true; this.show(); }
-  onReconnected() { this.offline = false; this.show(); }
-  /** Reflects a change to `state.agent` or `state.completed` in `state.queue` without emitting a duplicate push. */
-  refresh() { if (this.pending) this.sync(); }
-  /** Once a bound remote conversation has completed, keep blocking delivery even if Pi exit clears `state.completed`. */
-  conversationCompleted() { if (this.remote) { this.invalidated = true; this.sync(); } }
+  pauseForReconnect() { this.offline = true; this.refresh(); }
+  onReconnected() {
+    const wasOffline = this.offline;
+    this.offline = false;
+    this.refresh();
+    return wasOffline;
+  }
+  /** Window lifecycle changes are published by Windows together with its saved binding, not by the queue. */
+  refresh(failure?: string) {
+    if (failure) this.storePause(failure, true);
+    if (this.pending) this.sync();
+  }
+  /** A confirmed exit needs a restart, not a reconnect. Remember a completed destination even
+   * after the window has cleared its role, and never overwrite uncertain delivery. */
+  onExit(completed: boolean) {
+    this.offline = false;
+    if (completed && this.remote) this.invalidated = true;
+    this.storePause('Pi stopped.', false);
+    this.refresh();
+  }
   private get wrongDestination() {
     const { id, machine, agent, cwd, completed } = this.state;
     const to = this.remote;
@@ -110,7 +124,7 @@ export class FollowUps {
   private get blocked() { return this.offline ? 'Waiting for reconnect.' : this.wrongDestination; }
   private get pauseReason() {
     const wrong = !this.offline && this.wrongDestination;
-    if (!wrong) return this.paused?.reason ?? this.blocked;
+    if (!wrong) return this.paused?.reason;
     return this.paused?.kind === 'uncertain' ? `${wrong} ${this.paused.reason}` : wrong;
   }
   get pending() { return this.items.length > 0; }
@@ -155,27 +169,31 @@ export class FollowUps {
     this.save([...this.items, { ...message, id: randomUUID() }], { sending: this.sending, remote });
     this.show();
   }
-  private setPause(pause?: typeof this.paused) {
-    this.paused = pause;
+  private unpause() {
+    this.paused = undefined;
     if (this.pending) this.save(this.items, { sending: this.sending });
     this.show();
   }
-  pause(reason: string, resumeOnPrompt = false) {
+  private storePause(reason: string, resumeOnPrompt: boolean) {
     if (!this.pending || this.paused?.kind === 'uncertain' || (resumeOnPrompt && this.paused?.kind === 'manual')) return false;
-    this.setPause({ reason, kind: resumeOnPrompt ? 'prompt' : 'manual' });
+    this.paused = { reason, kind: resumeOnPrompt ? 'prompt' : 'manual' };
+    this.save(this.items, { sending: this.sending });
     return true;
+  }
+  pause(reason: string, resumeOnPrompt = false) {
+    if (this.storePause(reason, resumeOnPrompt)) this.show();
   }
   /** A new turn resumes a stopped queue, not a recovered or unconfirmed one. A Stop during submission wins. */
   onNewPrompt() {
     const pause = this.paused;
     return () => {
-      if (pause?.kind === 'prompt' && this.paused === pause) this.setPause();
+      if (pause?.kind === 'prompt' && this.paused === pause) this.unpause();
     };
   }
   resume() {
     this.available();
     if (this.wrongDestination) throw new Error(this.wrongDestination);
-    this.setPause();
+    this.unpause();
   }
   private available() {
     if (this.edit) throw new Error('Finish editing the queued message first.');

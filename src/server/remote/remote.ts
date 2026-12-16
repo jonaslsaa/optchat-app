@@ -1,18 +1,21 @@
 import { connect, type Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import { profileSocket, REMOTE_PROTOCOL, type Announcement, type CatalogEvent } from 'pi-optchat/files';
-import type { Machine, Params } from '../../protocol.ts';
+import type { Machine, Params, WindowState } from '../../protocol.ts';
 import { reason } from '../pi.ts';
 import { profileDirectory } from '../profiles.ts';
 import { workspaceKey } from './machines.ts';
 import { Replica } from './replica.ts';
+import { checkMachine } from './onboarding.ts';
 import { Transport } from './transport.ts';
 
+const sameEndpoint = (m: Machine, next: Machine) => (['host', 'user', 'port'] as const).every(field => next[field] === m[field]);
 type Destination = { machine: Machine; identity: string; ssh: Transport };
 type Options = {
   home: string;
   owned(profile: string): Promise<void>;
   warn(profile: string, message: string): void;
+  changed?(): void;
   transport?: ConstructorParameters<typeof Transport>[2];
 };
 const announce = (socket: Socket, frame: Announcement, done?: () => void) => socket.write(JSON.stringify(frame) + '\n', done);
@@ -22,14 +25,27 @@ const announce = (socket: Socket, frame: Announcement, done?: () => void) => soc
 export class Remote {
   private readonly options: Options;
   private readonly destinations = new Map<string, Destination>();
+  private readonly closing = new AbortController();
+  private readonly checking = new Set<string>();
   private readonly catalogs = new Map<string, Catalog>();
   constructor(options: Options) { this.options = options; }
+  /** Keep a host's RPC and outstanding prompts bound to that account until its window is closed. */
+  checkWindows(machines: Machine[], windows: WindowState[]) {
+    for (const { machine, profile } of windows) {
+      if (!machine) continue;
+      const next = machines.find(m => m.id === machine);
+      if (!next?.profiles.includes(profile) || !sameEndpoint(this.destination(profile, machine).machine, next)) {
+        throw new Error(`Close the connected windows on ${machine} for ${profile} first.`);
+      }
+    }
+  }
   configure(homeId: string, machines: Machine[]) {
     const profiles = new Set(machines.flatMap(machine => machine.profiles));
     for (const [id, old] of this.destinations) {
       const next = machines.find(m => m.id === id), m = old.machine;
-      if (next?.profiles.length && (['host', 'user', 'port', 'node', 'pi', 'cwd'] as const).every(field => next[field] === m[field])) {
+      if (next?.profiles.length && sameEndpoint(m, next)) {
         old.machine = next;
+        if (m.node !== next.node || m.pi !== next.pi || m.cwd !== next.cwd) old.ssh.reconfigure(next);
       } else { old.ssh.disconnect(); this.destinations.delete(id); }
     }
     for (const machine of machines) {
@@ -38,6 +54,7 @@ export class Remote {
       // Two SSH aliases can reach the same account. Fence and namespace both the transport and its workers by id.
       const identity = `${homeId}:${id}`;
       const ssh = new Transport(machine, identity, { ...this.options.transport, changed: state => {
+        this.options.changed?.();
         if (state.status === 'online') for (const catalog of this.catalogs.values()) catalog.online(ssh);
       } });
       this.destinations.set(id, { machine, identity, ssh });
@@ -58,6 +75,10 @@ export class Remote {
       }
       catalog.update([...this.destinations.values()].filter(d => d.machine.profiles.includes(profile)));
     }
+  }
+  /** Snapshot of the existing SSH transports. Never connect to draw Settings. */
+  connections() {
+    return Object.fromEntries([...this.destinations].map(([id, { ssh }]) => [id, ssh.status.status]));
   }
   /** Resolve through the profile's opt-in, never by machine ID alone. */
   destination(profile: string, machine: string) {
@@ -80,9 +101,43 @@ export class Remote {
     const destination = this.destinations.get(machine);
     return !destination?.machine.profiles.includes(profile) || destination.ssh.status.status === 'offline';
   }
+  /** A check never grants a profile access. For a machine without profiles, connect only for this check. */
+  async check(machine: Machine, terminal: boolean, plan?: string) {
+    const { id } = machine;
+    if (this.checking.has(id)) throw new Error('Already checking this machine.');
+    this.checking.add(id);
+    const active = this.destinations.get(id)?.ssh;
+    const ssh = active ?? new Transport(machine, `check:${id}`, this.options.transport);
+    const stop = () => ssh.disconnect();
+    this.closing.signal.addEventListener('abort', stop);
+    try {
+      const result = await checkMachine(machine, ssh, terminal, this.closing.signal, plan, this.options.transport?.launch);
+      if (active && result.status === 'ready') {
+        for (const catalog of this.catalogs.values()) catalog.checked(ssh);
+        // A repaired Pi doesn't cause another SSH transition when the transport was healthy all along.
+        ssh.wakeWindows();
+      }
+      return result;
+    } finally {
+      this.checking.delete(id);
+      this.closing.signal.removeEventListener('abort', stop);
+      if (!active) stop();
+    }
+  }
+  /** A window can be the first use of this worker. Only Home can confirm it has received the seed. */
+  async ready(profile: string, machine: string) {
+    const destination = this.destination(profile, machine);
+    await this.options.owned(profile);
+    await this.announce(profile);
+    const catalog = this.catalogs.get(profile);
+    if (!catalog || this.destination(profile, machine) !== destination) throw new Error('The remote machine changed.');
+    await this.memoryLink({ profile, id: machine }).ready();
+    return destination.ssh.connect();
+  }
   /** Called as soon as Pi owns the profile, before the first prompt, and on a change of owner. */
   announce(profile: string) { return this.catalogs.get(profile)?.start(); }
   close() {
+    this.closing.abort();
     for (const catalog of this.catalogs.values()) catalog.close();
     for (const { ssh } of this.destinations.values()) ssh.disconnect();
     this.catalogs.clear(); this.destinations.clear();
@@ -148,12 +203,19 @@ class Catalog {
     }
     return link;
   }
-  private receive({ machine, kind, useMemory }: CatalogEvent & { useMemory?: boolean }) {
+  private receive({ machine, kind, useMemory }: CatalogEvent) {
     const link = this.link(machine);
     if (kind === 'connect') link?.request(); else link?.busy(kind === 'busy', useMemory);
   }
   online(ssh: Transport) {
     for (const link of this.links.values()) if (link.destination.ssh === ssh) link.online();
+  }
+  checked(ssh: Transport) {
+    const destination = this.destinations.find(d => d.ssh === ssh);
+    if (!destination) return;
+    this.links.get(destination.machine.id)?.clearCooldown();
+    // Home asks only once for an overnight drain. Let it decide whether the work still needs a link.
+    if (this.socket && !this.socket.connecting) this.send();
   }
   close() {
     clearTimeout(this.retry);
@@ -173,6 +235,7 @@ class Link {
   private readonly warn: (message: string) => void;
   private wanted = false;
   private confirmed = false;
+  private seed?: string;
   private delay = 1000;
   private opening = false;
   private socket?: Socket;
@@ -185,15 +248,40 @@ class Link {
     this.key = workspaceKey(destination.identity, profile);
     this.replica = new Replica(dir, this.key);
   }
+  private waiting?: PromiseWithResolvers<void>;
+  async ready() {
+    if (!this.confirmed || !this.socket || this.socket.destroyed) await this.waitForLink();
+    // Replica transfers don't update the worker's live context. Refresh only the Home channel;
+    // SSH, the worker and all attached windows stay open. Check after any in-flight handshake.
+    if (this.seed !== this.replica.seedRevision) {
+      this.socket?.destroy();
+      await this.waitForLink();
+    }
+  }
+  private waitForLink() {
+    // A user retry or repaired machine can wake a failed setup before the poll cooldown expires.
+    if (this.retry) { clearTimeout(this.retry); this.retry = undefined; }
+    if (!this.waiting) {
+      const waiting = this.waiting = Promise.withResolvers<void>();
+      const timer = setTimeout(() => waiting.reject(new Error('Timed out waiting for the remote worker.')), 60_000);
+      void waiting.promise.finally(() => { this.waiting = undefined; clearTimeout(timer); }).catch(() => {});
+      this.request();
+    }
+    return this.waiting.promise;
+  }
   busy(active: boolean, useMemory?: boolean) {
     // The first busy/idle confirms that the worker accepted Home's hello. Opening the mux stream does not.
-    if (!this.socket) return;
+    if (!this.socket || this.socket.destroyed) return;
+    this.waiting?.resolve();
     this.confirmed = true; this.failure = undefined; this.delay = 1000; this.wanted = false;
     if (this.connection) this.replica.ready(this.connection, active, useMemory);
     if (active) this.release ??= this.connection?.hold();
     else { this.release?.(); this.release = undefined; }
   }
   request() { this.wanted = true; this.online(); }
+  clearCooldown() {
+    clearTimeout(this.retry); this.retry = undefined; this.failure = undefined; this.delay = 1000;
+  }
   online() {
     const { ssh } = this.destination;
     if (!this.wanted || this.opening || this.socket || this.retry || (ssh.status.status === 'offline' && ssh.status.retry)) return;
@@ -208,6 +296,7 @@ class Link {
     }).finally(() => { this.opening = false; });
   }
   private report(message: string) {
+    this.waiting?.reject(new Error(message));
     if (this.failure !== message) this.warn(`${this.destination.machine.id}: ${message}`);
     this.failure = message;
   }
@@ -217,6 +306,7 @@ class Link {
     if (!this.wanted) return;
     await link.ensure({ key, protocol: REMOTE_PROTOCOL, cwd: machine.cwd });
     if (!this.wanted) return;
+    this.seed = this.replica.seedRevision;
     const socket = this.socket = connect(this.path);
     const release = link.hold();
     this.connection = link; this.release = release; this.confirmed = false;
@@ -234,13 +324,15 @@ class Link {
     });
     socket.on('error', () => socket.destroy());
     try {
-      announce(socket, { kind: 'link', machine: machine.id });
+      const linkInfo = { kind: 'link', machine: machine.id, cwd: machine.cwd || '~' } as const;
+      announce(socket, linkInfo);
       link.open(socket, { kind: 'worker', key });
       this.wanted = false;
     } catch (error) { this.socket = undefined; socket.destroy(); throw error; }
   }
   close() {
     this.replica.stop();
+    this.waiting?.reject(new Error('Home disconnected.'));
     this.wanted = false; clearTimeout(this.retry);
     this.release?.(); this.socket?.destroy(); this.socket = undefined;
   }

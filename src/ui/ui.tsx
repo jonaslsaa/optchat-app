@@ -104,7 +104,7 @@ export function StatusDot({ tone, pulse = false }: { tone: 'working' | 'failed';
 }
 /** A dot for windows of which one is working, or one's Pi failed. */
 export function WindowDot({ windows }: { windows: WindowState[] }) {
-  if (windows.some(window => window.status === 'running' || window.status === 'starting')) return <StatusDot tone="working" pulse />;
+  if (windows.some(window => !window.offline && (window.status === 'running' || window.status === 'starting'))) return <StatusDot tone="working" pulse />;
   return windows.some(window => window.error) ? <StatusDot tone="failed" /> : null;
 }
 /** Whether the page matches a media query, now. */

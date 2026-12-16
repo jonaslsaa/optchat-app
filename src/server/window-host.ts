@@ -1,3 +1,4 @@
+import type { Snapshot } from './window-records.ts';
 import { existsSync } from 'node:fs';
 import { generateWindowTitle, type WindowTitleOptions } from 'pi-optchat/files';
 import type { PiRecord, Result, WindowState } from '../protocol.ts';
@@ -23,6 +24,8 @@ export interface LocalOptions {
  * Both stop and detach must settle promptly, respecting the server's shutdown grace period. */
 export interface WindowSession extends Pick<PiRpc, 'request' | 'send'> {
   readonly online: boolean;
+  /** Reattach after idle sleep, before deciding whether to queue a prompt. */
+  wake?(): Promise<void>;
   /** Explicit close. */
   stop(): Promise<void>;
   /** The server is going away. Only a Pi owned by this server stops with it. */
@@ -30,6 +33,9 @@ export interface WindowSession extends Pick<PiRpc, 'request' | 'send'> {
 }
 export interface WindowEvents {
   record(record: PiRecord): void;
+  snapshot(view: Snapshot): void;
+  offline(): void;
+  completing(active: boolean): void;
   /** Missed records in order, before live ones. `conversation` identifies an existing conversation with user
    * messages, even if the retained records start later. A command lookup alone does not count. */
   replay(records: readonly PiRecord[], conversation?: string): void;

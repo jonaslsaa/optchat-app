@@ -8,20 +8,22 @@ import { SendButton } from './Composer.tsx';
 import { Queued } from './Queued.tsx';
 import { Mark, Took, TONES } from './Rows.tsx';
 import { escapes } from './keys.ts';
-import { app, listOf, type State } from './store.ts';
+import { app, listOf, machineName, type State } from './store.ts';
+import { FilesOffline, InRun } from './Markdown.tsx';
 import { Timeline } from './Timeline.tsx';
 import { idle } from './transcript.ts';
 import { Button, cn, More, Section, StatusDot } from './ui.tsx';
 
 /** `SHOWN` is how many agents that ended are listed until more are asked for: few, because the GitHub list is under them. */
 const NOTHING = idle(), SHOWN = 8, EVERY = 2000;
-function Machine({ agent }: { agent: Agent }) {
+function Machine({ state, agent }: { state: State; agent: Agent }) {
   if (!agent.machine) return null;
-  return <span title={`On ${agent.machine}`} className="flex max-w-1/3 items-center gap-1 text-2xs text-muted-foreground"><ServerIcon className="size-3 shrink-0" /><span className="truncate">{agent.machine}</span></span>;
+  const name = machineName(state, agent.machine);
+  return <span title={`On ${name}`} className="flex max-w-1/3 items-center gap-1 text-2xs text-muted-foreground"><ServerIcon className="size-3 shrink-0" /><span className="truncate">{name}</span></span>;
 }
 /** An agent in the list: what it is called, how long it has worked, and under that what it is doing now or how it ended.
  * `back`: its chat was open until now, so the focus comes back to it. */
-function Row({ profile, agent, depth, back, onOpen }: { profile: string; agent: Agent; depth: number; back: boolean; onOpen: () => void }) {
+function Row({ state, profile, agent, depth, back, onOpen }: { state: State; profile: string; agent: Agent; depth: number; back: boolean; onOpen: () => void }) {
   return (
     <li style={{ paddingInlineStart: `${Math.min(depth, 4) * 0.875}rem` }}>
       <button type="button" autoFocus={back} onClick={onOpen} draggable title="Drag into the message to reference this agent"
@@ -30,7 +32,7 @@ function Row({ profile, agent, depth, back, onOpen }: { profile: string; agent: 
         <span className="flex min-w-0 items-center gap-2">
           <Mark agent={agent} />
           <span className="min-w-0 flex-1 truncate font-medium text-sm">{named(agent)}</span>
-          <Machine agent={agent} />
+          <Machine state={state} agent={agent} />
           <span className="shrink-0 text-2xs text-muted-foreground tabular-nums"><Took agent={agent} /></span>
         </span>
         <span className={cn('truncate ps-5.5 text-muted-foreground text-xs', agent.state === 'failed' && 'text-destructive-foreground')}>{doing(agent)}</span>
@@ -47,7 +49,7 @@ export function AgentHead({ state, profile, under, id, onAgent }: { state: State
     <>
       <Button autoFocus variant="ghost-muted" size="icon-sm" aria-label="Back to the lists" title="Back (Esc)" onClick={() => onAgent()}><ArrowLeftIcon /></Button>
       <h2 title={id} className="min-w-0 flex-1 truncate font-medium text-sm">{agent ? named(agent) : state.refs[profile]?.runs[id] ?? `Agent ${id}`}</h2>
-      {agent && <Machine agent={agent} />}
+      {agent && <Machine state={state} agent={agent} />}
     </>
   );
 }
@@ -63,7 +65,7 @@ const drafts = new Map<string, string>(), refusals = new Map<string, { why: stri
  * back to the lists, does not hear it then. `owner`: what the agent that started this one is called, where only that one can
  * resume it and the list knows it. `onDone`: something was asked, so the agent is worth reading again. */
 function Control({ profile, agent, owner, onDone }: { profile: string; agent: Agent; owner?: string; onDone: () => Promise<unknown> }) {
-  const key = `${profile}/${agent.id}`, can = controls(agent), { word, tone } = stood(agent);
+  const key = `${profile}/${agent.id}`, can = controls(agent), { word, tone } = stood(agent), ended = !working(agent);
   const [text, setText] = useState(drafts.get(key) ?? ''), [asking, setAsking] = useState(false);
   const refusal = refusals.get(key), refused = refusal?.state === agent.state ? refusal.why : undefined;
   const stands = useRef(agent.state);
@@ -84,11 +86,11 @@ function Control({ profile, agent, owner, onDone }: { profile: string; agent: Ag
   };
   const interrupt = () => { if (can.interrupt && !asking) void ask('interruptAgent', { profile, id: agent.id }); };
   return (
-    <div className="flex shrink-0 flex-col gap-2 border-border/70 border-t px-3 pt-2.5 pb-3" onKeyDown={event => { if (can.interrupt) escapes(event, interrupt); }}>
+    <fieldset disabled={agent.offline} className="flex min-w-0 shrink-0 flex-col gap-2 border-border/70 border-t px-3 pt-2.5 pb-3" onKeyDown={event => { if (can.interrupt && !agent.offline) escapes(event, interrupt); }}>
       {refused && <p role="alert" className="whitespace-pre-wrap rounded-xl border border-error/24 bg-error-surface px-3 py-2 text-foreground/80 text-xs [overflow-wrap:anywhere]">{refused}</p>}
       {can.message && (
         <div className="relative isolate flex items-end gap-2 rounded-2xl bg-card py-1.5 ps-3.5 pe-1.5 shadow-composer after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-black/8 dark:bg-(--surface-raised) dark:shadow-none dark:after:border-white/8">
-          <textarea value={text} rows={1} readOnly={asking} aria-label="Tell the agent" placeholder={can.message === 'ended' ? 'A message starts this agent again' : agent.state === 'paused' ? 'Tell it how to go on' : 'Tell this agent'}
+          <textarea value={text} rows={1} readOnly={asking} aria-label="Tell the agent" placeholder={agent.offline ? 'Reconnect to message this agent' : can.message === 'ended' ? 'A message starts this agent again' : agent.state === 'paused' ? 'Tell it how to go on' : 'Tell this agent'}
             onChange={event => change(event.target.value)}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }}
             className="field-sizing-content block max-h-40 min-h-[1lh] w-full resize-none self-center overflow-y-auto bg-transparent text-foreground text-sm leading-relaxed placeholder:text-placeholder focus:outline-none" />
@@ -97,12 +99,16 @@ function Control({ profile, agent, owner, onDone }: { profile: string; agent: Ag
       )}
       <div className="flex min-h-6 min-w-0 items-center gap-1 ps-1 text-muted-foreground text-xs">
         {/* How long it has worked is said in its chat while it works, and here once it has ended. */}
-        <p className="min-w-0 flex-1 truncate tabular-nums">{agent.offline && working(agent) ? 'Offline' : <span className={tone && TONES[tone]}>{word}</span>}{!working(agent) && <> · <Took agent={agent} /></>} · {agent.model.split('/').at(-1)}</p>
+        <p className="min-w-0 flex-1 truncate tabular-nums">
+          {agent.offline && 'Offline'}{agent.offline && ended && ' · '}
+          {(!agent.offline || ended) && <span className={tone && TONES[tone]}>{word}</span>}
+          {ended && <> · <Took agent={agent} /></>} · {agent.model.split('/').at(-1)}
+        </p>
         {can.interrupt && <Button variant="ghost-muted" size="xs" disabled={asking} title="Cut what it is doing now: it goes on with your messages, or waits for one (Esc)" onClick={interrupt}>Interrupt</Button>}
         {can.stop && <Button variant="ghost-muted" size="xs" disabled={asking} title="End it, and the agents it started. A message starts it again" onClick={() => void ask('stopAgent', { profile, id: agent.id })}>Stop</Button>}
       </div>
       {can.owner !== undefined && <p className="ps-1 text-muted-foreground text-xs [overflow-wrap:anywhere]">{owner ? `${owner} started this agent, so only it can resume it.` : 'Another agent started this one, so only that agent can resume it.'}</p>}
-    </div>
+    </fieldset>
   );
 }
 /** The agents working for the profile's main chat, or for a connected window (`under` its conversation: its own agents and
@@ -120,7 +126,12 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   const read = () => Promise.all([app.readAgents(profile, limit, under), id !== undefined && app.readAgent(profile, id)]);
   // Again once the server is back, too: what was asked while it was away got no answer.
   useEffect(() => { if (state.connection === 'open') void read(); }, [profile, under, id, limit, pulse, state.connection]);
-  useEffect(() => { if (!active) return; const timer = setInterval(read, EVERY); return () => clearInterval(timer); }, [active, profile, under, id, limit]);
+  // Even a finished remote agent needs the machine's current status to enable Resume. Only refresh the list in that case.
+  useEffect(() => {
+    if (!active && !agent?.machine) return;
+    const timer = setInterval(active ? read : () => void app.readAgents(profile, limit, under), EVERY);
+    return () => clearInterval(timer);
+  }, [active, agent?.machine, profile, under, id, limit]);
   const running = agents.filter(agent => working(agent) && !agent.offline).length;
   // What the agent that started one is called: another in the list, or the window's own agent, which only resumes its agents.
   const owner = ({ parent }: Agent) => { const started = agents.find(other => other.id === parent); return started ? `"${named(started)}"` : parent !== undefined && parent === under ? 'This window\'s agent' : undefined; };
@@ -129,15 +140,16 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   useEffect(() => { opened.current = id; }, [id]);
   if (id === undefined) return agents.length === 0 ? null : (
     <Section title={running ? `Agents · ${running} running` : 'Agents'}>
-      <ul className="flex flex-col gap-0.5">{listed(agents).map(({ agent, depth }) => <Row key={agent.id} profile={profile} agent={agent} depth={depth} back={agent.id === opened.current} onOpen={() => onAgent(agent.id)} />)}</ul>
+      <ul className="flex flex-col gap-0.5">{listed(agents).map(({ agent, depth }) => <Row key={agent.id} state={state} profile={profile} agent={agent} depth={depth} back={agent.id === opened.current} onOpen={() => onAgent(agent.id)} />)}</ul>
       {list && list.more > 0 && <More more={list.more} step={SHOWN} onMore={() => setLimit(limit + SHOWN)} />}
     </Section>
   );
+  const machine = agent?.machine && machineName(state, agent.machine);
   const queue = chat?.queued?.length ? <Queued messages={chat.queued} /> : null;
   return (
     <>
-      {items.length > 0 || queue ? <Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && !agent.offline && agent.state !== 'paused'} profile={profile} onAgent={onAgent} footer={queue} />
-        : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent?.offline && working(agent) ? `The chat will update when ${agent.machine} reconnects.` : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
+      {items.length > 0 || queue ? <InRun value={id}><FilesOffline value={!!agent?.offline}><Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && !agent.offline && agent.state !== 'paused'} profile={profile} onAgent={onAgent} footer={queue} /></FilesOffline></InRun>
+        : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent?.offline && working(agent) ? `The chat will update when ${machine ?? 'the machine'} reconnects.` : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
       {agent ? <Control key={`control:${id}`} profile={profile} agent={agent} owner={owner(agent)} onDone={read} />
         : <p className="shrink-0 truncate border-border/70 border-t px-4 py-2.5 text-center text-muted-foreground text-xs">{under === undefined ? 'An agent of the main chat' : 'An agent of this window'}</p>}
     </>

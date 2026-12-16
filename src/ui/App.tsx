@@ -1,4 +1,4 @@
-import { ChartColumnIcon, PanelLeftIcon, PanelRightIcon, SettingsIcon, XIcon } from 'lucide-react';
+import { ChartColumnIcon, PanelLeftIcon, PanelRightIcon, ServerIcon, SettingsIcon, XIcon } from 'lucide-react';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { canComplete, current } from '../window.ts';
@@ -12,7 +12,7 @@ import { Queued } from './Queued.tsx';
 import { CutOff, Stale } from './CutOff.tsx';
 import type { MenuAction } from '../menu.ts';
 import { keysOf, label, NEW_WINDOW_SHORTCUT, useMenu, useOverlay, useShortcuts } from './keys.ts';
-import { InWindow } from './Markdown.tsx';
+import { FilesOffline, InWindow } from './Markdown.tsx';
 import { MemoryView } from './Memory.tsx';
 import { NO_TREE } from './memory.ts';
 import { Outside } from './Outside.tsx';
@@ -27,7 +27,7 @@ import { KnownSkills } from './Skill.tsx';
 import { skillsOf } from './commands.ts';
 import { UpdateButton } from './Update.tsx';
 import { updates } from './updates.ts';
-import { app, listOf, mainOf, profileName, shelved, title, UNTITLED, useApp, type State } from './store.ts';
+import { app, listOf, machineName, mainOf, profileName, shelved, title, UNTITLED, useApp, type State } from './store.ts';
 import { Timeline } from './Timeline.tsx';
 import { chat, idle, logged, spoken } from './transcript.ts';
 import { Button, Choice, cn, Spinner, useMedia } from './ui.tsx';
@@ -48,7 +48,7 @@ type Page = typeof PAGES[number];
 const isPage = (action: MenuAction): action is Page => PAGES.some(page => page === action);
 /** One profile: its windows on the left, the selected window's chat, and beside it its agents (and beside the main chat what
  * it named on GitHub), when they are opened. */
-function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, ref }: { state: State; profile: string; onSettings: () => void; onUsage: () => void; onNewProfile: () => void; onImport: () => void; ref: Ref<InProfile> }) {
+function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile, onImport, ref }: { state: State; profile: string; onSettings: () => void; onMachines: () => void; onUsage: () => void; onNewProfile: () => void; onImport: () => void; ref: Ref<InProfile> }) {
   // The sidebar stands beside the chat in a wide window. In a narrow one it lies over the chat and is opened for one pick: a
   // window picked, a new one, Esc and a press beside it close it (`useOverlay`), and it is closed again whenever the window
   // is narrow anew. Its top row is then not what the desktop app's window is dragged by: Electron goes by the order in the
@@ -134,17 +134,19 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   useAgents(profile, { closed: own || !panel, pulse: `${pulse} ${owns}`, busy: handingOff(owns, state.agents[profile]) || polled(own ? [] : agents ?? [], outside) || !own && agentsWork, connected: state.connection === 'open' });
   // A connected window's own chat says when its agents start and report, so only one of them at work has it read again and again.
   useAgents(profile, { under: parent, closed: own && parent !== undefined && !panel, pulse, busy: polled(agents ?? [], window?.outside !== undefined), connected: state.connection === 'open' });
+  const [resumeSlot, setResumeSlot] = useState<HTMLSpanElement | null>(null);
   if (!window) return <p className="m-auto text-muted-foreground text-sm">Opening {profileName(state, profile)}…</p>;
+  const machine = window.machine && machineName(state, window.machine);
   const more = !own && log && log.entries.length > 0 && log.entries[0].i > 0;
   const queued = [...live.queued.steering, ...live.queued.followUp];
-  const queue = (queued.length > 0 || !!window.queue?.items.length) && <Queued messages={queued} later={live.queued.followUp.length} window={window} />;
+  const queue = (queued.length > 0 || !!window.queue?.items.length) && <Queued resumeSlot={setResumeSlot} messages={queued} later={live.queued.followUp.length} window={window} />;
   // Nothing has been said here, as far as is known: a window that may have a conversation waits for it rather than say so.
   const fresh = items.length === 0 && !queue && (own ? window.status === 'stopped' || session !== undefined : log !== undefined);
   // A file the chat names is looked for in the folder this window runs in (the panel and the memory view are the main chat's).
   return (
-    <InWindow value={window.id}><Conversations value={{ profile, state, agents, openAgent: delegates ? openAgent : undefined }}><div className="flex min-h-0 flex-1">
+    <InWindow value={window.id}><FilesOffline value={!!window.offline}><Conversations value={{ profile, state, agents, openAgent: delegates ? openAgent : undefined }}><div className="flex min-h-0 flex-1">
       {sidebar && <SidebarFrame ref={drawer} wide={wide} panel={!!panel && delegates && !sheet} width={state.sidebarWidth}>
-        <Sidebar state={state} profile={profile} list={list} selected={window.id} onPick={() => setOver(false)} />
+        <Sidebar state={state} profile={profile} list={list} selected={window.id} onMachines={onMachines} onPick={() => setOver(false)} />
       </SidebarFrame>}
       {sidebar && <button type="button" aria-label="Close the sidebar" onClick={() => setOver(false)} className="enter fixed inset-0 z-30 bg-black/20 md:hidden dark:bg-black/60" />}
       {/* The keys in this column are the chat's, or the memory view's while that stands in its place (keys.ts): its top row
@@ -160,13 +162,15 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
               not what drags the window, whose title bar would take the double-click. A box is for the window it was opened on. */}
           {own && renaming ? <Rename key={window.id} window={window.id} name={name ?? ''} done={() => setRenaming(false)} className="h-7 w-64 font-medium" />
             : <h1 onDoubleClick={own ? () => setRenaming(true) : undefined} className={cn('min-w-0 truncate font-medium text-sm', window.titling && 'opacity-55', name === UNTITLED && 'text-muted-foreground', own && '[-webkit-app-region:no-drag]')}>{name}</h1>}
-          {own && <span className="shrink-0 rounded-full border px-2 py-0.5 text-2xs text-muted-foreground">{window.completed ? 'Completed' : 'Connected window'}</span>}
+          {machine ? <span title={`${machine} · ${window.cwd}`} className="inline-flex max-w-40 min-w-13 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs text-muted-foreground [-webkit-app-region:no-drag]">
+            <ServerIcon className="size-3 shrink-0" /><span className="truncate">{machine}{window.completed && ' · Completed'}</span>
+          </span> : own && <span className="shrink-0 rounded-full border px-2 py-0.5 text-2xs text-muted-foreground">{window.completed ? 'Completed' : 'Connected window'}</span>}
           <span className="flex-1" />
           {!own && (
             <Choice label="What the page shows" name={`shows-${profile}`} title={`Chat or memory view (${label('alt+m')})`} options={SHOWS} value={memory} onChange={setMemory} />
           )}
           {window.completing ? <Button variant="outline" disabled><Spinner />Handing off…</Button>
-            : canComplete(window) && <Complete key={`complete:${window.id}`} window={window} />}
+            : canComplete(window) && <Complete key={`complete:${window.id}`} window={window} compact={!!machine && !wide} />}
           {delegates && (
             <Button ref={panelButton} variant="ghost-muted" size="icon-sm" aria-label={panelLabel(parent)} title={agentsWork ? `${panelLabel(parent)}: agents are working` : panelLabel(parent)} aria-pressed={panel !== undefined}
               className="aria-pressed:bg-accent aria-pressed:text-foreground" onClick={() => setPanel(panel ? undefined : {})}>
@@ -185,26 +189,26 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
                 {!own ? <>One chat that remembers everything. <button type="button" onClick={onImport} className="rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Import your history</button> from Claude Code, Codex, Pi or ChatGPT.</> : window.completed ? 'The main chat has this conversation. Your next message starts a new one.' : 'Its own conversation, with this profile\'s memory. Complete hands it to the main chat.'}
               </p>
             </div>
-          ) : <Timeline ref={timeline} items={items} live={live} running={window.status === 'running'} starting={window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={own ? undefined : windows} handing={handing} onWindow={openWindow} footer={queue} />}
+          ) : <Timeline ref={timeline} items={items} live={live} running={!window.offline && window.status === 'running'} starting={!window.offline && window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={own ? undefined : windows} handing={handing} onWindow={openWindow} footer={queue} />}
           {!panel && agentsWork && agents && (
             // The line goes when the panel opens: the focus goes first to the panel's button, where closing the panel brings it back.
             <AtWork agents={agents} under={parent} onOpen={() => { panelButton.current?.focus(); setPanel({}); }} />
           )}
-          {importing && !own ? <ImportLine status={importing} onShow={onImport} /> : window.outside ? <Outside window={window} outside={window.outside} models={state.models[window.id]} /> : <Composer key={state.edits[window.id]?.id} ref={composer} state={state} window={window} live={live} chat={items} onSend={toChat} />}
+          {importing && !own ? <ImportLine status={importing} onShow={onImport} /> : window.outside ? <Outside window={window} outside={window.outside} models={state.models[window.id]} /> : <Composer key={state.edits[window.id]?.id} ref={composer} resumeSlot={resumeSlot} state={state} window={window} live={live} chat={items} onMachines={onMachines} onSend={toChat} />}
           {fresh && !memory && <div className="flex-[1.6]" />}
         </KnownSkills>
       </main>
       {panel && delegates && <Panel key={shown} state={state} profile={profile} under={parent} shown={panel} pulse={pulse} turn={turn} outside={outside} chat={agentChat} onShow={setPanel} />}
-    </div></Conversations></InWindow>
+    </div></Conversations></FilesOffline></InWindow>
   );
 }
 export function App() {
   // The page in the chat's place, if one is: the settings, or what the profile in front used.
-  const state = useApp(), [page, setPage] = useState<Page>(), settings = page === 'settings', needs = missing(state);
+  const state = useApp(), [page, setPage] = useState<Page | 'machines'>(), settings = page === 'settings' || page === 'machines', needs = missing(state);
   // The New Profile dialog, and the sources its second step picked for the Import page.
   const [naming, setNaming] = useState<{ made?: string }>(), name = () => setNaming({}), [from, setFrom] = useState<Source[]>([]);
   const toImport = (sources: Source[] = []) => { setFrom(sources); setPage('import'); };
-  const toSettings = () => setPage(page => page === 'settings' ? undefined : 'settings'), chat = useRef<InProfile>(null);
+  const toSettings = () => setPage(settings ? undefined : 'settings'), chat = useRef<InProfile>(null);
   // The first profile, made on the first page or in the settings: the chat takes their place, and is asked what history it
   // brings once the setup has what a chat needs (before, nothing could be imported).
   const first = (made: string) => { if (needs) return; setPage(undefined); setNaming({ made }); };
@@ -249,11 +253,11 @@ export function App() {
           {needs}.<button type="button" onClick={() => setPage('settings')} className="rounded-sm font-medium underline underline-offset-2">Set up</button>
         </p>
       )}
-      {settings ? <Settings state={state} onClose={() => setPage(undefined)} onMade={first} />
+      {settings ? <Settings state={state} initial={page === 'machines' ? 'machines' : undefined} onClose={() => setPage(undefined)} onMade={first} />
         : page === 'import' && state.profile ? <ImportPage key={state.profile} state={state} profile={state.profile} from={from} onClose={() => setPage(undefined)} onChat={() => setPage(undefined)}
           onMemory={() => { flushSync(() => setPage(undefined)); chat.current?.memory(); }} />
         : page && state.profile ? <UsagePage key={state.profile} state={state} profile={state.profile} onClose={() => setPage(undefined)} />
-        : state.profile ? <Profile ref={chat} key={state.profile} state={state} profile={state.profile} onSettings={() => setPage('settings')} onUsage={() => setPage('usage')} onNewProfile={name} onImport={() => toImport()} />
+        : state.profile ? <Profile ref={chat} key={state.profile} state={state} profile={state.profile} onSettings={() => setPage('settings')} onMachines={() => setPage('machines')} onUsage={() => setPage('usage')} onNewProfile={name} onImport={() => toImport()} />
         : state.connection === 'connecting' ? <p className="m-auto text-muted-foreground text-sm">Connecting…</p>
         : <Welcome state={state} onMade={first} />}
     </div>

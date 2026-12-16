@@ -1,13 +1,31 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { connect } from '../src/client.ts';
 import { Machines, workspaceKey } from '../src/server/remote/machines.ts';
+import { Mux } from '../src/server/remote/mux.ts';
+import { readReply } from '../src/server/remote/reply.ts';
 import { startServer } from '../src/server/server.ts';
 import { createProfile, temporaryHome, writeRun } from './support.ts';
 
 const pi = { command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] };
+
+test('an agent read rejects a lost channel but keeps the entire reply if EOF arrived first', { timeout: 2000 }, async () => {
+  const input = new PassThrough(), mux = new Mux(input, new PassThrough(), () => assert.fail(), assert.fail);
+  let holds = 0;
+  const link = { open: mux.open.bind(mux), hold() { holds++; return () => { holds--; }; } };
+  const read = () => readReply(link, { kind: 'agent', id: 'abcd1234', key: 'lab', after: 0 });
+  const complete = read(), partial = read();
+  const chunk = Buffer.alloc(48 * 1024, 65);
+  for (const ch of [1, 1, 2]) input.write(JSON.stringify({ type: 'data', ch, bytes: chunk.toString('base64') }) + '\n');
+  input.write(JSON.stringify({ type: 'close', ch: 1 }) + '\n');
+  mux.close();
+  await assert.rejects(partial, { code: 'ERR_STREAM_PREMATURE_CLOSE' });
+  assert.deepEqual(await complete, Buffer.concat([chunk, chunk]));
+  assert.equal(holds, 0);
+});
 
 test('the agent panel reads live pages and tool images on their machine, then the downloaded finish offline', { timeout: 30_000 }, async t => {
   const home = temporaryHome(), app = join(home, 'app'), account = temporaryHome(), profile = 'work', dir = createProfile(home, profile);

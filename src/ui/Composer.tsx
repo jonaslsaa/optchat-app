@@ -1,7 +1,8 @@
-import { CircleAlertIcon, CornerUpRightIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, PlayIcon, QuoteIcon, XIcon } from 'lucide-react';
+import { CircleAlertIcon, CornerUpRightIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, PlayIcon, QuoteIcon, WifiOffIcon, XIcon } from 'lucide-react';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type MouseEvent, type Ref } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import type { PiRecord, WindowState } from '../protocol.ts';
+import { command } from '../window.ts';
 import { anchorOf, CiteCommentPopover, useMarks, type CiteAnchor } from './Cite.tsx';
 import { called, cited, citing, commented, joined, paired, skillNames, type Cite } from './cite.ts';
 import { useCommands, useMentions, useSkills } from './Commands.tsx';
@@ -10,7 +11,7 @@ import { dropped, runType } from './drop.ts';
 import { address, image, KINDS, type Image } from './images.ts';
 import { escapes, label, matches, useHeld, useShortcuts } from './keys.ts';
 import { Model } from './Model.tsx';
-import { app, type State } from './store.ts';
+import { app, machineName, type State } from './store.ts';
 import { failure, news, recalled, type Item, type Live, type Notice } from './transcript.ts';
 import { Button, cn, Kbd, Spinner } from './ui.tsx';
 import { Picture } from './Picture.tsx';
@@ -77,8 +78,8 @@ const ARMED_MS = 3000;
 const CHIP_ACTION = 'shrink-0 rounded-[5px] p-[3px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70 dark:hover:bg-white/9';
 /** The round button that sends what is typed: to an agent in a run (`steer`) it is a message on its way in, and with ⌘ or Ctrl
  * down (`queue`) one that waits for the run to end. With nothing typed it can resume a paused queue instead. */
-export function SendButton({ steer, queue = false, resume = false, ...props }: { steer: boolean; queue?: boolean; resume?: boolean; disabled: boolean; onClick: (event: MouseEvent) => void }) {
-  const [name, keys] = resume ? ['Resume queue', 'Resume queued messages'] : queue ? ['Queue the message for after this run', `Queue (${label('mod+enter')})`] : steer ? ['Steer the agent', `Steer (${label('enter')})`] : ['Send', `Send (${label('enter')})`];
+export function SendButton({ steer, queue = false, resume = false, ...props }: { steer: boolean; queue?: boolean | 'offline'; resume?: boolean; disabled: boolean; onClick: (event: MouseEvent) => void }) {
+  const [name, keys] = resume ? ['Resume queue', 'Resume queued messages'] : queue === 'offline' ? ['Queue until reconnect', `Queue (${label('enter')})`] : queue ? ['Queue the message for after this run', `Queue (${label('mod+enter')})`] : steer ? ['Steer the agent', `Steer (${label('enter')})`] : ['Send', `Send (${label('enter')})`];
   return (
     <button type="button" aria-label={name} title={keys} {...props}
       className="relative isolate flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-message-action text-message-action-foreground shadow-xs transition-all duration-150 enabled:inset-shadow-control-highlight hover:scale-105 hover:bg-message-action-hover active:shadow-none disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none">
@@ -94,7 +95,7 @@ export function SendButton({ steer, queue = false, resume = false, ...props }: {
  * (MIT, see THIRD_PARTY_NOTICES.md), over a box of plain text where the skills and files a message names are chips (`Prompt`).
  * What the message cites (`ref.cite` adds to it) stands over the box as chips, as its images do, and is sent in front of what
  * is typed (`citing`). */
-export function Composer({ state, window, live, chat, onSend, ref }: { state: State; window: WindowState; live: Live; chat: readonly Item[]; onSend?: () => void; ref?: Ref<{ cite: (cite: Cite, anchor?: CiteAnchor) => void; closeComment: () => void }> }) {
+export function Composer({ state, window, live, chat, resumeSlot, onMachines, onSend, ref }: { resumeSlot: HTMLSpanElement | null; state: State; window: WindowState; live: Live; chat: readonly Item[]; onMachines: () => void; onSend?: () => void; ref?: Ref<{ cite: (cite: Cite, anchor?: CiteAnchor) => void; closeComment: () => void }> }) {
   // The message as it would be sent: what is typed, under what it cites. The box holds the one, and the chips are the other.
   const edit = state.edits[window.id];
   const [draft, setDraft] = useState(() => edit?.text ?? app.draft(window.id)), [sending, setSending] = useState(false), { cites, text } = useMemo(() => cited(draft), [draft]);
@@ -122,7 +123,8 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   const attach = (images: Image[]) => edit ? app.changeEdit(window.id, edit.id, { images }) : app.attach(window.id, images);
   const images = attached(), [refused, setRefused] = useState<string>(), [reading, setReading] = useState(0);
   const area = useRef<PromptBox>(null), chips = useRef<HTMLUListElement>(null), picker = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null), [caret, setCaret] = useState(0);
-  const running = window.status === 'running', queued = live.queued.steering.length + live.queued.followUp.length + (window.queue?.items.length ?? 0);
+  const offline = window.offline, machine = window.machine && machineName(state, window.machine);
+  const running = !offline && window.status === 'running', queued = live.queued.steering.length + live.queued.followUp.length + (window.queue?.items.length ?? 0);
   // ⌘ or Ctrl down: the button, as ⌘↵, queues the message for after the run or behind a paused queue.
   const queueing = useHeld(event => event.metaKey || event.ctrlKey) && (running || !!window.queue);
   // It is kept as it is typed (`app.draft`): while you look at another window, and when the page is opened again.
@@ -136,7 +138,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
    * as `@path` (in the desktop app, which knows their paths); one that can be neither says why, and the rest still go. Nothing
    * is sent while an image is being read, so a message never leaves without the image that was given first. */
   const add = async (files: Iterable<File>) => {
-    const { taken, refused, paths } = dropped(files, attached(), window.cwd, globalThis.optchat?.pathOf);
+    const { taken, refused, paths } = dropped(files, attached(), window, globalThis.optchat?.pathOf);
     if (paths.length) area.current?.insert(paths.map(path => ({ kind: 'file', path })));
     setRefused(refused.join(' ') || undefined);
     if (!taken.length) return;
@@ -146,15 +148,15 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   };
   useEffect(() => area.current?.place(Infinity), [window.id]);
   // An `@` where the caret is lists files, and the list of commands is then shut.
-  const mentions = useMentions(window, text, caret, area, root);
+  const mentions = useMentions(window, offline ? '' : text, caret, area, root);
   // A message that cites begins with what it cites, which is no command to Pi: a `/` is then a letter, and lists nothing.
-  const commands = useCommands(state, window, cites.length || mentions.active ? '' : text, area, root);
+  const commands = useCommands(state, window, offline || cites.length || mentions.active ? '' : text, area, root);
   // A `/` further on, or in a message that cites, lists the skills, which can be named anywhere in it.
-  const skills = useSkills(state, window, text, caret, commands, mentions.active, area, root);
+  const skills = useSkills(state, window, text, caret, commands, !!offline || mentions.active, area, root);
   // The skills the window's Pi lists, which are chips where the message names them.
   // A message that names a skill (a draft after a reload, one brought back) asks for them, for its chips.
   const known = state.commands[window.id], named = useMemo(() => skillsOf(known ?? []).map(skill => skill.name), [known]), naming = skillNames(text).length > 0;
-  useEffect(() => { if (naming && !known) void app.readCommands(window.id); }, [naming, !!known, window.id]);
+  useEffect(() => { if (!offline && naming && !known) void app.readCommands(window.id); }, [offline, naming, !!known, window.id]);
   // What was cited in the chat or in the memory view is one more chip, and opens its comment popover. Words selected are right
   // where the Cite button was, marked, so the popover opens there, under them. A thing cited whole by its button (a message, a
   // line of the memory) has nothing marked to point at, and that button is small and far from the box: its popover opens over
@@ -175,12 +177,17 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
     },
   }));
   const empty = !text.trim() && !images.length && !cites.length;
-  const resume = empty && !!window.queue?.paused && (window.status === 'idle' || window.status === 'stopped');
-  const placeholder = edit ? 'Edit queued message' : running ? 'Steer the agent, or queue a message for later' : window.role === 'main' ? 'Message the main chat' : window.completed ? 'A message starts a new connected window' : 'Message this window';
+  const unbound = offline && !edit && (!window.agent || window.completing || window.completed);
+  const blocked = unbound || offline && !cites.length && command(text.trim());
+  // With a draft, Send keeps its place and Resume moves to the pause notice in the chat.
+  const paused = !offline && window.queue?.paused && (window.status === 'idle' || window.status === 'stopped');
+  const resume = () => void app.queueAction({ window: window.id, action: 'resume' });
+  const resumeDisabled = !!(window.queue?.editing || window.queue?.sending || reading || sending);
+  const placeholder = edit ? 'Edit queued message' : unbound ? 'Draft a message for when you’re back online' : offline ? `Queue a message for ${machine}` : running ? 'Steer the agent, or queue a message for later' : window.role === 'main' ? 'Message the main chat' : window.completed ? 'A message starts a new connected window' : 'Message this window';
 
   const send = async (later: boolean, override?: string) => {
     const message = override ?? citing(cites, text.trim()).trim();
-    if ((!override && empty) || sending || reading) return;
+    if (blocked || (!override && empty) || sending || reading) return;
     if (edit) {
       setSending(true);
       await app.finishEdit(window.id, edit.id, { text: message, images });
@@ -243,8 +250,13 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   return (
     <div data-keys="chat" className="shrink-0 px-3 pb-3 sm:px-12 sm:pb-4">
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2">
-        {live.dialogs.map(dialog => <Dialog key={String(dialog.id)} window={window.id} dialog={dialog} />)}
-        {window.error && window.status === 'stopped' && <Failure error={window.error} />}
+        {paused && !empty && !edit && resumeSlot && createPortal(
+          <Button size="xs" variant="outline" className="ms-2 align-middle" aria-label="Resume queue" disabled={resumeDisabled} onClick={resume}>Resume</Button>, resumeSlot,
+        )}
+        {!offline && live.dialogs.map(dialog => <Dialog key={String(dialog.id)} window={window.id} dialog={dialog} />)}
+        {window.error && (machine ? <p role="alert" className="rounded-lg bg-error-surface px-3 py-2 text-error-foreground text-sm [overflow-wrap:anywhere]">
+          {window.error} <button type="button" className="font-medium underline underline-offset-2" onClick={onMachines}>Check {machine} in Machines</button>
+        </p> : window.status === 'stopped' && <Failure error={window.error} />)}
         {/* However much Pi says, the box you type in stays on the page: past a few lines they scroll. */}
         {live.notices.length > 0 && <div className="flex max-h-40 flex-col gap-2 overflow-y-auto">{live.notices.map(notice => <Said key={notice.text} notice={notice} onDismiss={() => quiet(notice.text)} />)}</div>}
         <div onDragOver={event => {
@@ -319,7 +331,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
                 // Backspace in an empty box takes the last citation off, as it would the letter before the caret.
                 if (event.key === 'Backspace' && !text && cites.length) { event.preventDefault(); unmark(cites.length - 1); keep(citing(cites.slice(0, -1), '')); return; }
                 // ⌥↑ takes the messages still waiting back into the box, to be edited and sent again; the run goes on.
-                if (queued && !window.queue?.editing && !edit && matches(event, 'alt+arrowup') && !event.isComposing) { event.preventDefault(); void takeBack('dequeue'); return; }
+                if (!offline && queued && !window.queue?.editing && !edit && matches(event, 'alt+arrowup') && !event.isComposing) { event.preventDefault(); void takeBack('dequeue'); return; }
                 if (event.shiftKey || event.altKey || event.isComposing) return;
                 if (event.key === 'Enter') { event.preventDefault(); void send(event.metaKey || event.ctrlKey); return; }
                 if (edit) return;
@@ -332,7 +344,11 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
           </div>
           <div className="flex min-w-0 items-center gap-2 px-2 pb-2">
             <p className="min-w-0 flex-1 truncate ps-2 text-muted-foreground text-xs">
-              {edit ? <><PencilIcon className="me-1 inline size-3" />Editing queued message</>
+              {blocked && !unbound ? 'Commands need a connection.'
+                : edit ? <><PencilIcon className="me-1 inline size-3" />Editing queued message</>
+                : offline ? <button type="button" title="Check connection in Machines" onClick={onMachines} className="inline-flex max-w-full cursor-pointer items-center gap-1.5 align-middle text-foreground hover:underline">
+                  <WifiOffIcon className="size-3.5 shrink-0 text-warning-foreground" /><span className="truncate">{machine} is offline</span><span className="text-muted-foreground max-sm:hidden">· Machines…</span>
+                </button>
                 : window.status === 'starting' ? <span className="inline-flex items-center gap-1.5"><Spinner />Starting Pi…</span>
                 : running && armed ? <span role="status" className="text-destructive-foreground"><Kbd className="text-destructive-foreground">Esc</Kbd> again to stop</span>
                 : running ? <><Kbd>{label('enter')}</Kbd> steer · <Kbd>{label('mod+enter')}</Kbd> queue · <Kbd>Esc</Kbd><Kbd className="ms-0.5">Esc</Kbd> stop</>
@@ -344,15 +360,15 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
             {!edit && <Model state={state} window={window} />}
             {edit ? <>
               <Button variant="ghost-muted" title="Cancel (Esc)" disabled={sending} onClick={cancelEdit}>Cancel</Button>
-              <Button title={`Save (${label('enter')})`} disabled={empty || sending || reading > 0} onClick={() => void send(false)}>Save</Button>
-            </> : resume ? (
-              <SendButton steer={false} resume disabled={!!(window.queue?.editing || window.queue?.sending || reading || sending)} onClick={() => void app.queueAction({ window: window.id, action: 'resume' })} />
+              <Button title={`Save (${label('enter')})`} disabled={blocked || empty || sending || reading > 0} onClick={() => void send(false)}>Save</Button>
+            </> : paused && empty ? (
+              <SendButton steer={false} resume disabled={resumeDisabled} onClick={resume} />
             ) : running && empty ? (
               <button type="button" aria-label="Stop the agent" title="Stop (Esc Esc)" onClick={() => void stop()} className={cn('flex size-8 shrink-0 items-center justify-center rounded-full bg-destructive/90 text-white shadow-destructive/24 shadow-xs inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:shadow-none', armed && 'outline-2 outline-destructive/45 outline-offset-2')}>
                 <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5" /></svg>
               </button>
             ) : (
-              <SendButton steer={running} queue={queueing} disabled={empty || sending || reading > 0} onClick={event => void send(event.metaKey || event.ctrlKey)} />
+              <SendButton steer={running} queue={offline ? 'offline' : queueing} disabled={blocked || empty || sending || reading > 0} onClick={event => void send(event.metaKey || event.ctrlKey)} />
             )}
           </div>
         </div>

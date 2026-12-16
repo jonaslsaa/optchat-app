@@ -88,7 +88,7 @@ export type Mention = Static<typeof Mention>;
 export const WindowState = Type.Object({
   id: Type.String(), profile: Type.String(), role: Type.Enum(['main', 'connected']), cwd: Type.String(), machine: Type.Optional(Type.String()),
   status: Type.Enum(['stopped', 'starting', 'idle', 'running', 'closed']), seq: id,
-  completionQueued: Type.Optional(Type.Boolean()), completed: Type.Optional(Type.Boolean()), completing: Type.Optional(Type.Boolean()), since: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
+  closeFailed: Type.Optional(Type.Boolean()), offline: Type.Optional(Type.Boolean()), completionQueued: Type.Optional(Type.Boolean()), completed: Type.Optional(Type.Boolean()), completing: Type.Optional(Type.Boolean()), since: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
   outside: Type.Optional(Type.Union([Type.Object({ pid: Type.Integer(), host: Type.String(), cwd: Type.String() }), Type.Literal('unknown')])),
   /** Editable follow-ups, not Pi's native steering queue. Only an editor needs the actual image bytes. */
   queue: Type.Optional(Type.Object({
@@ -126,14 +126,16 @@ const Shown = Type.String({ minLength: 1, maxLength: PROFILE_NAME });
 export const Settings = Type.Object({ cwd: Type.Optional(Type.String()), theme: Theme, palette: Type.Optional(Palette), art: Type.Boolean(), awake: Type.Boolean(), editor: Type.Optional(Type.String()), reports: Reports, names: Type.Optional(Type.Record(Type.String(), Shown)) });
 export type Settings = Static<typeof Settings>;
 
-/** A stable name in spawn and in remote run records, distinct from the SSH alias and optional display name. */
-const MachineId = Type.String({ pattern: /^(?!main$|[0-9]+$)[a-z0-9][a-z0-9._-]*$/.source, maxLength: 64 });
-const RemotePath = Type.String({ minLength: 1, pattern: /^[^\x00-\x1f\x7f]+$/.source });
+/** What a machine's fields must be, which the settings page checks too, to say in words what is wrong before it asks. `id`: a
+ * stable name in spawn and in remote run records, distinct from the SSH alias and optional display name. */
+export const MACHINE_FIELDS = { id: /^(?!main$|[0-9]+$)[a-z0-9][a-z0-9._-]*$/, host: /^(?!-)[a-zA-Z0-9._:%-]+$/, user: /^(?!-)[a-zA-Z0-9._-]+$/, path: /^[^\x00-\x1f\x7f]+$/ };
+const MachineId = Type.String({ pattern: MACHINE_FIELDS.id.source, maxLength: 64 });
+const RemotePath = Type.String({ minLength: 1, pattern: MACHINE_FIELDS.path.source });
 const OptIns = Type.Array(Type.String({ minLength: 1, maxLength: PROFILE_NAME }), { uniqueItems: true });
 const destination = {
   id: MachineId, name: Type.Optional(Type.String({ minLength: 1, maxLength: NAME })),
-  host: Type.String({ pattern: /^(?!-)[a-zA-Z0-9._:%-]+$/.source }),
-  user: Type.Optional(Type.String({ pattern: /^(?!-)[a-zA-Z0-9._-]+$/.source })),
+  host: Type.String({ pattern: MACHINE_FIELDS.host.source }),
+  user: Type.Optional(Type.String({ pattern: MACHINE_FIELDS.user.source })),
   port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
   cwd: Type.Optional(RemotePath), node: Type.Optional(RemotePath), pi: Type.Optional(RemotePath),
 };
@@ -143,6 +145,17 @@ export type Machine = Static<typeof Machine>;
 const MachineProfile = Type.Object({ id: MachineId, profile: Type.String() });
 const MachineMemory = Type.Object({ state: Type.Enum(['idle', 'syncing', 'complete', 'offline', 'failed', 'deleted']), error: Type.Optional(Type.String()) });
 const Machines = Type.Object({ machines: Type.Array(Machine) });
+const Connections = Type.Record(Type.String(), Type.Enum(['disconnected', 'connecting', 'online', 'offline']));
+/** The providers the app starts a sign-in for, by Pi's name for them: the ones Pi signs in to with an account, in the browser.
+ * A sign-in is only ever started for one of these. */
+const Account = Type.Enum(['anthropic', 'openai-codex', 'github-copilot']);
+/** A setup check is a snapshot, not a connection indicator. Only an explicit install may echo the plan. */
+const MachineCheck = Type.Object({
+  status: Type.Enum(['ready', 'install', 'login', 'error']), message: Type.String(), plan: Type.Optional(Type.String()),
+  command: Type.Optional(Type.String()), terminal: Type.Optional(Type.Boolean()), signIns: Type.Optional(Type.Record(Account, Type.String())),
+  node: Type.Optional(Type.String()), pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()),
+});
+export type MachineCheck = Static<typeof MachineCheck>;
 
 /** One thing the app needs before it can run a chat. `ok`: there and new enough. `missing`: not there. `old`: there, and too
  * old. `unknown`: could not be told (Pi itself is missing, or did not answer). `message` says what is wrong and what to do in
@@ -157,9 +170,6 @@ const Need = Type.Object({
 });
 /** What the app can install. */
 const Installed = Type.Enum(['pi', 'optchat']);
-/** The providers the app starts a sign-in for, by Pi's name for them: the ones Pi signs in to with an account, in the browser.
- * A sign-in is only ever started for one of these. */
-const Account = Type.Enum(['anthropic', 'openai-codex', 'github-copilot']);
 /** What the app needs, and whether it is there: Pi (`shell`: for the Pi the app installed
  * into its own folder, the line that puts it on your PATH), pi-optchat in that Pi, and a model provider that is logged in
  * (`providers`: those that are; `terminal`: the app can open a terminal here for Pi's sign-in, `signIn`). `job` is an install in progress or its result (a failure goes away once the requested version is installed). `line` is the latest line it
@@ -264,6 +274,7 @@ export const PIECE = 8 << 20;
 const Image = Type.Object({ type: Type.Literal('image'), data: Type.String(), mimeType: Type.String() });
 export const FollowUp = Type.Object({ text: Type.String(), images: Type.Optional(Type.Array(Image)) });
 export type FollowUp = Static<typeof FollowUp>;
+const chatFile = { window: Type.String(), run: Type.Optional(Type.String()), path: Type.String({ maxLength: 1024 }) };
 const queued = Type.Object({ window: Type.String(), id: Type.String() });
 const target = Type.Object({ window: Type.String() });
 /** A run's messages that wait for the agent: those that steer it, and those for after it. */
@@ -360,10 +371,13 @@ export const methods = {
   github: method(Type.Object({ profile: Type.String(), limit: Type.Optional(Type.Integer({ minimum: 0 })), fresh: Type.Optional(Type.Boolean()) }),
     Type.Object({ items: Type.Array(GitHubItem), more: id, pending: id, gh: Type.Enum(['ok', 'missing', 'signed_out', 'failed']), message: Type.Optional(Type.String()) })),
 
-  /** Whether `path` is a file under the folder the window runs in: a path its chat named, which is a link only when it is. */
-  isFile: method(Type.Object({ window: Type.String(), path: Type.String({ maxLength: 1024 }) }), Type.Object({ file: Type.Boolean() })),
+  /** Browse directories on an enabled machine, starting in its configured folder. Children are base names. */
+  remoteFolders: method(Type.Object({ profile: Type.String(), machine: MachineId, cwd: Type.Optional(RemotePath) }),
+    Type.Object({ cwd: Type.String(), parent: Type.Optional(Type.String()), folders: Type.Array(Type.String()) })),
+  /** Only a local file under the window’s folder can open in the editor. `run` identifies an agent or report shown there. */
+  isFile: method(Type.Object(chatFile), Type.Object({ file: Type.Boolean() })),
   /** Opens that file in your editor, at `line`. Refused for anything else. */
-  openFile: method(Type.Object({ window: Type.String(), path: Type.String({ maxLength: 1024 }), line: Type.Optional(Type.Integer({ minimum: 1 })) }), none),
+  openFile: method(Type.Object({ ...chatFile, line: Type.Optional(Type.Integer({ minimum: 1 })) }), none),
   /** The files and folders under the folder the window runs in that a message's `@` can name: the 20 that match `query`
    * best, which is what is typed after the `@`. A `query` with a `/` lists the folder before its last `/`. Refused for one that
    * leaves the window's folder: absolute, from `~`, or with a `..`. */
@@ -373,7 +387,7 @@ export const methods = {
   /** A profile's main window (the same one each time), or a new connected window, which runs in `cwd` or else the folder in
    * the settings. No Pi starts until its first prompt; a connected window's first prompt starts the main window's Pi too if the
    * profile has no owner yet. Opening the main window also looks again at who holds the profile (`outside`). */
-  open: method(Type.Object({ profile: Type.String(), role: Type.Optional(Type.Enum(['main', 'connected'])), cwd: Type.Optional(Type.String()) }), Type.Object({ window: WindowState })),
+  open: method(Type.Object({ profile: Type.String(), role: Type.Optional(Type.Enum(['main', 'connected'])), machine: Type.Optional(MachineId), cwd: Type.Optional(Type.String()) }), Type.Object({ window: WindowState })),
   /** Sends your message, starting the window's Pi first if it has none. In a run it is queued: `steer` (the default) reaches the
    * agent after its current tool calls, `followUp` once it has stopped. `disposition` is: `started`, `queued`, or `handled`
    * (a command took it and no run started). */
@@ -397,7 +411,7 @@ export const methods = {
   complete: method(Type.Object({ ...target.properties, action: Type.Optional(Type.Enum(['force', 'cancel'])) }), none),
   /** Stops the window's Pi, letting it shut down cleanly. A main window stays in the list and starts again on its next prompt;
    * a connected window leaves it. */
-  close: method(target, none),
+  close: method(Type.Object({ ...target.properties, forget: Type.Optional(Type.Literal(true)) }), none),
   /** Names a connected window, trimmed; an empty name gives it back its automatic one. The name lives in the server as long as
    * the window does, and is only sent to Pi on explicit regeneration. The main chat has no name to give. */
   rename: method(Type.Object({ window: Type.String(), name: Type.String({ maxLength: NAME }) }), none),
@@ -467,10 +481,13 @@ export const methods = {
   importStatus: method(Type.Object({ profile: Type.String() }), Status),
 
   /** Machines set up for this home, including ones no profile uses yet. */
-  machines: method(none, Machines),
+  machines: method(none, Type.Object({ ...Machines.properties, connections: Connections })),
   /** Last observed sync state; reading it never wakes SSH. Delete removes just the offline copy until next use. */
   machineMemory: method(MachineProfile, MachineMemory),
   deleteMachineMemory: method(MachineProfile, MachineMemory),
+  checkMachine: method(Type.Object({ id: MachineId }), MachineCheck),
+  installMachine: method(Type.Object({ id: MachineId, plan: Type.String({ minLength: 1 }) }), MachineCheck),
+  signInMachine: method(Type.Object({ id: MachineId, provider: Type.Optional(Account) }), none),
   addMachine: method(Machine, Machines),
   /** Replace the destination by id. Omitting profiles keeps them only if host, user and port are unchanged. */
   updateMachine: method(Type.Object({ ...destination, profiles: Type.Optional(OptIns) }, { additionalProperties: false }), Machines),
@@ -526,6 +543,7 @@ export const Push = Type.Union([
   Type.Object({ push: Type.Literal('record'), window: Type.String(), seq: id, record: PiRecord }),
   Type.Object({ push: Type.Literal('settings'), settings: Settings }),
   Type.Object({ push: Type.Literal('machines'), ...Machines.properties }),
+  Type.Object({ push: Type.Literal('connections'), connections: Connections }),
   Type.Object({ push: Type.Literal('setup'), setup: Setup }),
   Type.Object({ push: Type.Literal('update'), update: Updating }),
 ]);

@@ -19,10 +19,11 @@ export class Machines {
   private readonly file: string;
   private readonly home: string;
   private readonly changed: (machines: Machine[]) => void;
-  constructor(app: string, home: string, changed: (machines: Machine[]) => void) {
+  private readonly check?: (machines: Machine[]) => void;
+  constructor(app: string, home: string, changed: (machines: Machine[]) => void, check?: (machines: Machine[]) => void) {
     this.file = join(app, 'machines.json');
     this.home = resolve(home);
-    this.changed = changed;
+    this.changed = changed; this.check = check;
   }
 
   /** Read on demand, never losing the old workspace identity by overwriting a bad file. */
@@ -40,6 +41,8 @@ export class Machines {
     writeFileSync(written, `${JSON.stringify(homes, null, 2)}\n`, { mode: 0o600 });
     renameSync(written, this.file);
   }
+  // The home ID survives removal of the last machine. An empty list alone cannot prove all past runs were local.
+  get localOnly() { return !this.read()[this.home]; }
   get homeId() {
     const homes = this.read();
     if (!homes[this.home]) {
@@ -54,6 +57,7 @@ export class Machines {
     const homes = this.read();
     const { machines } = homes[this.home] ??= newHome();
     change(machines);
+    this.check?.(machines);
     this.save(homes);
     this.changed(machines);
     return { machines };

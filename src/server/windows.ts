@@ -1,17 +1,22 @@
+import { randomUUID } from 'node:crypto';
+import type { Remote } from './remote/remote.ts';
+import { remoteHost } from './remote/window-host.ts';
+import { savedWindows, saveWindow } from './remote/window-files.ts';
 import { loadConfig, profileOwner, type WindowTitleOptions } from 'pi-optchat/files';
 import type { Static, TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type FollowUp, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
-import { busy, canComplete, command } from '../window.ts';
+import { busy, canComplete, command, dialogTimeout } from '../window.ts';
 import { FollowUps, queueDirectory, recovered, remoteWindowId, type SavedQueue } from './follow-ups.ts';
 import { chosen, offered } from './models.ts';
 import { type PiRpc, reason } from './pi.ts';
 import { profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT, older } from './setup.ts';
 import { localHost, type LocalOptions, type Target, type Versions, type WindowHost, type WindowSession } from './window-host.ts';
-import { opens, project, type Projection } from './window-records.ts';
+import { opens, project, restore, type Projection } from './window-records.ts';
 
 export interface WindowsOptions extends LocalOptions {
+  remote?: Remote;
   announce?(profile: string): Promise<void> | undefined;
   app: string;
   push(push: Push): void;
@@ -47,6 +52,8 @@ interface Opened extends Projection {
 function kept(directory: string) { try { return loadConfig(directory).main; } catch { return undefined; } }
 const same = (a?: ModelChoice, b?: ModelChoice) => a?.provider === b?.provider && a?.model === b?.model && a?.thinking === b?.thinking;
 const mainId = (profile: string) => `${profile}/main`;
+const cancelledComplete = 'Queued Complete was cancelled while disconnected. Check the conversation before trying again.';
+const offline = () => new Error('This window is offline. Wait for it to reconnect.');
 const isMain = ({ state }: Opened) => state.role === 'main';
 /** Pi's answer to `command`, as the protocol promises it. */
 function answered<S extends TSchema>(command: string, schema: S, data: unknown): Static<S> {
@@ -85,6 +92,27 @@ export class Windows {
     return opened;
   }
 
+  /** Run after machine configuration, before the first client. A never-used window still needs no SSH. */
+  restoreRemote() {
+    const { remote, home, grace } = this.options;
+    if (!remote) return;
+    const queues = new Map(Array.from(recovered(this.directory, home, 'remote'), item => [item.window, item]));
+    for (const state of savedWindows(this.directory)) {
+      if (this.windows.has(state.id)) continue;
+      try {
+        profileDirectory(home, state.profile);
+        const saved = queues.get(state.id), attach = state.status !== 'stopped' || !!state.offline || !!saved;
+        const host = remoteHost(remote, state.profile, state.machine!, state.id.split('/')[1], grace, state.cwd, attach || !!state.agent);
+        state.status = 'stopped';
+        const opened = this.remember(state, host, saved);
+        if (attach) {
+          state.offline = true;
+          opened.followUps.pauseForReconnect();
+          void this.started(opened).catch(() => { /* The window shows the error. */ });
+        } else opened.pick = state.model;
+      } catch (error) { console.warn(`Cannot restore ${state.id}: ${reason(error)}`); }
+    }
+  }
   list(): Result<'windows'> { return { windows: [...this.windows.values()].map(w => w.state) }; }
   /** A prompt waiting for Pi discovery is already work, even though the window stays stopped until Pi is spawned.
    * Only a main Pi we actually started can have agents and an import of ours. */
@@ -97,7 +125,12 @@ export class Windows {
     }
     return { active, owners };
   }
-  async open({ profile, role = 'main', cwd }: Params<'open'>, target?: Target): Promise<Result<'open'>> {
+  async open({ profile, role = 'main', cwd, machine }: Params<'open'>, target?: Target): Promise<Result<'open'>> {
+    if (machine !== undefined) {
+      if (role !== 'connected' || !this.options.remote) throw new Error('Only connected windows can run remotely.');
+      const key = `w-${randomUUID()}`;
+      target = { key, host: remoteHost(this.options.remote, profile, machine, key, this.options.grace, cwd) };
+    }
     const opened = this.window(profile, role, cwd, target);
     if (isMain(opened)) await this.look(opened);
     return { window: opened.state };
@@ -105,6 +138,18 @@ export class Windows {
   async prompt({ window, text, images, whenBusy = 'steer' }: Params<'prompt'>): Promise<Result<'prompt'>> {
     const opened = this.get(window);
     if (opened.closed) throw new Error('This window was closed.');
+    // An intentionally sleeping connection is not offline. Wake it *before* dispatch: only a message
+    // known not to have crossed the wire can become an automatic follow-up.
+    if (!opened.state.offline && !opened.starting && opened.pi?.wake) {
+      try { await opened.pi.wake(); } catch (error) { if (!opened.state.offline) throw error; }
+      if (opened.closed) throw new Error('This window was closed.');
+    }
+    if (opened.state.offline) {
+      if (command(text) || opened.state.completing || !opened.state.agent || opened.state.completed) throw offline();
+      this.cancelCompletion(opened);
+      opened.followUps.add({ text, images });
+      return { disposition: 'queued' };
+    }
     if (command(text) || opened.state.completing) return this.submit(opened, { text, images }, whenBusy);
     this.cancelCompletion(opened);
     const { followUps } = opened;
@@ -142,7 +187,11 @@ export class Windows {
     }
     // Always with a queueing behaviour, as T3 Code sends it: Pi then starts a run or queues the message, whichever is true by
     // the time it arrives, and a run that began meanwhile (a subagent's report) cannot make it fail.
-    const send = () => pi.request({ type: 'prompt', message: text, ...images?.length && { images }, streamingBehavior: whenBusy });
+    const send = () => {
+      const { profile, machine } = opened.state;
+      if (machine && !command(text)) this.options.remote?.useMemory(profile, machine);
+      return pi.request({ type: 'prompt', message: text, ...images?.length && { images }, streamingBehavior: whenBusy });
+    };
     // pi-optchat's command, typed as a message, is Complete all the same.
     return answered('prompt', methods.prompt.result, await (text.trim() === '/complete' ? this.handingOff(opened, send, { disposition: 'handled' }) : send()));
   }
@@ -159,6 +208,7 @@ export class Windows {
   }
   async queueAction(params: Params<'queueAction'>) {
     const opened = this.get(params.window);
+    if (opened.state.offline && params.action !== 'remove') throw offline();
     if (params.action === 'send') await this.deliver(opened, params.id, 'steer');
     else {
       if (params.action === 'remove') opened.followUps.remove(params.id);
@@ -171,7 +221,7 @@ export class Windows {
    * this one as a native follow-up. Even a run which settles before its RPC answer must wake the next item. */
   private flush(opened: Opened) {
     const { state, followUps } = opened;
-    if (this.closing || opened.closed || opened.stopping || opened.pi?.online === false || opened.submitting || state.completing || state.completed || state.status === 'running') return;
+    if (this.closing || opened.closed || opened.stopping || state.offline || (opened.pi?.online === false && !opened.pi.wake) || opened.submitting || state.completing || state.completed || state.status === 'running') return;
     if (followUps.next) void this.deliver(opened, followUps.next.id, 'followUp').catch(() => { /* The queue shows why it paused. */ });
   }
   private async deliver(opened: Opened, id: string, behavior: 'steer' | 'followUp') {
@@ -184,6 +234,9 @@ export class Windows {
       auto: behavior === 'followUp',
       prepare: async () => {
         pi = await this.readyForPrompt(opened);
+        // An intentionally sleeping host can wake with a different conversation. Check after replay.
+        await pi.wake?.();
+        if (opened.closed || opened.pi !== pi) throw new Error('The window closed before the message could be sent.');
         if (!pi.online) { opened.followUps.pauseForReconnect(); throw new Error('Waiting for reconnect.'); }
         if (opened.state.completing) throw new Error('This conversation is being handed to the main chat. Send your message once it is.');
       },
@@ -194,7 +247,7 @@ export class Windows {
     // clear_queue also clears extension messages. Leave those alone when Pi has no user input to return.
     // A steer can already be in the pipe before its queue_update comes back.
     const inFlight = opened.state.status === 'running' && (opened.submitting || opened.state.queue?.sending);
-    if (!opened.native && !inFlight) return { steering: [], followUp: [] };
+    if (opened.state.offline || !opened.native && !inFlight) return { steering: [], followUp: [] };
     return answered('clear_queue', methods.abort.result, await this.running(opened.state.id).request({ type: 'clear_queue' }));
   }
   async dequeue({ window }: Params<'dequeue'>): Promise<Result<'dequeue'>> {
@@ -219,6 +272,7 @@ export class Windows {
   }
   async complete({ window, action }: Params<'complete'>): Promise<Result<'complete'>> {
     const opened = this.get(window);
+    if (opened.state.offline) throw offline();
     if (action === 'cancel') { this.cancelCompletion(opened); return {}; }
     // Two pages asking to queue are not a force click. A stale force click after cancellation does nothing.
     if (opened.state.completing || (action === 'force' && !opened.state.completionQueued)) return {};
@@ -229,17 +283,22 @@ export class Windows {
       this.changed(opened);
       return {};
     }
+    await opened.pi?.wake?.();
     await this.handingOff(opened, () => this.running(window).request({ type: 'prompt', message: '/complete' }), undefined);
     return {};
   }
-  async close({ window }: Params<'close'>): Promise<Result<'close'>> {
+  async close({ window, forget }: Params<'close'>): Promise<Result<'close'>> {
     const opened = this.get(window);
+    // Never turn a stale confirmation into a stop if the connection came back.
+    if (forget && !(opened.state.machine && (opened.state.offline || opened.state.closeFailed))) throw new Error('Only an offline remote window can be forgotten.');
+    if (!forget && opened.state.offline) throw offline();
     if (!isMain(opened) && opened.followUps.pending) throw new Error('Send or remove the queued messages before closing this window.');
     await (opened.closing ??= (async () => {
       if (!isMain(opened)) opened.closed = true;
       if (opened.starting && !opened.pi) opened.stopping = true;
       try {
-        if (opened.pi || isMain(opened)) await this.end(opened, 'stop');
+        if (forget) await this.end(opened, 'detach');
+        else if (opened.pi || isMain(opened)) await this.end(opened, 'stop');
         else if (opened.host.machine !== undefined) {
           // A local joiner that hasn't started has no Pi. Another host can already have one without us.
           if (!opened.host.stop) throw new Error(`Cannot confirm that ${window} stopped.`);
@@ -247,6 +306,12 @@ export class Windows {
         }
       } catch (error) {
         if (!isMain(opened)) delete opened.closed;
+        // A stopped window has no connection listener. Offer Forget without making the
+        // composer queue messages for a reconnect that isn't coming.
+        if (!opened.pi && opened.state.machine) {
+          opened.state.closeFailed = true;
+          this.changed(opened);
+        }
         throw error;
       }
       if (opened.closed && this.windows.delete(window)) { opened.state.status = 'closed'; this.changed(opened); }
@@ -263,6 +328,7 @@ export class Windows {
   }
   async regenerateTitle({ window }: Params<'regenerateTitle'>, refresh: (profile: string) => Promise<void>): Promise<Result<'regenerateTitle'>> {
     const opened = this.get(window), { state } = opened;
+    if (opened.state.offline) throw offline();
     await this.generate(opened, { mode: 'regenerate', previousTitle: state.name ?? state.title }, refresh);
     return {};
   }
@@ -302,16 +368,19 @@ export class Windows {
     return { data: await this.running(window).request(command) };
   }
   async commands({ window }: Params<'commands'>): Promise<Result<'commands'>> {
+    if (this.get(window).state.offline) throw offline();
     return answered('get_commands', methods.commands.result, await (await this.started(this.get(window))).request({ type: 'get_commands' }));
   }
   async models({ window }: Params<'models'>): Promise<Result<'models'>> {
     const opened = this.get(window);
+    if (opened.state.offline) throw offline();
     await opened.restarting?.catch(() => {});
     const { pi } = opened;
     return pi ? { models: await offered(pi) } : opened.host.catalog();
   }
   async setModel({ window, model }: Params<'setModel'>): Promise<Result<'setModel'>> {
     const opened = this.get(window), { state } = opened;
+    if (state.offline) throw offline();
     // One pick at a time. A model and its level are two commands to Pi, which takes the next command while it still sets a
     // model: two picks at once could leave it on the model of one with the level of the other.
     const picking = (opened.picking ?? Promise.resolve()).catch(() => {}).then(async () => {
@@ -423,11 +492,15 @@ export class Windows {
     return opened;
   }
   private running(id: string) {
-    const { pi } = this.get(id);
+    const { pi, state } = this.get(id);
+    if (state.offline) throw offline();
     if (!pi) throw new Error(`${id} has no Pi running: it starts on its first prompt.`);
     return pi;
   }
-  private changed({ state }: Opened) { this.options.push({ push: 'window', window: { ...state } }); }
+  private changed({ state }: Opened, error?: string) {
+    if (state.machine && this.options.remote) saveWindow(this.directory, state);
+    this.options.push({ push: 'window', window: { ...state }, ...error && { error } });
+  }
   /** The window's Pi, started first if it has none; a start under way is shared. `wanted`: whether the one that asks still
    * wants the Pi, which a start asks before it spawns one: a connected window that was closed no longer wants the main
    * window's. */
@@ -437,7 +510,7 @@ export class Windows {
     return opened.starting ??= this.start(opened).finally(() => { opened.starting = undefined; opened.stopping = false; opened.wanted = undefined; });
   }
   private async start(opened: Opened) {
-    const { state, host } = opened, joins = !isMain(opened);
+    const { state, host } = opened, joins = !isMain(opened), restoring = state.offline;
     // The first Pi on a profile owns it and a connected window is a later one, so the main window's Pi goes first. On a profile
     // a Pi outside the app holds, that one is the owner: a connected window joins it, and the main window does not start.
     // A window closed while its start was finding something out starts nothing: not its own Pi, and not the main window's,
@@ -455,10 +528,35 @@ export class Windows {
     closed();
     const synced = () => {
       if (opened.pi !== pi || !pi.online) return;
-      opened.followUps.onReconnected();
+      if (opened.followUps.onReconnected()) {
+        delete state.offline; delete state.error;
+        this.changed(opened);
+      }
       if (state.status === 'idle') this.flush(opened);
     };
     const pi: WindowSession = prepared.start({
+      offline: () => {
+        if (opened.pi !== pi || state.offline) return;
+        state.offline = true;
+        opened.followUps.pauseForReconnect();
+        this.changed(opened);
+      },
+      completing: active => {
+        if (opened.pi !== pi || !!state.completing === active) return;
+        state.completing = active || undefined; this.changed(opened);
+      },
+      snapshot: view => {
+        if (opened.pi !== pi) return;
+        restore(opened, view);
+        opened.followUps.refresh(view.failed ? 'The last run failed.' : undefined);
+        const cancelled = state.completionQueued && state.status !== 'running';
+        if (cancelled) delete state.completionQueued;
+        for (const [key, record] of opened.ui) {
+          const timeout = dialogTimeout(record.timeout);
+          if (key.startsWith('dialog ') && timeout) setTimeout(() => { if (opened.ui.get(key) === record) opened.ui.delete(key); }, timeout).unref();
+        }
+        this.changed(opened, cancelled ? cancelledComplete : undefined);
+      },
       record: record => { if (opened.pi === pi) this.record(opened, record, 'live'); },
       replay: (records, conversation) => {
         if (opened.pi !== pi) return;
@@ -474,7 +572,7 @@ export class Windows {
     });
     Object.assign(opened, { pi, loaded: prepared.loaded, records: [], dropped: state.seq, fault: undefined });
     opened.ui.clear();
-    state.status = 'starting'; delete state.error; this.changed(opened);
+    state.status = 'starting'; delete state.error; delete state.closeFailed; this.changed(opened);
     const before = state.model;
     const attached = () => {
       if (opened.closed || opened.pi !== pi) throw new Error(`${state.id} was closed while starting.`);
@@ -494,6 +592,13 @@ export class Windows {
       opened.pick = undefined;
     } catch (error) {
       opened.fault = reason(error);
+      // Keep a restored window subscribed for its snapshot and queue. A fresh start must instead
+      // go through choose() on retry: a background snapshot alone would skip the user's pick.
+      if (opened.pi === pi && restoring && !gone()) {
+        state.status = 'stopped'; state.error = opened.fault;
+        this.changed(opened);
+        throw error;
+      }
       // Preserve the attach error even if the link fails during cleanup. A replay may already have
       // put the window into a run; reset it just as on Pi exit, even if detach never reports one.
       if (opened.pi === pi) {
@@ -533,23 +638,21 @@ export class Windows {
     const { state } = opened, why = state.status === 'starting' ? opened.fault ?? error : error;
     const completed = state.completed === true;
     opened.pi = undefined; opened.ui.clear(); opened.native = false;
-    state.status = 'stopped'; delete state.completionQueued; delete state.completed; delete state.stale;
+    state.status = 'stopped'; delete state.offline; delete state.completionQueued; delete state.completed; delete state.stale;
     if (why) state.error = why;
-    if (completed) opened.followUps.conversationCompleted();
-    if (!opened.followUps.pause('Pi stopped.')) this.changed(opened);
+    opened.followUps.onExit(completed);
+    this.changed(opened);
   }
   private record(opened: Opened, record: PiRecord, source: 'live' | 'replay') {
     const { state } = opened, change = project(opened, record);
-    if (change.changed) opened.followUps.refresh();
-    this.options.push({ push: 'record', window: state.id, seq: state.seq, record });
     const { dialog, settled } = change;
+    if (change.changed) opened.followUps.refresh(settled === 'stopped' ? 'Stopped.' : settled === 'failed' ? 'The last run failed.' : undefined);
+    this.options.push({ push: 'record', window: state.id, seq: state.seq, record });
     if (dialog) setTimeout(() => {
       if (opened.ui.get(dialog.key) === record) opened.ui.delete(dialog.key);
     }, dialog.timeout).unref();
-    if (settled === 'stopped' || settled === 'failed') opened.followUps.pause(settled === 'stopped' ? 'Stopped.' : 'The last run failed.', true);
     if (source === 'replay') {
-      if (settled === 'complete') this.options.push({ push: 'window', window: { ...state }, error: 'Queued Complete was cancelled while disconnected. Check the conversation before trying again.' });
-      else if (change.changed) this.changed(opened);
+      if (change.changed) this.changed(opened, settled === 'complete' ? cancelledComplete : undefined);
       return;
     }
     if (change.title) void this.generate(opened, { mode: 'initial' }).catch(() => {});

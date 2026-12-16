@@ -1,3 +1,4 @@
+import { WindowService } from './window-service.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -6,11 +7,12 @@ import { connect, createServer, type Server, type Socket } from 'node:net';
 import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
+import { serveFiles } from './files.ts';
 import { Mux, VERSION, type Control } from './mux.ts';
 import { replicaChannel } from './replica-store.ts';
 import { agentStream } from './agent.ts';
 import { Workers } from './workers.ts';
-import { probe } from './probe.ts';
+import { check, probe } from './probe.ts';
 
 const file = process.argv[1] ?? '', root = dirname(file), socket = join(root, `daemon-v${VERSION}.sock`), logPath = join(root, 'daemon.log');
 const configuredLog = Number(process.env.OPTCHAT_DAEMON_LOG_MAX_BYTES);
@@ -95,6 +97,9 @@ async function bind(server: Server) {
 
 /** The daemon, not the disposable bridge, owns process lifetimes. A reconnect replaces just its Home's stream. */
 async function daemon() {
+  // Keep PATH's Pi first. A later managed install must be visible here, in workers and windows alike,
+  // even when this daemon started before the directory existed.
+  process.env.PATH = [process.env.PATH, join(root, 'pi/node_modules/.bin')].filter(Boolean).join(':');
   const writeStderr = process.stderr.write.bind(process.stderr);
   process.stderr.write = ((...args: Parameters<typeof process.stderr.write>) => {
     const ok = writeStderr(...args);
@@ -105,8 +110,9 @@ async function daemon() {
   let bridges = 0, idle: NodeJS.Timeout;
   const sleep = () => {
     clearTimeout(idle);
-    if (!bridges && !workers.active) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
+    if (!bridges && !workers.active && !windows.active) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
   };
+  const windows = new WindowService();
   const workers = new Workers(root, sleep);
   const server = createServer(client => {
     clearTimeout(idle);
@@ -142,15 +148,21 @@ async function daemon() {
         mux.send({ type: 'welcome', v: VERSION, boot, gen: frame.gen });
       } else {
         if (frame.type === 'open' && frame.kind === 'echo') mux.attach(frame.ch, new PassThrough());
+        else if (frame.type === 'open' && frame.kind === 'files') mux.attach(frame.ch, serveFiles(frame.request));
         else if (frame.type === 'open' && frame.kind === 'worker') mux.attach(frame.ch, workers.connect(frame.key));
         else if (frame.type === 'open' && frame.kind === 'replica') mux.attach(frame.ch, replicaChannel(workers.directory(frame.key), frame));
         else if (frame.type === 'open' && frame.kind === 'agent') mux.attach(frame.ch, agentStream(workers.directory(frame.key), frame));
+        else if (frame.type === 'open' && frame.kind === 'window') mux.attach(frame.ch, windows.open(root, frame, sleep));
         else if (frame.type === 'req') {
           const { id, op } = frame;
           if (op === 'ping') mux.send({ type: 'res', id, value: 'pong' });
-          else if (op === 'worker' || op === 'probe') void (op === 'worker' ? workers.ensure(frame.worker) : probe(frame.pi)).then(value => mux.send({ type: 'res', id, value }),
-            error => mux.send({ type: 'res', id, error: error instanceof Error ? error.message : String(error) }));
-          else mux.send({ type: 'res', id, error: 'Unknown operation' });
+          else {
+            const result = op === 'check' ? check(frame.check)
+              : op === 'worker' ? workers.ensure(frame.worker)
+              : op === 'probe' ? probe(frame.pi) : Promise.reject(new Error('Unknown operation'));
+            void result.then(value => mux.send({ type: 'res', id, value }),
+              error => mux.send({ type: 'res', id, error: error instanceof Error ? error.message : String(error) }));
+          }
         } else throw new Error('Invalid remote frame');
       }
     }, () => client.destroy());

@@ -1,5 +1,6 @@
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
+import { dialogTimeout } from '../window.ts';
 import type { PiRecord, WindowState } from '../protocol.ts';
 
 export interface Projection {
@@ -94,8 +95,8 @@ function shown(opened: Projection, record: PiRecord, change: Change) {
     if (statusKey === ROLE_STATUS) updateRole(opened, statusText, change);
   } else if (typeof id === 'string' && typeof method === 'string' && DIALOGS.includes(method)) {
     keep(`dialog ${id}`);
-    // Pi answers a dialog itself when its time is up.
-    if (typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0) change.dialog = { key: `dialog ${id}`, timeout: Math.min(timeout, 2_147_483_647) };
+    const delay = dialogTimeout(timeout);
+    if (delay) change.dialog = { key: `dialog ${id}`, timeout: delay };
   }
 }
 /** `status` is pi-optchat's role as JSON, or nothing once its Pi has no profile open. All the app needs of it is whether a
@@ -115,4 +116,18 @@ function updateRole(opened: Projection, status: unknown, change: Change) {
     delete state.title; delete state.titling;
   }
   change.changed = true;
+}
+
+export type Snapshot = Omit<Projection, 'generation' | 'ui'> & { ui: [string, PiRecord][] };
+
+/** Replace a view without playing its last run twice. Keep local sequence numbers monotone across Pi restarts. */
+export function restore(opened: Projection, snapshot: Snapshot) {
+  const { state } = opened, offset = state.seq + 1, fresh = snapshot.state;
+  if (state.agent !== fresh.agent) { delete state.title; delete opened.generation; delete state.titling; }
+  Object.assign(state, { status: fresh.status, cwd: fresh.cwd, agent: fresh.agent,
+    since: fresh.since, completed: fresh.completed, completing: fresh.completing, seq: offset + fresh.seq });
+  opened.ui = new Map(snapshot.ui);
+  opened.records = snapshot.records.map(({ seq, record }) => ({ seq: offset + seq, record }));
+  opened.dropped = offset + snapshot.dropped;
+  opened.initialTitle = snapshot.initialTitle; opened.native = snapshot.native; opened.failed = snapshot.failed; opened.fault = snapshot.fault;
 }

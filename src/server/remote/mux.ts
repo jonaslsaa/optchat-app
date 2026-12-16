@@ -1,6 +1,6 @@
 import type { Duplex, Readable, Writable } from 'node:stream';
 
-export const VERSION = 1;
+export const VERSION = 2;
 export type Control =
   | { type: 'hello'; v: number; home: string; gen: number }
   | { type: 'welcome'; v: number; boot: string; gen: number }
@@ -81,6 +81,8 @@ export class Mux {
 
   attach(ch: number, stream: Duplex) {
     if (this.closed || this.channels.has(ch)) throw new Error('Invalid remote channel');
+    // Node sockets default to allowHalfOpen=false and would auto-end writes on readable EOF, dropping reverse replies.
+    stream.allowHalfOpen = true;
     const channel: Channel = { stream, send: WINDOW, receive: WINDOW, sendEnded: false, receiveEnded: false, writeFinished: false };
     this.channels.set(ch, channel);
     const cancel = () => {
@@ -134,7 +136,10 @@ export class Mux {
       });
       return;
     }
-    if (!channel) return;
+    if (!channel) {
+      if (frame.type === 'data') this.send({ type: 'close', ch, abort: true });
+      return;
+    }
     if (frame.type === 'credit') {
       if (channel.sendEnded) return;
       if (!Number.isInteger(frame.n) || frame.n <= 0 || channel.send + frame.n > WINDOW) throw new Error('Invalid remote credit');

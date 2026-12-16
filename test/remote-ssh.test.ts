@@ -9,6 +9,7 @@ import { text } from 'node:stream/consumers';
 import { setTimeout as wait } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { Mux, VERSION } from '../src/server/remote/mux.ts';
+import { trimLog } from '../src/server/remote/helper.ts';
 import { Transport } from '../src/server/remote/transport.ts';
 import { temporaryHome } from './support.ts';
 
@@ -317,6 +318,39 @@ test('a half-closed channel still delivers the peer reply across multiple chunks
   await until(() => source.destroyed && sink.destroyed);
 });
 
+test('a half-closed socket with default allowHalfOpen=false still delivers the full reverse reply', async t => {
+  const [source, client] = duplexPair(), [sink, server] = duplexPair();
+  source.allowHalfOpen = false;
+  sink.allowHalfOpen = false;
+  route(source, sink);
+  client.end('request');
+  assert.equal(await text(server), 'request');
+  const reply = 'r'.repeat(200_000);
+  server.end(reply);
+  assert.equal(await text(client), reply);
+  await until(() => source.destroyed && sink.destroyed);
+
+  // Also verify with a real net.connect() socket (default allowHalfOpen: false) attached to Mux.
+  const home = temporaryHome(), sock = join(home, 'half-open.sock');
+  const srv = createServer({ allowHalfOpen: true }, peer => {
+    void text(peer).then(req => {
+      assert.equal(req, 'ping');
+      peer.end(reply);
+    });
+  });
+  srv.listen(sock);
+  await once(srv, 'listening');
+  t.after(() => srv.close());
+  const upstream = connect(sock);
+  await once(upstream, 'connect');
+  const [bridge, caller] = duplexPair();
+  bridge.allowHalfOpen = false;
+  route(bridge, upstream);
+  caller.end('ping');
+  assert.equal(await text(caller), reply);
+  await until(() => bridge.destroyed && upstream.destroyed);
+});
+
 test('destroying a half-closed channel aborts the peer stream instead of leaking it', async () => {
   const [source, client] = duplexPair(), [sink, server] = duplexPair();
   route(source, sink);
@@ -350,6 +384,16 @@ test('daemon.log stays bounded across restarts and keeps recent diagnostics', as
   assert.ok(info.size <= 4096, `expected daemon.log <= 4096 bytes, got ${info.size}`);
   assert.equal(info.mode & 0o777, 0o600);
   assert.match(readFileSync(log, 'utf8'), /LATEST-DIAGNOSTIC/);
+});
+
+test('trimLog skips partial multi-byte UTF-8 sequences when trimming a long line without newlines', () => {
+  const dir = temporaryHome(), log = join(dir, 'daemon.log');
+  writeFileSync(log, '🦊'.repeat(400) + 'a', { mode: 0o600 });
+  trimLog(log, 1024);
+  const content = readFileSync(log, 'utf8');
+  assert.ok(Buffer.byteLength(content) <= 1024);
+  assert.equal(content.includes('\uFFFD'), false);
+  assert.ok(content.startsWith('🦊'));
 });
 
 test('connecting prunes stale helper versions and orphaned upload temp files without touching active ones', async t => {

@@ -22,7 +22,8 @@ function pidAlive(pid: number) {
   catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
 }
 
-/** Keep daemon.log bounded in place (same inode and 0600 mode), retaining the newest tail on a line boundary. */
+/** Keep daemon.log bounded in place (same inode and 0600 mode), retaining the newest tail on a line or UTF-8 boundary
+ * (best-effort across concurrent appends). */
 export function trimLog(path: string, max = MAX_LOG) {
   try {
     const info = lstatSync(path, { throwIfNoEntry: false });
@@ -34,7 +35,9 @@ export function trimLog(path: string, max = MAX_LOG) {
       if (size <= max) return;
       const read = readSync(fd, tail, 0, keep, size - keep), view = tail.subarray(0, read);
       const newline = view.indexOf(10);
-      const slice = newline >= 0 && newline + 1 < view.length ? view.subarray(newline + 1) : view;
+      let start = newline >= 0 && newline + 1 < view.length ? newline + 1 : 0;
+      if (!start) while (start < view.length && (view[start] & 0xc0) === 0x80) start++;
+      const slice = view.subarray(start);
       for (let at = 0; at < slice.length;) at += writeSync(fd, slice, at, slice.length - at, at);
       ftruncateSync(fd, slice.length);
     } finally { closeSync(fd); }

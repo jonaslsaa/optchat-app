@@ -5,7 +5,7 @@ type Request = { [M in Method]: { id: number; method: M; params: Params<M> } }[M
 
 /** A single remote window on a real page. No SSH: only its part of the protocol is staged. */
 export async function remotePage(page: Page, profile: string, now = Date.now()) {
-  const window: WindowState = { id: `${profile}/w-lab`, profile, role: 'connected', machine: 'lab', cwd: '~/workspace', status: 'stopped', seq: 0,
+  const window: WindowState = { id: `${profile}/w-lab`, profile, role: 'connected', machine: 'build-box', cwd: '~/workspace', status: 'stopped', seq: 0,
     model: { provider: 'openai', model: 'GPT-6.3 Astra', thinking: 'high' } };
   const messages: object[] = [];
   let push: (change: Partial<WindowState>) => void;
@@ -16,13 +16,13 @@ export async function remotePage(page: Page, profile: string, now = Date.now()) 
     socket.onMessage(frame => {
       const req: Request = JSON.parse(String(frame)), { id } = req;
       if (req.method === 'machines') return send({ id, result: { machines: [
-        { id: 'lab', host: 'lab', cwd: '~/workspace', profiles: [profile] }, { id: 'studio', host: 'studio', profiles: [profile] }, { id: 'private', host: 'private', profiles: [] },
+        { id: 'build-box', name: 'lab', host: 'build-box', cwd: '~/workspace', profiles: [profile] }, { id: 'studio', host: 'studio', profiles: [profile] }, { id: 'private', host: 'private', profiles: [] },
       ] } });
       if (req.method === 'remoteFolders') {
         const cwd = req.params.cwd?.replace(/^~/, '/home/dev') ?? '/home/dev/workspace';
         return send({ id, result: { cwd, parent: cwd.slice(0, cwd.lastIndexOf('/')) || undefined, folders: cwd.endsWith('workspace') ? ['docs', 'optchat-app', 'pi-optchat'] : [] } });
       }
-      if (req.method === 'open' && req.params.machine === 'lab') {
+      if (req.method === 'open' && req.params.machine === window.machine) {
         window.cwd = req.params.cwd ?? window.cwd;
         return send({ id, result: { window } });
       }

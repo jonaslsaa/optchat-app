@@ -8,7 +8,7 @@ import { SendButton } from './Composer.tsx';
 import { Queued } from './Queued.tsx';
 import { Mark, Took, TONES } from './Rows.tsx';
 import { escapes } from './keys.ts';
-import { app, listOf, type State } from './store.ts';
+import { app, listOf, machineName, type State } from './store.ts';
 import { FilesOffline, InRun } from './Markdown.tsx';
 import { Timeline } from './Timeline.tsx';
 import { idle } from './transcript.ts';
@@ -16,13 +16,14 @@ import { Button, cn, More, Section, StatusDot } from './ui.tsx';
 
 /** `SHOWN` is how many agents that ended are listed until more are asked for: few, because the GitHub list is under them. */
 const NOTHING = idle(), SHOWN = 8, EVERY = 2000;
-function Machine({ agent }: { agent: Agent }) {
+function Machine({ state, agent }: { state: State; agent: Agent }) {
   if (!agent.machine) return null;
-  return <span title={`On ${agent.machine}`} className="flex max-w-1/3 items-center gap-1 text-2xs text-muted-foreground"><ServerIcon className="size-3 shrink-0" /><span className="truncate">{agent.machine}</span></span>;
+  const name = machineName(state, agent.machine);
+  return <span title={`On ${name}`} className="flex max-w-1/3 items-center gap-1 text-2xs text-muted-foreground"><ServerIcon className="size-3 shrink-0" /><span className="truncate">{name}</span></span>;
 }
 /** An agent in the list: what it is called, how long it has worked, and under that what it is doing now or how it ended.
  * `back`: its chat was open until now, so the focus comes back to it. */
-function Row({ profile, agent, depth, back, onOpen }: { profile: string; agent: Agent; depth: number; back: boolean; onOpen: () => void }) {
+function Row({ state, profile, agent, depth, back, onOpen }: { state: State; profile: string; agent: Agent; depth: number; back: boolean; onOpen: () => void }) {
   return (
     <li style={{ paddingInlineStart: `${Math.min(depth, 4) * 0.875}rem` }}>
       <button type="button" autoFocus={back} onClick={onOpen} draggable title="Drag into the message to reference this agent"
@@ -31,7 +32,7 @@ function Row({ profile, agent, depth, back, onOpen }: { profile: string; agent: 
         <span className="flex min-w-0 items-center gap-2">
           <Mark agent={agent} />
           <span className="min-w-0 flex-1 truncate font-medium text-sm">{named(agent)}</span>
-          <Machine agent={agent} />
+          <Machine state={state} agent={agent} />
           <span className="shrink-0 text-2xs text-muted-foreground tabular-nums"><Took agent={agent} /></span>
         </span>
         <span className={cn('truncate ps-5.5 text-muted-foreground text-xs', agent.state === 'failed' && 'text-destructive-foreground')}>{doing(agent)}</span>
@@ -48,7 +49,7 @@ export function AgentHead({ state, profile, under, id, onAgent }: { state: State
     <>
       <Button autoFocus variant="ghost-muted" size="icon-sm" aria-label="Back to the lists" title="Back (Esc)" onClick={() => onAgent()}><ArrowLeftIcon /></Button>
       <h2 title={id} className="min-w-0 flex-1 truncate font-medium text-sm">{agent ? named(agent) : state.refs[profile]?.runs[id] ?? `Agent ${id}`}</h2>
-      {agent && <Machine agent={agent} />}
+      {agent && <Machine state={state} agent={agent} />}
     </>
   );
 }
@@ -130,15 +131,16 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   useEffect(() => { opened.current = id; }, [id]);
   if (id === undefined) return agents.length === 0 ? null : (
     <Section title={running ? `Agents · ${running} running` : 'Agents'}>
-      <ul className="flex flex-col gap-0.5">{listed(agents).map(({ agent, depth }) => <Row key={agent.id} profile={profile} agent={agent} depth={depth} back={agent.id === opened.current} onOpen={() => onAgent(agent.id)} />)}</ul>
+      <ul className="flex flex-col gap-0.5">{listed(agents).map(({ agent, depth }) => <Row key={agent.id} state={state} profile={profile} agent={agent} depth={depth} back={agent.id === opened.current} onOpen={() => onAgent(agent.id)} />)}</ul>
       {list && list.more > 0 && <More more={list.more} step={SHOWN} onMore={() => setLimit(limit + SHOWN)} />}
     </Section>
   );
+  const machine = agent?.machine && machineName(state, agent.machine);
   const queue = chat?.queued?.length ? <Queued messages={chat.queued} /> : null;
   return (
     <>
       {items.length > 0 || queue ? <InRun value={id}><FilesOffline value={!!agent?.offline}><Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && !agent.offline && agent.state !== 'paused'} profile={profile} onAgent={onAgent} footer={queue} /></FilesOffline></InRun>
-        : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent?.offline && working(agent) ? `The chat will update when ${agent.machine} reconnects.` : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
+        : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent?.offline && working(agent) ? `The chat will update when ${machine ?? 'the machine'} reconnects.` : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
       {agent ? <Control key={`control:${id}`} profile={profile} agent={agent} owner={owner(agent)} onDone={read} />
         : <p className="shrink-0 truncate border-border/70 border-t px-4 py-2.5 text-center text-muted-foreground text-xs">{under === undefined ? 'An agent of the main chat' : 'An agent of this window'}</p>}
     </>

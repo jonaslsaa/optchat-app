@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, MessageSquareIcon, MessagesSquareIcon, SquarePenIcon, XIcon } from 'lucide-react';
+import { CheckIcon, ChevronDownIcon, MessageSquareIcon, MessagesSquareIcon, ServerIcon, SquarePenIcon, WifiOffIcon, XIcon } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { ROW_EVENT } from '../menu.ts';
 import type { Handing, WindowState } from '../protocol.ts';
@@ -87,6 +87,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
   const handing = state.agents[profile]?.handing;
   const row = (window: WindowState) => {
     const active = window.id === selected, name = title(window, state), connected = window.role === 'connected', index = rows.indexOf(window), on = shelf(window, handing);
+    const machine = window.machine && machineName(state, window.machine);
     const run = connected && !active && window.agent;
     const started = window.agent && (window.name ? automaticTitle(window, state) : name) !== UNTITLED;
     // Complete while it can be; ✕ for a window that has nothing to hand off and is on no shelf (its Pi stopped or failed). One
@@ -105,6 +106,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
           {!connected ? <MessagesSquareIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />
             : on === 'completing' ? <span title="Handing off to the main chat" className="flex"><Spinner className="size-4 shrink-0 text-sidebar-muted-foreground" /></span>
             : window.completed ? <span title="Completed: handed to the main chat" className="flex"><CheckIcon aria-label="Completed" className="size-4 shrink-0 text-sidebar-muted-foreground" /></span>
+            : machine ? <RemoteIcon machine={machine} offline={window.offline} />
             : <MessageSquareIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />}
           {/* The queued clock stays visible. Other actions show on hover or focus, and always where there is no
               pointer to hover with. The title gives it room, so it is cut short before it. */}
@@ -117,7 +119,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
         {renaming === window.id ? <Rename window={window.id} name={name} done={() => setRenaming(undefined)} className="absolute inset-y-1 right-1.5 left-8" /> : end && (
           <span className={cn('absolute inset-y-0 right-1.5 flex items-center motion-safe:transition-opacity motion-safe:duration-150', !clock && 'invisible opacity-0 group-focus-within/row:visible group-focus-within/row:opacity-100 group-hover/row:visible group-hover/row:opacity-100 pointer-coarse:visible pointer-coarse:opacity-100')}>
             {end === 'complete' ? <Complete window={window} compact onHandOff={active ? onPick : undefined} />
-              : end === 'forget' && window.machine ? <ForgetWindow window={window} name={name} machine={machineName(state, window.machine)} />
+              : end === 'forget' && machine ? <ForgetWindow window={window} name={name} machine={machine} />
               : <Button variant="ghost-muted" size="icon-xs" aria-label="Close window" title="Close window" onClick={() => void app.closeWindow(window.id)}><XIcon /></Button>}
           </span>
         )}
@@ -149,6 +151,11 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
       <div className="flex shrink-0 px-2.5 pb-2.5"><UpdateButton state={state} onOpen={onPick} /></div>
     </nav>
   );
+}
+
+function RemoteIcon({ machine, offline }: { machine: string; offline?: boolean }) {
+  const Icon = offline ? WifiOffIcon : ServerIcon, label = offline ? `${machine} is offline` : `On ${machine}`;
+  return <span title={label} className="flex"><Icon aria-label={label} className="size-4 shrink-0 text-sidebar-muted-foreground" /></span>;
 }
 
 /** Mounted while offline or after a failed close of a stopped window. A reconnect dismisses the question rather than changing what the button does. */

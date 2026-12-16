@@ -1675,12 +1675,15 @@ test('the window picker owns Esc; a remote window queues only prompts offline an
   await menu.getByRole('button', { name: 'optchat-app' }).click();
   await menu.getByRole('button', { name: 'Open here' }).click();
   await page.getByTitle('lab · /home/dev/workspace/optchat-app').waitFor();
+  const sidebar = page.getByRole('navigation', { name: 'Windows' });
+  await sidebar.getByTitle('On lab').waitFor();
   const box = page.getByRole('textbox', { name: 'Message' });
   await box.fill('Check the build');
   await box.press('Enter');
   await page.getByText('The build is healthy.', { exact: false }).waitFor();
   lab.disconnect();
   await page.getByText('lab is offline').waitFor();
+  await sidebar.getByTitle('lab is offline').waitFor();
   assert.ok(await page.getByRole('main').getByRole('button', { name: 'Complete' }).isDisabled());
   assert.ok(await page.getByRole('button', { name: 'Model', exact: true }).isDisabled());
   await box.fill('/complete');
@@ -1696,7 +1699,7 @@ test('the window picker owns Esc; a remote window queues only prompts offline an
   await box.fill('Run the full suite');
   await box.press('Enter');
   await queue.getByText('Run the full suite').waitFor();
-  const row = page.getByRole('navigation', { name: 'Windows' }).getByText('Check the Linux build', { exact: true });
+  const row = sidebar.getByText('Check the Linux build', { exact: true });
   const forget = page.getByRole('button', { name: 'Forget window' }), question = page.getByRole('dialog', { name: 'Forget window' });
   const confirm = question.getByRole('button', { name: 'Forget window' });
   await row.hover();

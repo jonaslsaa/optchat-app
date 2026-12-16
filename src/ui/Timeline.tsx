@@ -1,5 +1,6 @@
 import { ChevronDownIcon } from 'lucide-react';
-import { useCallback, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { ChatPages } from './ChatPages.tsx';
 import { CiteSelection, type CiteAnchor, type CiteMessage } from './Cite.tsx';
 import { cite, type Cite, type Place } from './cite.ts';
 import { Find } from './Find.tsx';
@@ -38,7 +39,8 @@ export function Timeline({ items, live, running, starting = false, profile, olde
   // page is read for it.
   // Following a citation scrolls it too (`moving`, while the chat goes there).
   const [finding, setFinding] = useState(0), found = useRef(NaN), moving = useRef(false);
-  useImperativeHandle(ref, () => ({ find: () => setFinding(asked => asked + 1) }), []);
+  const pages = useRef<ComponentRef<typeof ChatPages>>(null);
+  useImperativeHandle(ref, () => ({ find: () => { pages.current?.all(); setFinding(asked => asked + 1); } }), []);
   // The parts drawn last time are kept where their items did not change, so their rows are not drawn again.
   const drawn = useRef<Part[]>([]);
   const blocks = useMemo(() => drawn.current = parts(items, drawn.current), [items]);
@@ -61,7 +63,10 @@ export function Timeline({ items, live, running, starting = false, profile, olde
   const followed = useCallback(({ text, at }: Cite) => {
     const { logged, onPlace, blocks } = now.current, element = scroller.current;
     if (!at || !element) return;
-    const shown = at.n === 1 && logged !== undefined && at.id <= logged ? [...content.current?.querySelectorAll<HTMLElement>(`[data-cite="${at.id}"]`) ?? []] : [];
+    if (at.n !== 1 || logged === undefined || at.id > logged || at.id < blocks[0]?.key) return onPlace?.(at);
+    const selector = `[data-cite="${at.id}"]`;
+    if (!content.current?.querySelector(selector)) pages.current?.all();
+    const shown = [...content.current?.querySelectorAll<HTMLElement>(selector) ?? []];
     const part = shown.length ? blocks.find(part => part.key === at.id) : undefined;
     const target = part?.type === 'work' && part.reports.length > 1 ? only(part.reports, shown, text) : shown.length === 1 ? shown[0] : undefined;
     if (!target) return onPlace?.(at);
@@ -88,12 +93,14 @@ export function Timeline({ items, live, running, starting = false, profile, olde
             </button>
           )}
           {/* The main chat is the log (`logged`); a connected window's rows and an agent's are numbered in their own conversation. */}
-          <InLog value={logged !== undefined}><AgentsInChat value={inChat}>{blocks.map(part => part.type === 'user' ? <UserRow key={part.key} part={part} profile={profile} onPlace={onPlace} onFollow={follow} onCite={citeWhole} />
-            : part.type === 'work' ? <ReportRow key={part.key} part={part} profile={profile} onAgent={onAgent} onCite={citeWhole} />
-            : part.type === 'note' ? <NoteRow key={part.key} part={part} />
-            : part.type === 'window' ? <WindowRow key={part.key} part={part} window={windows.find(window => window.agent === part.agent)} handing={handing.some(({ id }) => id === part.agent)} onWindow={onWindow} />
-            : part.type === 'handoff' ? <HandoffRow key={part.key} part={part} writing={running && part === last} />
-            : <ReplyRow key={part.key} part={part} working={running && part === last ? working : undefined} latest={part === latest} profile={profile} onCite={citeWhole} />)}</AgentsInChat></InLog>
+          <InLog value={logged !== undefined}><AgentsInChat value={inChat}>
+            {blocks.length > 0 && <ChatPages blocks={blocks} scroller={scroller} ref={pages}>{part => part.type === 'user' ? <UserRow key={part.key} part={part} profile={profile} onPlace={onPlace} onFollow={follow} onCite={citeWhole} />
+              : part.type === 'work' ? <ReportRow key={part.key} part={part} profile={profile} onAgent={onAgent} onCite={citeWhole} />
+              : part.type === 'note' ? <NoteRow key={part.key} part={part} />
+              : part.type === 'window' ? <WindowRow key={part.key} part={part} window={windows.find(window => window.agent === part.agent)} handing={handing.some(({ id }) => id === part.agent)} onWindow={onWindow} />
+              : part.type === 'handoff' ? <HandoffRow key={part.key} part={part} writing={running && part === last} />
+              : <ReplyRow key={part.key} part={part} working={running && part === last ? working : undefined} latest={part === latest} profile={profile} onCite={citeWhole} />}</ChatPages>}
+          </AgentsInChat></InLog>
           {/* What the agent is doing: under your message until it says something, and then under its reply, as one line. Your
               message is in the chat before Pi has it (`live.sent`), and the agent is at work on it from then: its Pi may still be
               starting. */}

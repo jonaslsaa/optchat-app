@@ -22,7 +22,7 @@ Coding agents forget. A thread fills up, gets compacted, and you explain the pro
 
 OptChat is one chat per profile that never ends. Every message is kept, and the agent reads all of it as a tree of summaries: the latest messages word for word, older ones folded smaller. You can open that tree yourself, down to the original message.
 
-Work in parallel stays in sight. Open a second window on the same chat, or let the agent start subagents, then watch, steer or stop any of them.
+Work in parallel stays in sight. Open a second window on the same chat, or let the agent start subagents, then watch, steer or stop any of them. Even long chats open at the latest message without waiting for the rest of the conversation to load.
 
 It is the desktop app for [pi-optchat](https://github.com/jonaslsaa/pi-optchat), built on [Pi](https://pi.dev). A profile is the same one in the app and in your terminal.
 

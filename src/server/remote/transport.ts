@@ -1,3 +1,4 @@
+import type { PackageChange, Result } from '../../protocol.ts';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { Duplex } from 'node:stream';
@@ -181,6 +182,14 @@ class Connection {
   }
   ping() { return this.request({ op: 'ping' }).finally(this.hold()); }
   check(spec: Check) { return this.request({ op: 'check', check: { ...spec, pi: this.pi } }).finally(this.hold()) as Promise<Checked>; }
+  // An older v14 daemon can still own live windows. Do not start a second daemon against the same sessions.
+  async packages(change?: PackageChange) {
+    try { return await this.request({ op: 'packages', pi: this.pi, change }).finally(this.hold()) as Result<'packages'>; }
+    catch (error) {
+      if (!(error instanceof Error) || error.message !== 'Unknown operation') throw error;
+      throw new Error('This machine is running an older OptChat helper. Finish its agents and remove its connected windows, then quit OptChat for a few minutes so the helper can exit.');
+    }
+  }
   probe() { return this.request({ op: 'probe', pi: this.pi }).finally(this.hold()) as Promise<Probe>; }
   ensure(worker: WorkerSpec) { return this.request({ op: 'worker', worker: { ...worker, pi: this.pi } }).finally(this.hold()); }
   open(stream: Duplex, kind: Parameters<Mux['open']>[1]) {

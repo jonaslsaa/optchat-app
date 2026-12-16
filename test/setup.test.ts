@@ -464,3 +464,22 @@ test('without npm, or with a Node.js older than Pi runs on, Pi is not offered to
   assert.equal(unrunnable(false, '24.1.0'), 'Not installed. Pi needs Node.js 22.19 or newer with npm, and none was found on this machine. Install it from nodejs.org or with nvm, then quit and open OptChat again.');
   for (const version of ['22.19.0', '24.1.0']) assert.equal(unrunnable(true, version), undefined);
 });
+
+test('package changes use the configured Pi, leave pinned and required packages alone and re-read the installed version', async t => {
+  const folder = mkdtempSync(join(home, 'git-'));
+  writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: '@example/pi-tools', version: '2.0.0' }));
+  const { request } = await setup(t, {}, { packages: {
+    'npm:pi-optchat': join(home, 'required'), 'npm:tool@1.2.3': join(home, 'tool'),
+    'git:git@github.com:example/tools.git@v2': folder, 'https://user:private@github.com/other/project': folder,
+  } });
+  const change = (action: 'install' | 'update' | 'remove', source: string) => request('packages', { change: { action, source } });
+  await assert.rejects(change('remove', 'npm:pi-optchat'), /Setup/);
+  await assert.rejects(change('update', 'npm:tool@1.2.3'), /cannot be changed/);
+  await assert.rejects(change('install', '--local'), /npm package/);
+  await assert.rejects(change('install', 'https://github.com/example/tools'), /already configured/);
+  assert.doesNotMatch(JSON.stringify(await request('packages', {})), /private/);
+  const name = 'npm:@scope/example';
+  const result = await change('install', name);
+  assert.equal(result.packages.find(pkg => pkg.source === name)?.version, '0.12.2');
+  assert.equal((await change('remove', name)).packages.some(pkg => pkg.source === name), false);
+});

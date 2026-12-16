@@ -143,6 +143,13 @@ const destination = {
 /** Only the profiles explicitly named here may use this machine. */
 export const Machine = Type.Object({ ...destination, profiles: OptIns }, { additionalProperties: false });
 export type Machine = Static<typeof Machine>;
+const PiPackage = Type.Object({
+  name: Type.String(), version: Type.Optional(Type.String()), kind: Type.Enum(['npm', 'git', 'folder', 'other']),
+  source: Type.Optional(Type.String()), identity: Type.Optional(Type.String()), required: Type.Boolean(), pinned: Type.Boolean(), filtered: Type.Boolean(), installed: Type.Boolean(),
+});
+export type PiPackage = Static<typeof PiPackage>;
+const PackageChange = Type.Object({ action: Type.Enum(['install', 'update', 'remove']), source: Type.String({ minLength: 1, maxLength: 512 }) });
+export type PackageChange = Static<typeof PackageChange>;
 const MachineProfile = Type.Object({ id: MachineId, profile: Type.String() });
 const MachineMemory = Type.Object({ state: Type.Enum(['idle', 'syncing', 'complete', 'offline', 'failed', 'deleted']), error: Type.Optional(Type.String()) });
 const Machines = Type.Object({ machines: Type.Array(Machine) });
@@ -484,6 +491,8 @@ export const methods = {
 
   /** Machines set up for this home, including ones no profile uses yet. */
   machines: method(none, Type.Object({ ...Machines.properties, connections: Connections })),
+  /** User packages of this Pi or a saved machine's. With a change, return the new inventory. */
+  packages: method(Type.Object({ machine: Type.Optional(MachineId), change: Type.Optional(PackageChange) }), Type.Object({ packages: Type.Array(PiPackage) })),
   /** Last observed sync state; reading it never wakes SSH. Delete removes just the offline copy until next use. */
   machineMemory: method(MachineProfile, MachineMemory),
   deleteMachineMemory: method(MachineProfile, MachineMemory),

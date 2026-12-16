@@ -1644,6 +1644,15 @@ async function pictures(browser: Browser, control: Client) {
     asked.close();
     await first.getByRole('listitem', { name: 'Studio Mac' }).waitFor();
     await shot(first, '345-machines');
+    await first.getByRole('tab', { name: 'Packages' }).click();
+    await first.getByText('Local folder').waitFor();
+    await shot(first, '371-packages');
+    await first.getByLabel('Package destination').selectOption('lab');
+    await button('Install all').waitFor();
+    await shot(first, '372-packages-remote');
+    await button('Install all').click();
+    await shot(first, '373-packages-confirm');
+    await first.getByRole('tab', { name: 'Machines' }).click();
     for (const [options, name] of [[{ dark: true }, '346-machines-dark'], [{ width: 420, height: 800 }, '347-machines-narrow']] as const) {
       const page = await open(['work'], { at: remote.page, ...options });
       await machines(page);

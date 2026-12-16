@@ -347,6 +347,14 @@ export class App {
     }
     this.set({ machines, machineChecks });
   }
+  async packages(machine?: Machine, change?: Params<'packages'>['change']) {
+    if (machine) {
+      // An install-all can outlive the Settings page. Never continue it on a replacement destination.
+      const current = this.state.machines?.find(m => m.id === machine.id);
+      if (!current || needsCheck(machine, current)) throw new Error('This machine changed. Refresh its packages.');
+    }
+    return (await this.request('packages', { machine: machine?.id, change })).packages;
+  }
   async checkMachine(id: string, plan?: string) {
     const pending = plan ? 'installing' : 'checking';
     this.set({ machineChecks: { ...this.state.machineChecks, [id]: pending } });

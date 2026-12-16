@@ -173,6 +173,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     update: () => ({ ...updating && { update: updating } }),
     updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },
     machineMemory: params => remote.machineMemory(params), deleteMachineMemory: params => remote.deleteMachineMemory(params),
+    packages: ({ machine: id, change }) => id ? remote.packages(machine(id), change) : setup.packages(change),
     checkMachine: ({ id }) => checkMachine(id),
     installMachine: ({ id, plan }) => checkMachine(id, plan),
     signInMachine: async ({ id, provider }) => {

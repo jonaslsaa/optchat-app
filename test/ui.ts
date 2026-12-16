@@ -3298,10 +3298,12 @@ test('the settings are in tabs: the arrows go from one to the next, the page ope
   await page.keyboard.press('ArrowRight');
   await page.getByRole('textbox', { name: 'SSH host or user@host' }).waitFor();
   await page.keyboard.press('ArrowRight');
+  await page.getByRole('tab', { name: 'Packages', selected: true }).waitFor();
+  await page.keyboard.press('ArrowRight');
   await page.getByRole('textbox', { name: 'Max active agents' }).waitFor();
   assert.equal(await theme.count(), 0);
   assert.equal(await focused(page), 'Profile');
-  assert.deepEqual(await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => (tab as HTMLElement).tabIndex)), [-1, -1, -1, 0, -1]); // One stop for Tab.
+  assert.deepEqual(await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => (tab as HTMLElement).tabIndex)), [-1, -1, -1, -1, 0, -1]); // One stop for Tab.
   await page.keyboard.press('End');
   const instructions = page.getByRole('textbox', { name: 'Instructions' });
   await instructions.fill('Not saved yet.');
@@ -4595,4 +4597,29 @@ test('removing a machine deletes copies only by choice and keeps the local-only 
     { method: 'removeMachine', params: { id: 'away' } },
     { method: 'removeMachine', params: { id: 'unused' } },
   ]);
+});
+
+test('Packages only installs the missing portable sources after confirming the destination', async t => {
+  const at = join(home, 'packages');
+  createProfile(at, 'work');
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, sshConfig: NO_SSH_CONFIG });
+  t.after(() => own.close());
+  const client = await connect(own.url);
+  await client.request('addMachine', { id: 'lab', host: 'devbox', user: 'dev', profiles: [] });
+  client.close();
+  const page = await browser.newPage({ viewport: WIDE }), fixture = await machinePage(page);
+  await page.goto(own.page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Settings').click();
+  await page.getByRole('tab', { name: 'Packages' }).click();
+  await page.getByText('Local folder').waitFor();
+  await page.getByLabel('Package destination').selectOption('lab');
+  await button('Install all').click();
+  await page.getByText('Install 2 packages on dev@devbox?').waitFor();
+  const changes = () => fixture.calls.filter(call => call.method === 'packages' && !!(call.params as { change?: unknown }).change);
+  assert.equal(changes().length, 0);
+  await page.locator('form').getByRole('button', { name: 'Install' }).click();
+  await page.getByText(/Restart running Pi/).waitFor();
+  assert.deepEqual(changes().map(call => call.params), ['npm:pi-web-access', 'npm:@penumbral-labs/pi-copy-code'].map(source => ({ machine: 'lab', change: { action: 'install', source } })));
+  assert.equal(await page.getByRole('list', { name: 'Installed packages' }).getByRole('listitem').count(), 3);
 });

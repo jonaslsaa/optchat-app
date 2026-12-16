@@ -1,5 +1,5 @@
 import { ChevronDownIcon } from 'lucide-react';
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { CiteSelection, type CiteAnchor, type CiteMessage } from './Cite.tsx';
 import { cite, type Cite, type Place } from './cite.ts';
 import { Find } from './Find.tsx';
@@ -32,7 +32,7 @@ const EDGE = 48, NONE: readonly Agent[] = [], NO_WINDOWS: readonly WindowState[]
  * the memory where it can be searched from (`onMemory`). `agents` are the profile's as the panel lists them, which the calls that started them show
  * under them, and `windows` its windows, which the lines that say a connected window was opened open (`onWindow`), and say
  * when its handoff is being written (`handing`). */
-export function Timeline({ items, live, running, starting = false, profile, older, loading, onAgent, onCite, logged, onPlace, onMemory, ref, narrow = false, agents = NONE, windows = NO_WINDOWS, handing = NO_HANDOFFS, onWindow }: { items: Item[]; live: Live; running: boolean; starting?: boolean; profile: string; older?: () => void; loading?: boolean; onAgent?: (agent: string) => void; onCite?: (cite: Cite, anchor?: CiteAnchor) => void; logged?: number; onPlace?: (at: Place) => void; onMemory?: (text: string) => void; ref?: Ref<{ find: () => void }>; narrow?: boolean; agents?: readonly Agent[]; windows?: readonly WindowState[]; handing?: readonly Handing[]; onWindow?: (window: string) => void }) {
+export function Timeline({ items, live, running, starting = false, profile, older, loading, onAgent, onCite, logged, onPlace, onMemory, ref, narrow = false, agents = NONE, windows = NO_WINDOWS, handing = NO_HANDOFFS, onWindow, footer }: { items: Item[]; live: Live; running: boolean; starting?: boolean; profile: string; older?: () => void; loading?: boolean; onAgent?: (agent: string) => void; onCite?: (cite: Cite, anchor?: CiteAnchor) => void; logged?: number; onPlace?: (at: Place) => void; onMemory?: (text: string) => void; ref?: Ref<{ find: () => void }>; narrow?: boolean; agents?: readonly Agent[]; windows?: readonly WindowState[]; handing?: readonly Handing[]; onWindow?: (window: string) => void; footer?: ReactNode }) {
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true), before = useRef({ first: items[0]?.key, height: 0, top: 0, sent: -1 });
   // Find scrolls the chat to what it found (`found` is where it put it), which is not you reading back to the top: no older
@@ -124,6 +124,7 @@ export function Timeline({ items, live, running, starting = false, profile, olde
               message is in the chat before Pi has it (`live.sent`), and the agent is at work on it from then: its Pi may still be
               starting. */}
           {(running || live.sent) && last && last.type !== 'handoff' && <div className="pb-4"><Doing from={last.type === 'reply' ? last.from : last.items[0].date} activity={live.activity ?? (starting ? 'Starting Pi' : undefined)} thinking={working.thinking} /></div>}
+          {footer}
           {onCite && <CiteSelection content={content} logged={logged} onCite={onCite} />}
         </div>
       </div>

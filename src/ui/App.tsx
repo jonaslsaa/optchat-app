@@ -6,7 +6,7 @@ import { busy, handingOff, polled } from './agents.ts';
 import { AtWork, useAgents } from './Agents.tsx';
 import type { Cite, Place } from './cite.ts';
 import type { CiteAnchor } from './Cite.tsx';
-import { Composer } from './Composer.tsx';
+import { Composer, Queued } from './Composer.tsx';
 import { CutOff, Stale } from './CutOff.tsx';
 import type { MenuAction } from '../menu.ts';
 import { keysOf, label, useMenu, useOverlay, useShortcuts } from './keys.ts';
@@ -133,8 +133,10 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   useAgents(profile, { under: parent, closed: own && parent !== undefined && !panel, pulse, busy: polled(agents ?? [], window?.outside !== undefined), connected: state.connection === 'open' });
   if (!window) return <p className="m-auto text-muted-foreground text-sm">Opening {profileName(state, profile)}…</p>;
   const more = !own && log && log.entries.length > 0 && log.entries[0].i > 0;
+  const queued = [...live.queued.steering, ...live.queued.followUp];
+  const queue = queued.length > 0 && <Queued messages={queued} later={live.queued.followUp.length} editable />;
   // Nothing has been said here, as far as is known: a window that may have a conversation waits for it rather than say so.
-  const fresh = items.length === 0 && (own ? window.status === 'stopped' || session !== undefined : log !== undefined);
+  const fresh = items.length === 0 && !queue && (own ? window.status === 'stopped' || session !== undefined : log !== undefined);
   // A file the chat names is looked for in the folder this window runs in (the panel and the memory view are the main chat's).
   return (
     <InWindow value={window.id}><Conversations value={{ profile, state, agents, openAgent: delegates ? openAgent : undefined }}><div className="flex min-h-0 flex-1">
@@ -178,7 +180,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
                 {!own ? <>One chat that remembers everything. <button type="button" onClick={onImport} className="rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Import your history</button> from Claude Code, Codex, Pi or ChatGPT.</> : window.completed ? 'The main chat has this conversation. Your next message starts a new one.' : 'Its own conversation, with this profile\'s memory. Complete hands it to the main chat.'}
               </p>
             </div>
-          ) : <Timeline ref={timeline} items={items} live={live} running={window.status === 'running'} starting={window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={own ? undefined : windows} handing={handing} onWindow={openWindow} />}
+          ) : <Timeline ref={timeline} items={items} live={live} running={window.status === 'running'} starting={window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={own ? undefined : windows} handing={handing} onWindow={openWindow} footer={queue} />}
           {!panel && agentsWork && agents && (
             // The line goes when the panel opens: the focus goes first to the panel's button, where closing the panel brings it back.
             <AtWork agents={agents} under={parent} onOpen={() => { panelButton.current?.focus(); setPanel({}); }} />

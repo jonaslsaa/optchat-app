@@ -247,7 +247,11 @@ async function pictures(browser: Browser, control: Client) {
   await say(work, 'Then open the pull request', 'ControlOrMeta+Enter');
   await work.getByText('Queued for after this run').waitFor();
   await shot(work, '05-queued-messages');
-  // ⌥↑ takes them back into the box while the run goes on; sent again as they were, the run ends as before.
+  await control.request('prompt', { window: 'work/main', text: 'Check the Windows runner too' });
+  await control.request('prompt', { window: 'work/main', text: 'Include a screenshot in the description', whenBusy: 'followUp' });
+  await work.getByRole('button', { name: 'Show 2 more messages' }).waitFor();
+  await shot(work, '05a-queue-folded');
+  // ⌥↑ takes them back into the box while the run goes on, including the two folded away.
   await work.keyboard.press('Alt+ArrowUp');
   await work.getByLabel('Messages waiting for the agent').waitFor({ state: 'detached' });
   await shot(work, '05b-queued-taken-back');

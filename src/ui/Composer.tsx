@@ -76,13 +76,14 @@ function Said({ notice: { text, kind }, onDismiss }: { notice: Notice; onDismiss
 /** A waiting message's cite card sits 5px in from the dashed border it meets, so its 10px corners follow the bubble's 16px
  * ones (16 = 10 + 5 + the 1px border); the text keeps its padding. */
 const QUEUED_BLEED = '-mx-[7px] first:-mt-[3px] last:-mb-[3px]';
-/** Your messages an agent has not read yet, under its chat: the last `later` of them wait for its run to end. Where ⌥↑ takes
+/** Your messages an agent has not read yet, at the end of its chat: the last `later` of them wait for its run to end. Where ⌥↑ takes
  * them back into the box (`editable`), the first says so. A skill Pi sent with one is its chip. */
 export function Queued({ messages, later = 0, editable = false }: { messages: readonly string[]; later?: number; editable?: boolean }) {
-  if (!messages.length) return null;
+  const [expanded, setExpanded] = useState(false);
+  const folds = messages.length > 3, shown = folds && !expanded ? messages.slice(0, 2) : messages;
   return (
-    <ol aria-label="Messages waiting for the agent" className="flex flex-col items-end gap-2 pb-1">
-      {messages.map(yours).map(({ skills, cites, text }, index) => { const { pieces, above } = inlined(text, skills); return (
+    <ol data-no-find aria-label="Messages waiting for the agent" className="flex flex-col items-end gap-2 pb-1">
+      {shown.map(yours).map(({ skills, cites, text }, index) => { const { pieces, above } = inlined(text, skills); return (
         <li key={index} className="flex min-w-0 max-w-[80%] flex-col items-end gap-0.5">
           <span className="me-1 flex items-center gap-1 text-muted-foreground text-xs leading-none">
             {index < messages.length - later ? <><CornerUpRightIcon className="size-3" />Steer · waiting to be read</> : <><ListPlusIcon className="size-3" />Queued for after this run</>}
@@ -93,6 +94,9 @@ export function Queued({ messages, later = 0, editable = false }: { messages: re
           </div>
         </li>
       ); })}
+      {folds && <li><Button variant="ghost-muted" size="xs" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? 'Show fewer messages' : `Show ${messages.length - shown.length} more messages`}
+      </Button></li>}
     </ol>
   );
 }
@@ -144,7 +148,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   });
   const images = state.attached[window.id] ?? [], [refused, setRefused] = useState<string>(), [reading, setReading] = useState(0);
   const area = useRef<PromptBox>(null), chips = useRef<HTMLUListElement>(null), picker = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null), [caret, setCaret] = useState(0);
-  const running = window.status === 'running', queued = [...live.queued.steering, ...live.queued.followUp];
+  const running = window.status === 'running', queued = live.queued.steering.length + live.queued.followUp.length;
   // ⌘ or Ctrl down while it runs: the button, as ⌘↵, queues the message for after the run.
   const queueing = useHeld(event => event.metaKey || event.ctrlKey) && running;
   // It is kept as it is typed (`app.draft`): while you look at another window, and when the page is opened again.
@@ -254,7 +258,6 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
   return (
     <div data-keys="chat" className="shrink-0 px-3 pb-3 sm:px-12 sm:pb-4">
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2">
-        <Queued messages={queued} later={live.queued.followUp.length} editable />
         {live.dialogs.map(dialog => <Dialog key={String(dialog.id)} window={window.id} dialog={dialog} />)}
         {window.error && window.status === 'stopped' && <Failure error={window.error} />}
         {/* However much Pi says, the box you type in stays on the page: past a few lines they scroll. */}
@@ -331,7 +334,7 @@ export function Composer({ state, window, live, chat, onSend, ref }: { state: St
                 // Backspace in an empty box takes the last citation off, as it would the letter before the caret.
                 if (event.key === 'Backspace' && !text && cites.length) { event.preventDefault(); unmark(cites.length - 1); keep(citing(cites.slice(0, -1), '')); return; }
                 // ⌥↑ takes the messages still waiting back into the box, to be edited and sent again; the run goes on.
-                if (queued.length && matches(event, 'alt+arrowup') && !event.isComposing) { event.preventDefault(); void takeBack('dequeue'); return; }
+                if (queued && matches(event, 'alt+arrowup') && !event.isComposing) { event.preventDefault(); void takeBack('dequeue'); return; }
                 if (event.shiftKey || event.altKey || event.isComposing) return;
                 if (event.key === 'Enter') { event.preventDefault(); void send(event.metaKey || event.ctrlKey); return; }
                 // ↑ on the first line and ↓ on the last go through what you said; on a line between, they move in the text.

@@ -55,7 +55,7 @@ const drafts = new Map<string, string>(), refusals = new Map<string, { why: stri
  * Esc in here is this agent's while it can be interrupted, as in Pi's view of an agent: the panel, whose Esc is the way
  * back to the lists, does not hear it then. `owner`: what the agent that started this one is called, where only that one can
  * resume it and the list knows it. `onDone`: something was asked, so the agent is worth reading again. */
-function Control({ profile, agent, owner, queued = [], onDone }: { profile: string; agent: Agent; owner?: string; queued?: readonly string[]; onDone: () => Promise<unknown> }) {
+function Control({ profile, agent, owner, onDone }: { profile: string; agent: Agent; owner?: string; onDone: () => Promise<unknown> }) {
   const key = `${profile}/${agent.id}`, can = controls(agent), { word, tone } = stood(agent);
   const [text, setText] = useState(drafts.get(key) ?? ''), [asking, setAsking] = useState(false);
   const refusal = refusals.get(key), refused = refusal?.state === agent.state ? refusal.why : undefined;
@@ -78,7 +78,6 @@ function Control({ profile, agent, owner, queued = [], onDone }: { profile: stri
   const interrupt = () => { if (can.interrupt && !asking) void ask('interruptAgent', { profile, id: agent.id }); };
   return (
     <div className="flex shrink-0 flex-col gap-2 border-border/70 border-t px-3 pt-2.5 pb-3" onKeyDown={event => { if (can.interrupt) escapes(event, interrupt); }}>
-      <Queued messages={queued} />
       {refused && <p role="alert" className="whitespace-pre-wrap rounded-xl border border-error/24 bg-error-surface px-3 py-2 text-foreground/80 text-xs [overflow-wrap:anywhere]">{refused}</p>}
       {can.message && (
         <div className="relative isolate flex items-end gap-2 rounded-2xl bg-card py-1.5 ps-3.5 pe-1.5 shadow-composer after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-black/8 dark:bg-(--surface-raised) dark:shadow-none dark:after:border-white/8">
@@ -127,11 +126,12 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
       {list && list.more > 0 && <More more={list.more} step={SHOWN} onMore={() => setLimit(limit + SHOWN)} />}
     </Section>
   );
+  const queue = chat?.queued?.length ? <Queued messages={chat.queued} /> : null;
   return (
     <>
-      {items.length > 0 ? <Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && agent.state !== 'paused'} profile={profile} onAgent={onAgent} />
+      {items.length > 0 || queue ? <Timeline ref={timeline} key={id} narrow items={items} agents={agents} live={NOTHING} running={agent !== undefined && working(agent) && agent.state !== 'paused'} profile={profile} onAgent={onAgent} footer={queue} />
         : <p className="flex-1 px-6 pt-16 text-center text-muted-foreground text-sm">{!chat ? '' : agent && working(agent) ? 'It has not said anything yet.' : 'There is no chat to show for this agent.'}</p>}
-      {agent ? <Control key={id} profile={profile} agent={agent} owner={owner(agent)} queued={chat?.queued} onDone={read} />
+      {agent ? <Control key={id} profile={profile} agent={agent} owner={owner(agent)} onDone={read} />
         : <p className="shrink-0 truncate border-border/70 border-t px-4 py-2.5 text-center text-muted-foreground text-xs">{under === undefined ? 'An agent of the main chat' : 'An agent of this window'}</p>}
     </>
   );

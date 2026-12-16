@@ -1,0 +1,95 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { Type, type Static } from 'typebox';
+import { Value } from 'typebox/value';
+import { Machine, type Params } from '../../protocol.ts';
+import { profileDirectory } from '../profiles.ts';
+
+/** Even a 64-character profile name has to leave room for windows.sock on macOS. */
+export const workspaceKey = (homeId: string, profile: string) => createHash('sha256').update(`${homeId}:${profile}`).digest('hex').slice(0, 16);
+
+/** One app folder can serve several OPTCHAT_HOMEs. A profile named work in one has not consented in another. */
+const Homes = Type.Record(Type.String(), Type.Object({
+  homeId: Type.String({ pattern: '^[0-9a-f]{16}$' }), machines: Type.Array(Machine),
+}));
+const newHome = () => ({ homeId: randomBytes(8).toString('hex'), machines: [] });
+
+export class Machines {
+  private readonly file: string;
+  private readonly home: string;
+  private readonly changed: (machines: Machine[]) => void;
+  constructor(app: string, home: string, changed: (machines: Machine[]) => void) {
+    this.file = join(app, 'machines.json');
+    this.home = resolve(home);
+    this.changed = changed;
+  }
+
+  /** Read on demand, never losing the old workspace identity by overwriting a bad file. */
+  private read(): Static<typeof Homes> {
+    if (!existsSync(this.file)) return {};
+    const data: unknown = JSON.parse(readFileSync(this.file, 'utf8'));
+    if (!Value.Check(Homes, data)) throw new Error(`Invalid machines file: ${this.file}`);
+    const machines = data[this.home]?.machines ?? [];
+    if (new Set(machines.map(m => m.id)).size !== machines.length) throw new Error(`Duplicate machine ID in ${this.file}`);
+    return data;
+  }
+  private save(homes: Static<typeof Homes>) {
+    mkdirSync(dirname(this.file), { recursive: true });
+    const written = `${this.file}.${process.pid}.new`;
+    writeFileSync(written, `${JSON.stringify(homes, null, 2)}\n`, { mode: 0o600 });
+    renameSync(written, this.file);
+  }
+  get homeId() {
+    const homes = this.read();
+    if (!homes[this.home]) {
+      homes[this.home] = newHome();
+      this.save(homes);
+    }
+    return homes[this.home].homeId;
+  }
+  list() { return { machines: this.read()[this.home]?.machines ?? [] }; }
+
+  private edit(change: (machines: Machine[]) => void) {
+    const homes = this.read();
+    const { machines } = homes[this.home] ??= newHome();
+    change(machines);
+    this.save(homes);
+    this.changed(machines);
+    return { machines };
+  }
+  add(machine: Machine) {
+    return this.edit(machines => {
+      if (machines.some(m => m.id === machine.id)) throw new Error(`Machine ${machine.id} already exists.`);
+      for (const profile of machine.profiles) profileDirectory(this.home, profile);
+      machines.push(machine);
+    });
+  }
+  update(machine: Params<'updateMachine'>) {
+    return this.edit(machines => {
+      const index = find(machines, machine.id), old = machines[index];
+      const same = old.host === machine.host && old.user === machine.user && old.port === machine.port;
+      for (const profile of machine.profiles ?? []) profileDirectory(this.home, profile);
+      machines[index] = { ...machine, profiles: machine.profiles ?? (same ? old.profiles : []) };
+    });
+  }
+  remove({ id }: Params<'removeMachine'>) {
+    return this.edit(machines => machines.splice(find(machines, id), 1));
+  }
+  enable({ id, profile, enabled }: Params<'enableMachine'>) {
+    return this.edit(machines => {
+      const machine = machines[find(machines, id)];
+      // A profile that no longer exists can still be removed.
+      if (enabled) {
+        profileDirectory(this.home, profile);
+        if (!machine.profiles.includes(profile)) machine.profiles.push(profile);
+      } else machine.profiles = machine.profiles.filter(name => name !== profile);
+    });
+  }
+}
+
+function find(machines: Machine[], id: string) {
+  const index = machines.findIndex(machine => machine.id === id);
+  if (index < 0) throw new Error(`No machine named ${id}.`);
+  return index;
+}

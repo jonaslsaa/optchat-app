@@ -76,6 +76,9 @@ The client sends `{ id, method, params }` and gets `{ id, result }` or `{ id, er
 | `importPreview { profile, picked }` | What importing the `picked` conversations (`{ source, id }`) would bring: pi-optchat's `previewImport`. A newer one for the same profile cuts it short. |
 | `importStart { profile, picked, mode, model? }`, `importControl { profile, action }`, `importStatus { profile }` | Starts an import (`append` or `rebuild`) in the Pi that has the profile, on `model` in place of the profile's compactor when one is given, pauses, resumes or discards it, and how it stands: pi-optchat's `startImport`, `controlImport` and `readImport`. |
 | `settings`, `setSettings { theme?, palette?, art?, cwd?, awake?, editor?, reports?, names? }` | The app's own settings, and a change to the ones it names ([setup.md](setup.md)); `editor` is the one files open in, an id of `EDITORS` ([Files the chat names](#files-the-chat-names)); `palette` the theme drawn in light and in dark, `art` whether the sidebar shows a theme's drawing ([Themes](ui.md#themes)), `reports` how reports that arrive together are drawn, and `names` the name a profile is shown by, by its ID (empty or `null`: its ID again). |
+| `machines`, `addMachine`, `updateMachine`, `removeMachine { id }` | The machines configured for this home. Add and update take a [machine](#remote-machines); each answers `{ machines }`, the full list after the change. Removing a machine forgets its configuration, not any remote files. |
+| `enableMachine { id, profile, enabled }` | Give one profile access to a machine or take it away. Answers `{ machines }`. |
+| `sshHosts` | `{ hosts }`: the literal aliases in `~/.ssh/config` and its Includes, not connections or credentials. |
 | `themes`, `openThemes` | Your own themes: the `.json` files in the `themes` folder beside `settings.json`, each as its text (one over 64 KB is not read), which the page reads and checks itself; and that folder opened in the Finder, made first. |
 | `editors`, `openInstructions { profile }` | The editors on this machine and the one a file opens in now, and opening a profile's AGENTS.md in it: the server finds the file, the page names only the profile. |
 | `update`, `updateNow` | What the desktop app's updater is doing (`update`, absent where there is none), and a click on the update button, which takes nothing: the shell looks, asks or opens the release's page ([desktop.md](desktop.md#updates)). Refused where there is no updater. |
@@ -83,11 +86,12 @@ The client sends `{ id, method, params }` and gets `{ id, result }` or `{ id, er
 | `install { what }` | Installs or updates `pi` or `optchat` where the setup says `installable`: only the app's own Pi, and a pi-optchat from npm. Answers once it has started; the rest is pushed. |
 | `signIn { provider }`, `signedIn { provider }` | Opens a terminal where Pi signs you in to `anthropic`, `openai-codex` or `github-copilot`; and whether Pi can use that provider now (`ready` or `not_ready`; refused when Pi cannot tell). The app sees nothing of the sign-in ([setup.md](setup.md)). |
 
-The server pushes four things to every client:
+The server pushes these changes to every client:
 
 - `{ push: 'window', window, error? }` when a window changes (a failed automatic handoff reports its error here): its `status` (`stopped`, `starting`, `idle`, `running`, or `closed`), `error` if its Pi failed, `completionQueued` while waiting for a run to finish, `completing` while its Complete is under way (asked with `complete` or a `/complete` prompt, until its Pi has answered), `completed` once a connected window's conversation is handed off, its `agent` (pi-optchat's id for the conversation it is in, from its `optchat.role`, which heads what the main chat is told of it; it outlives the Pi that said it, and a new conversation has a new one), and the `model` it runs on.
 - `{ push: 'record', window, seq, record }` for every record Pi writes: its session events and extension UI requests, passed through as they are (Pi's `docs/json.md` and `docs/rpc-extension-ui.md`).
 - `{ push: 'settings', settings }` when the settings are changed, and `{ push: 'setup', setup }` as an install runs and when it ends.
+- `{ push: 'machines', machines }` after the server saves a machine list, including a change of profile access.
 - `{ push: 'update', update }` each time the desktop app's updater does something else ([desktop.md](desktop.md#updates)): only from a server whose shell has one.
 
 A profile's images are plain HTTP: `GET /images/<profile>/<name>` for a message's `[image <name>]`. A subagent's tool picture is `GET /images/<profile>/<run>/<index>?token=<the socket's token>` ([Agents](#agents)). A picture a reply names by its path is `GET /file?path=<absolute path>&token=<the socket's token>`: with the token only, an absolute path, resolved with its links followed, to a file that is PNG, JPEG, GIF or WebP by its name (not SVG, which can carry script) and 10 MB at most (`picture` in `src/server/files.ts`). Anything else is a 404. It serves any such file: the agent can read every file you can anyway, and only you see it. Every other path is a file of the built UI (`dist/ui`, [ui.md](ui.md)), with the page at `/`.
@@ -161,6 +165,14 @@ They are pi-optchat's, and so is every rule about them (`config`, `configure` an
 - **The main model is not among them.** It follows what is picked in Pi (`set_model`, which is what the app's `setModel` sends: [The model](#the-model)), and pi-optchat refuses it here.
 - **Instructions** are written with pi-optchat's `saveInstructions`. Pi reads them again each turn, so no Pi has to be told.
 - **The models to choose from** are the ones the profile's main chat can run on (`models`, [The model](#the-model)): its Pi's while it runs, and else those of a Pi started for the question, so they are there with no chat running. Each comes with the levels it thinks at, which is how the page asks for a model only at a level it has: a running Pi refuses a model at a level it has not in the same words as a model it does not list. A model that is not in the list can be typed; pi-optchat says whether it will do.
+
+## Remote machines
+
+A machine has a stable `id` (a [window key](#windows) of at most 64 characters), an SSH `host` (alias, name or address), optional `user` and `port`, and optionally a display `name`, default remote `cwd` and remote `node` and `pi` paths. `addMachine` requires an explicit list of profile IDs in `profiles`; an empty list enables none. `updateMachine` replaces the destination and optional fields by ID. If it omits `profiles`, it keeps the old list **only** when host, user and port are unchanged. Otherwise the new destination starts with no access. A profile must exist to be enabled.
+
+`src/server/remote/machines.ts` replaces `machines.json` atomically beside `settings.json`, never in a profile. Each absolute `OPTCHAT_HOME` path has its own `{ homeId, machines }` there. The random `homeId` survives even an empty list. Hashing it together with the profile ID gives a stable 16-character workspace key, keeping remote socket paths short even for long profile names.
+
+Discovery runs only on request (`ssh-config.ts`). It follows relative `Include` paths from `~/.ssh`, skips repeat files, files over 1 MiB and Includes deeper than 16, and leaves `Match`, `HostName` and other connection settings for OpenSSH. It neither runs SSH nor enables any discovered machine.
 
 ## GitHub
 

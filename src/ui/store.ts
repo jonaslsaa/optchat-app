@@ -479,6 +479,7 @@ export class App {
       if (window.status === 'stopped' && (live?.running || live?.sent && was?.status !== 'stopped')) { this.live(window.id, stopped); void this.read(window.profile); }
       return;
     }
+    if (push.push !== 'record') return;
     const { window, seq, record } = push, last = this.state.live[window]?.seq ?? 0;
     const loading = this.loading.get(window);
     if (loading) { loading.seq = Math.max(loading.seq, seq); return; }

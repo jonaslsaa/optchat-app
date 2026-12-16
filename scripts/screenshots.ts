@@ -1,3 +1,4 @@
+import { machinePage } from '../test/machine-page.ts';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1536,26 +1537,45 @@ async function pictures(browser: Browser, control: Client) {
   }
   await closeGroup();
 
-  // Settings → Machines, in a home of its own with an SSH config of its own: none yet, with the aliases it names; a new one
-  // from one of them; two machines, one that two profiles use (light, dark, narrow); and one edited to a new address.
+  // Real machine list, profile access and edits, with an SSH config of our own and the remote end played by machinePage.
   const remoteHome = join(home, 'remote'), sshConfig = join(remoteHome, 'ssh-config');
   for (const name of ['work', 'notes', 'team']) createProfile(remoteHome, name);
   writeFileSync(sshConfig, 'Host lab gpu-box pi5\n');
   const remote = await startServer({ home: remoteHome, app: join(remoteHome, 'app'), cwd: home, pi, sshConfig, now: () => NOW + 42_000 });
   try {
-    const machines = async (page: Page) => { await page.getByRole('button', { name: 'Settings' }).click(); await page.getByRole('tab', { name: 'Machines' }).click(); };
-    const first = await open(['work'], { at: remote.page });
-    await machines(first);
-    await first.getByRole('button', { name: 'Add lab from your SSH config' }).waitFor();
-    await shot(first, '343-machines-empty');
-    await first.getByRole('button', { name: 'Add lab from your SSH config' }).click();
-    await first.getByRole('textbox', { name: 'Name' }).fill('The lab');
-    await first.getByRole('textbox', { name: 'User' }).fill('dev');
-    await shot(first, '344-machines-add');
-    await first.keyboard.press('Enter');
-    await first.getByRole('listitem', { name: 'The lab' }).waitFor();
+    const machines = async (page: Page) => {
+      const fixture = await machinePage(page);
+      await page.reload();
+      await page.getByRole('button', { name: 'Settings' }).click();
+      await page.getByRole('tab', { name: 'Machines' }).click();
+      return fixture;
+    };
+    const first = await open(['work'], { at: remote.page }), fixture = await machines(first);
+    const button = (name: string) => first.getByRole('button', { name, exact: true });
+    const alias = button('Check lab from your SSH config');
+    await shot(first, '343-machines-empty', alias);
+    await alias.click();
+    await button('Install on lab').waitFor();
+    await shot(first, '344-machines-install');
+    await button('Install on lab').click();
+    await button('Check again').waitFor();
+    await shot(first, '344-machines-login');
+    fixture.check = { status: 'ready', message: 'Connected. Pi is ready.' };
+    await button('Check again').click();
+    await button('Allow work on lab').waitFor();
+    await shot(first, '344-machines-allow');
+    await button('Allow work on lab').click();
+    await first.getByText('Memory synced').waitFor();
+    await shot(first, '344-machines-ready');
+    await button('Manage work').click();
+    await shot(first, '344-machines-manage');
+    await button('Delete offline copy…').click();
+    await shot(first, '344-machines-delete');
+    await button('Cancel').click();
+    await button('Allow another profile…').click();
+    await first.getByRole('combobox', { name: 'Profile to allow' }).selectOption('team');
+    await button('Allow team on lab').click();
     const asked = await connect(remote.url);
-    await asked.request('enableMachine', { id: 'lab', profile: 'team', enabled: true });
     await asked.request('addMachine', { id: 'studio', name: 'Studio Mac', host: 'studio.local', port: 2222, cwd: '~/code', profiles: [] });
     asked.close();
     await first.getByRole('listitem', { name: 'Studio Mac' }).waitFor();
@@ -1566,11 +1586,18 @@ async function pictures(browser: Browser, control: Client) {
       await page.getByRole('listitem', { name: 'Studio Mac' }).waitFor();
       await shot(page, name);
     }
-    await first.getByRole('button', { name: 'Edit The lab' }).click();
+    fixture.check = { status: 'error', message: 'SSH timed out. Check your connection or edit the host, then try again.' };
+    await button('Check Studio Mac').click();
+    await button('Retry').waitFor();
+    await shot(first, '347-machines-retry');
+    fixture.check = { status: 'ready', message: 'Connected. Pi is ready.' };
+    await button('Retry').click();
+    await button('Not now').click();
+    await button('Edit lab').click();
     await first.getByRole('textbox', { name: 'Host' }).fill('lab.example.com');
     await first.getByText('A new address starts with no profiles.', { exact: false }).waitFor();
     await shot(first, '348-machines-edit');
-    await first.getByRole('button', { name: 'Remove…' }).click();
+    await button('Remove…').click();
     await shot(first, '349-machines-remove');
   } finally { await remote.close(); }
   await closeGroup();

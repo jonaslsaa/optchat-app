@@ -15,7 +15,7 @@ type Need = Pick<SetupState['optchat'], 'state' | 'message' | 'command' | 'insta
 type What = Exclude<Params<'install'>['what'], 'all'>;
 type Provider = Params<'signIn'>['provider'];
 /** The accounts Pi signs in to in the browser, by what people call them. */
-const ACCOUNTS = { anthropic: 'Claude', 'openai-codex': 'ChatGPT', 'github-copilot': 'GitHub Copilot' } satisfies Record<Provider, string>;
+export const ACCOUNTS = { anthropic: 'Claude', 'openai-codex': 'ChatGPT', 'github-copilot': 'GitHub Copilot' } satisfies Record<Provider, string>;
 const NEEDS = [['pi', 'Pi'], ['optchat', 'pi-optchat'], ['login', 'A logged-in model']] as const;
 /** What stands between you and a chat, if anything does: the first thing that is missing or too old, said in a notice
  * wherever you are. */

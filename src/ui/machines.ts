@@ -27,7 +27,7 @@ export function machineOf(draft: Draft): { machine: Machine } | { problem: strin
   return { machine: { id, ...set('name'), host, ...set('user'), ...port !== undefined && { port }, ...set('cwd'), ...set('node'), ...set('pi'), profiles: draft.profiles } };
 }
 
-/** The ID a machine reached at `host` gets until one is typed: the host as an ID may be written, and not one that is
+/** The ID a machine reached at `host` gets: the host as an ID may be written, and not one that is
  * `taken` (`lab`, then `lab-2`). A host with no letter or digit gives none. */
 export function machineId(host: string, taken: readonly string[] = []) {
   let id = host.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 60).replace(/[-.]+$/, '');
@@ -40,10 +40,21 @@ export function machineId(host: string, taken: readonly string[] = []) {
 
 type Destination = Pick<Machine, 'host' | 'user' | 'port'>;
 /** Where SSH goes, as you would type it after `ssh`: `dev@lab -p 2222` reads as `dev@lab:2222`. */
-export const address = ({ host, user, port }: Destination) => `${user ? `${user}@` : ''}${host}${port ? `:${port}` : ''}`;
+export const address = ({ host, user, port }: Destination) => `${user ? `${user}@` : ''}${port && host.includes(':') ? `[${host}]` : host}${port ? `:${port}` : ''}`;
 
 /** Whether a change of the address leaves the machine with no profiles: the server starts a new destination with none. */
 export const moved = (old: Destination, next: Destination) => old.host !== next.host || old.user !== next.user || old.port !== next.port;
 
+/** A different address or runtime needs its own setup check. A rename or a change of profiles does not. */
+export const needsCheck = (old: Machine, next: Machine) => moved(old, next) || old.node !== next.node || old.pi !== next.pi || old.cwd !== next.cwd;
+
 /** The aliases of your SSH config that no machine is reached at yet. */
 export const suggested = (hosts: readonly string[], machines: readonly Pick<Machine, 'host'>[]) => hosts.filter(host => !machines.some(machine => machine.host === host));
+
+/** Keep SSH aliases intact. A single colon separates a port; an IPv6 address has several. */
+export function fromAddress(value: string, taken: readonly string[]) {
+  const match = /^(?:([^@\s]+)@)?(\[[^\]]+\]|[^@:\s]+|[^@:\s]*:[^@:\s]*:[^@\s]*)(?::(\d+))?$/.exec(value.trim());
+  if (!match) return;
+  const [, user = '', raw, port = ''] = match, host = raw.replace(/^\[(.*)\]$/, '$1');
+  return { user, host, port, id: machineId(host, taken) };
+}

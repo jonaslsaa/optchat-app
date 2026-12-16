@@ -121,7 +121,7 @@ export function ProfilePicker({ state, label, className, children, onNew, onImpo
 /** A profile's badge: its letters in its colour, on a tint of that, from the name it is shown by. Drawn as T3 Code draws a project's (`ProjectMonogram`): text
  * in an SVG is set on its baseline, so the capitals stand in the tile's middle, which a centred line of text does not give.
  * It is there to tell profiles apart at a glance, and says nothing the name beside it does not. */
-function ProfileBadge({ name }: { name: string }) {
+export function ProfileBadge({ name }: { name: string }) {
   const { letters, colour } = badge(name);
   return (
     <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center">

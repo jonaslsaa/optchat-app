@@ -115,8 +115,8 @@ export function Settings({ state, onClose, onMade }: { state: State; onClose: ()
     appearance: state.settings && <Appearance state={state} settings={state.settings} onOpen={onClose} />,
     // Read when the tab is first shown, not with the page: most never look at it.
     machines: tab === 'machines' || state.machines ? (
-      <Section title="Machines" hint="Other computers you reach over SSH, where agents can work too. A machine is used only by the profiles turned on under it.">
-        <Machines state={state} />
+      <Section title="Machines" hint="Run agents and connected windows on other computers over SSH.">
+        <Machines state={state} visible={tab === 'machines'} />
       </Section>
     ) : null,
     profile: profile !== undefined && config && <>

@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
-import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Machine, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
+import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Machine, type MachineCheck, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
 import { command, current } from '../window.ts';
+import { needsCheck } from './machines.ts';
 import type { Image } from './images.ts';
 import { asTyped, yours, type Place } from './cite.ts';
 import type { Scans, Source } from './imports.ts';
@@ -70,6 +71,8 @@ export interface State {
   /** The machines set up for this home and the aliases your SSH config names, once the settings have read them. */
   machines?: Machine[];
   sshHosts?: string[];
+  /** Checking and installing continue even when Settings is closed. No check ever grants access. */
+  machineChecks?: Record<string, MachineCheck | 'checking' | 'installing'>;
   /** What the desktop app's updater is doing, where the app updates itself: the update button shows it. */
   update?: Updating;
   /** The provider you are signing in to in a terminal, while the page waits for Pi to say it is done. */
@@ -326,12 +329,37 @@ export class App {
   /** The machines, and the aliases of your SSH config to start a new one from, as they are now. */
   async readMachines() {
     const [machines, ssh] = await Promise.all([this.ask('machines', {}), this.ask('sshHosts', {})]);
-    this.set({ ...machines, ...ssh && { sshHosts: ssh.hosts } });
+    if (machines) this.machinesChanged(machines.machines);
+    if (ssh) this.set({ sshHosts: ssh.hosts });
+  }
+  private machinesChanged(machines: Machine[]) {
+    // Don't show an old install offer or readiness result after the destination has changed in another page.
+    const machineChecks = { ...this.state.machineChecks };
+    for (const old of this.state.machines ?? []) {
+      const next = machines.find(machine => machine.id === old.id);
+      if (!next || needsCheck(old, next)) delete machineChecks[old.id];
+    }
+    this.set({ machines, machineChecks });
+  }
+  async checkMachine(id: string, plan?: string) {
+    const pending = plan ? 'installing' : 'checking';
+    this.set({ machineChecks: { ...this.state.machineChecks, [id]: pending } });
+    let result: MachineCheck;
+    try { result = await (plan ? this.request('installMachine', { id, plan }) : this.request('checkMachine', { id })); }
+    catch (error) { result = { status: 'error', message: reason(error) }; }
+    if (this.state.machineChecks?.[id] === pending) this.set({ machineChecks: { ...this.state.machineChecks, [id]: result } });
+  }
+  async signInMachine(params: Params<'signInMachine'>) {
+    try { await this.request('signInMachine', params); } catch (error) { return reason(error); }
+  }
+  async machineMemory(method: 'machineMemory' | 'deleteMachineMemory', params: Params<'machineMemory'>): Promise<Result<'machineMemory'>> {
+    try { return await this.request(method, params); }
+    catch (error) { return { state: 'failed', error: reason(error) }; }
   }
   /** Adds, changes or removes a machine, or turns a profile's use of it on or off. Why not, when the server refuses: that is
    * said beside the machine, and not above the page. */
   async editMachine<M extends 'addMachine' | 'updateMachine' | 'removeMachine' | 'enableMachine'>(method: M, params: Params<M>) {
-    try { this.set({ machines: (await this.request(method, params)).machines }); } catch (error) { return reason(error); }
+    try { this.machinesChanged((await this.request(method, params)).machines); } catch (error) { return reason(error); }
   }
   /** A profile's settings and instructions as its files have them now. */
   async readConfig(profile: string) {
@@ -479,7 +507,7 @@ export class App {
   receive(push: Push) {
     if (push.push === 'settings') { this.set({ settings: push.settings }); return; }
     if (push.push === 'setup') { this.set({ setup: push.setup }); return; }
-    if (push.push === 'machines') { this.set({ machines: push.machines }); return; }
+    if (push.push === 'machines') { this.machinesChanged(push.machines); return; }
     if (push.push === 'update') { this.set({ update: push.update }); return; }
     if (push.push === 'window') {
       const { window } = push, was = this.window(window.id), outside = was?.outside, live = this.state.live[window.id];

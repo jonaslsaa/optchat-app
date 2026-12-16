@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Machine } from '../src/protocol.ts';
-import { address, draftOf, machineId, machineOf, moved, suggested } from '../src/ui/machines.ts';
+import { address, draftOf, fromAddress, machineId, machineOf, moved, suggested } from '../src/ui/machines.ts';
 
 const lab: Machine = { id: 'lab', name: 'The lab', host: 'lab', user: 'dev', port: 2222, cwd: '/work here', profiles: ['work'] };
 
@@ -37,4 +37,12 @@ test('only a new address drops the profiles, and an SSH alias already in use is 
   assert.equal(address(lab), 'dev@lab:2222');
   assert.equal(address({ host: 'box' }), 'box');
   assert.deepEqual(suggested(['box', 'lab', 'pi'], [lab]), ['box', 'pi']);
+});
+
+test('one address keeps the SSH user and port separate from the host, including IPv6', () => {
+  assert.deepEqual(fromAddress(' dev@lab:2222 ', ['lab']), { user: 'dev', host: 'lab', port: '2222', id: 'lab-2' });
+  assert.equal(fromAddress('::1', [])?.host, '::1');
+  const ipv6 = { host: '2001:db8::1', user: 'user', port: 2222 };
+  assert.deepEqual(fromAddress(address(ipv6), []), { ...ipv6, id: '2001-db8-1', port: '2222' });
+  for (const text of ['-p 2222 lab', 'dev@@lab', 'box:abc', '@host']) assert.equal(fromAddress(text, []), undefined);
 });

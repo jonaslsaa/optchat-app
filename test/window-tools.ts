@@ -31,11 +31,11 @@ test('Main opens a conversation, that window opens a sibling, and both ways to C
   }
   const blank = await call(main.id, 'open_window', {});
   const empty = windows.list().windows[1];
-  assert.ok(blank.includes(empty.id));
+  assert.ok(blank.includes(`app window ID: ${empty.id}`));
   assert.partialDeepStrictEqual(empty, { cwd: main.cwd, model: main.model, status: 'stopped' });
   await windows.close({ window: empty.id });
   const answer = await call(main.id, 'open_window', { title: 'Ideas', prompt: 'Which colour?' });
-  assert.match(answer, /Opened window/);
+  assert.match(answer, /Opened conversation/);
   const first = windows.list().windows[1];
   assert.equal(first.name, 'Ideas');
   assert.ok(first.agent && answer.includes(first.agent));
@@ -49,6 +49,7 @@ test('Main opens a conversation, that window opens a sibling, and both ways to C
   assert.match(await call(first.id, 'complete_window', { id: second.agent }), /can only complete itself/);
   assert.match(await call(first.id, 'complete_window', {}), /Complete queued/);
   await t.waitFor(() => assert.equal(first.completed, true));
+  assert.match(await call(main.id, 'complete_window', { id: second.id }), /current conversation ID/);
   assert.match(await call(main.id, 'complete_window', { id: second.agent }), /Conversation completed/);
   assert.equal(second.completed, true);
 });

@@ -21,7 +21,7 @@ export async function windowTool(windows: Windows, origin: WindowState, record: 
   if (!Value.Check(Request, args)) throw new Error('Invalid window request. Use provider/id for a model.');
   const { profile, agent } = origin;
   if (args.action === 'complete') {
-    const matches = (w: WindowState) => w.profile === profile && w.role === 'connected' && (w.agent === args.id || w.id === args.id);
+    const matches = (w: WindowState) => w.profile === profile && w.role === 'connected' && w.agent === args.id;
     const target = origin.role === 'connected' ? origin : args.id && windows.list().windows.find(matches);
     if (!target) throw new Error('No matching connected window in this profile. Use the current conversation ID.');
     if (args.id && !matches(target)) throw new Error('A connected window can only complete itself. Omit id.');
@@ -47,13 +47,14 @@ export async function windowTool(windows: Windows, origin: WindowState, record: 
     provider: provider ?? model.provider, model: args.model ? parts.join('/') : model.model,
     thinking: args.thinking ?? model.thinking,
   } });
-  if (!args.prompt?.trim()) return `Opened empty window ${id}.`;
+  if (!args.prompt?.trim()) return `Opened empty tab (app window ID: ${id}). No conversation to complete yet.`;
   const from = agent ? `connected window ${agent}` : 'Main chat';
   try {
     const { disposition } = await windows.prompt({ window: id, text: `[Opened by ${from} agent, not the user]\n\n${args.prompt}` });
     if (disposition === 'handled') throw new Error('Pi did not start a turn.');
-    return `Opened window ${window.agent ?? id}. Opening message ${disposition}.`;
+    if (!window.agent) throw new Error('Pi did not identify the conversation.');
+    return `Opened conversation ${window.agent}. Opening message ${disposition}.`;
   } catch (error) {
-    throw new Error(`Opened window ${id}, but could not confirm the first message: ${reason(error)}`);
+    throw new Error(`Opened a tab (app window ID: ${id}), but could not confirm the first message: ${reason(error)}`);
   }
 }

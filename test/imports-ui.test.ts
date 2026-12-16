@@ -22,7 +22,7 @@ test('projects are each source\'s own, busiest first, and hold only what is in t
 });
 
 test('a pick is what was ticked of the chosen sources in the range; the filter only hides', () => {
-  const [app] = projects(scans, ['claude'], 'A year', now);
+  const app = projects(scans, ['claude'], 'A year', now, 'code/app');
   let picks = toggled(app, new Set());
   assert.equal(picked(app, picks), 'all');
   assert.deepEqual(chosen(scans, ['claude'], 'A year', now, picks), [{ source: 'claude', id: 'a' }, { source: 'claude', id: 'b' }]);
@@ -38,6 +38,18 @@ test('a pick is what was ticked of the chosen sources in the range; the filter o
   assert.deepEqual(chosen(scans, ['claude'], 'All', now, picks).map(c => c.id), ['a', 'b']);
   // A source that is not chosen any more brings nothing.
   assert.deepEqual(chosen(scans, [], 'All', now, picks), []);
+});
+
+test('select all covers only the visible conversations, even when a title matches part of a project', () => {
+  const shown = projects(scans, ['claude', 'codex'], 'A year', now, 'talk');
+  const hidden = key('claude', 'b'), picks = new Set([hidden]);
+  assert.equal(picked(shown, picks), 'none');
+  picks.add(key('claude', 'a'));
+  assert.equal(picked(shown, picks), 'some');
+  const all = toggled(shown, picks);
+  assert.deepEqual(all, new Set([hidden, key('claude', 'a'), key('claude', 'd'), key('codex', 'a'), key('codex', 'e')]));
+  assert.equal(picked(shown, all), 'all');
+  assert.deepEqual(toggled(shown, all), new Set([hidden]));
 });
 
 test('the footer says what is picked and what it costs through the model it runs on', () => {

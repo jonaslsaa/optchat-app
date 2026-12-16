@@ -57,15 +57,19 @@ export function projects(scans: Scans, sources: readonly Source[], range: Range,
   }
   return rows.sort((a, b) => b.conversations.length - a.conversations.length || b.latest.localeCompare(a.latest) || a.project.localeCompare(b.project));
 }
-/** How much of a project is picked: all, some or none of what it lists. */
-export function picked(project: Project, picks: ReadonlySet<string>): 'all' | 'some' | 'none' {
-  const n = project.conversations.filter(found => picks.has(key(project.source, found.id))).length;
-  return n === 0 ? 'none' : n === project.conversations.length ? 'all' : 'some';
+/** A box covers the conversations shown in one project or in the whole list. */
+export function picked(rows: readonly Project[], picks: ReadonlySet<string>) {
+  let selected = false, missing = false;
+  for (const row of rows) for (const found of row.conversations) {
+    if (picks.has(key(row.source, found.id))) selected = true; else missing = true;
+    if (selected && missing) return 'some';
+  }
+  return selected ? 'all' : 'none';
 }
-/** A press on a project's box: it picks all it lists, or, when all were picked, none. */
-export function toggled(project: Project, picks: ReadonlySet<string>) {
-  const next = new Set(picks), all = picked(project, picks) === 'all';
-  for (const found of project.conversations) next[all ? 'delete' : 'add'](key(project.source, found.id));
+/** Pick everything shown, or, when all of it was picked, clear just that. */
+export function toggled(rows: readonly Project[], picks: ReadonlySet<string>) {
+  const next = new Set(picks), all = picked(rows, picks) === 'all';
+  for (const row of rows) for (const found of row.conversations) next[all ? 'delete' : 'add'](key(row.source, found.id));
   return next;
 }
 /** What is imported: what was picked of the chosen sources, in the range. The filter only hides: what it hides stays picked. */

@@ -86,10 +86,11 @@ class Catalog {
     const socket = this.socket = connect(this.path);
     const ready = Promise.withResolvers<void>();
     socket.once('connect', () => { this.failure = undefined; this.send(ready.resolve); });
-    socket.on('error', error => {
+    socket.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ECONNREFUSED') return; // Main stopped or is restarting.
       if (this.socket === socket && this.failure !== error.message) {
         this.failure = error.message;
-        this.warn(`Could not reach Home. Is pi-optchat 0.14.0 or newer running? ${error.message}`);
+        this.warn(`Could not reach Home: ${error.message}`);
       }
     });
     socket.once('close', () => {
@@ -165,16 +166,20 @@ class Link {
   request() { this.wanted = true; this.online(); }
   online() {
     const { ssh } = this.destination;
-    if (!this.wanted || this.opening || this.socket || this.retry || ssh.status.status === 'offline') return;
+    if (!this.wanted || this.opening || this.socket || this.retry || (ssh.status.status === 'offline' && ssh.status.retry)) return;
     this.opening = true;
     void this.open().catch(error => {
-      if (this.wanted) this.failed(reason(error), 15_000);
+      if (!this.wanted) return;
+      this.report(reason(error));
+      if (ssh.status.status === 'offline' && ssh.status.retry) return; // Transport reconnects and calls online().
+      // Permission and setup failures need user action. Ignore polls from this call; only fresh demand retries.
+      this.wanted = false;
+      this.retry = setTimeout(() => { this.retry = undefined; this.wanted = false; }, ssh.status.status === 'offline' ? 30_000 : 15_000);
     }).finally(() => { this.opening = false; });
   }
-  private failed(message: string, delay: number) {
+  private report(message: string) {
     if (this.failure !== message) this.warn(`${this.destination.machine.id}: ${message}`);
     this.failure = message;
-    if (this.destination.ssh.status.status === 'online') this.retry = setTimeout(() => { this.retry = undefined; this.online(); }, delay);
   }
   private async open() {
     const { machine, ssh } = this.destination, key = this.key;
@@ -183,13 +188,15 @@ class Link {
     await link.ensure({ key, protocol: REMOTE_PROTOCOL, cwd: machine.cwd });
     if (!this.wanted) return;
     const socket = this.socket = connect(this.path);
-    this.connection = link; this.release = link.hold(); this.confirmed = false;
+    const release = link.hold();
+    this.connection = link; this.release = release; this.confirmed = false;
     socket.once('close', () => {
-      this.release?.(); this.release = undefined; this.connection = undefined;
-      if (this.socket !== socket) return;
-      this.socket = undefined;
+      if (this.socket !== socket) { release(); return; }
+      this.release?.(); // May be a new hold taken after an idle → busy transition.
+      this.socket = undefined; this.release = undefined; this.connection = undefined;
       if (!this.confirmed && ssh.status.status === 'online') {
-        this.failed('The worker disconnected before it was ready. Check the remote Pi and pi-optchat versions.', this.delay);
+        this.report('The worker disconnected before it was ready. Check the remote Pi and pi-optchat versions.');
+        this.retry = setTimeout(() => { this.retry = undefined; this.online(); }, this.delay);
         this.delay = Math.min(15_000, this.delay * 2);
       }
       this.online();
@@ -201,5 +208,8 @@ class Link {
       this.wanted = false;
     } catch (error) { this.socket = undefined; socket.destroy(); throw error; }
   }
-  close() { this.wanted = false; clearTimeout(this.retry); this.socket?.destroy(); this.socket = undefined; }
+  close() {
+    this.wanted = false; clearTimeout(this.retry);
+    this.release?.(); this.socket?.destroy(); this.socket = undefined;
+  }
 }

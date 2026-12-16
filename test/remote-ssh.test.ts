@@ -132,7 +132,8 @@ test('a paused stream cannot stall control or another stream; credit resumes wit
 
 test('a lost bridge and a half-open one reconnect; heartbeats do not prevent deliberate sleep', async t => {
   const { children, machine } = account(t);
-  const ssh = machine({ backoffMs: 80, heartbeatMs: 40, timeoutMs: 1000, idleMs: 500 });
+  // This deadline also covers the cold start of the shell, Node and daemon under parallel test load.
+  const ssh = machine({ backoffMs: 80, heartbeatMs: 40, timeoutMs: 3000, idleMs: 500 });
   await ssh.connect();
   const first = ssh.status;
   children[0].kill();

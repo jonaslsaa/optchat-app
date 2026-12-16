@@ -60,9 +60,13 @@ export class Workers {
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-2000); });
     child.stdin.on('error', () => {});
     child.once('error', error => { failure = error.message; });
-    child.once('close', code => { failure ||= `Worker exited (${code}). ${stderr}`; forget(); });
+    child.once('close', (code, signal) => {
+      failure ||= `Worker exited (${code ?? signal}). ${stderr.trim().split('\n').at(-1)}`.trim();
+      if (!child.killed) console.error(`${key}: ${failure}`);
+      forget();
+    });
     try {
-      for (let attempt = 0; attempt < 300; attempt++) {
+      for (let attempt = 0; attempt < 600; attempt++) {
         if (failure) throw new Error(failure);
         if (await listening(socket)) return;
         await wait(50);

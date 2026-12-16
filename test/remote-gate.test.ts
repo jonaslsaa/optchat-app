@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -74,7 +74,8 @@ function accountFor(t: TestContext, home: string) {
   const bridges: ChildProcess[] = [], errors: string[] = [];
   const remote = new Remote({ home, owned: async () => {}, warn: (_, message) => errors.push(message), transport: {
     idleMs: 300, backoffMs: 10, launch(args) {
-      const child = spawn('/bin/sh', ['-c', args.at(-1)!], { cwd: account, env: { HOME: account, PATH: '/usr/bin:/bin',
+      const command = existsSync(join(account, 'deny')) ? 'echo Permission denied >&2; exit 255' : args.at(-1)!;
+      const child = spawn('/bin/sh', ['-c', command], { cwd: account, env: { HOME: account, PATH: '/usr/bin:/bin',
         OPTCHAT_HOME: join(account, 'profiles'), OPTCHAT_APP_HOME: join(account, 'app'), PI_CODING_AGENT_DIR: join(account, 'agent'), OPTCHAT_DAEMON_IDLE_MS: '100' } });
       bridges.push(child); return child;
     },
@@ -83,6 +84,37 @@ function accountFor(t: TestContext, home: string) {
   const lab = { id: 'lab', host: 'lab', node: process.execPath, pi, cwd: '~/project', profiles: ['work', 'personal'] };
   return { account, remote, lab, bridges, errors };
 }
+
+for (const failure of ['SSH login', 'worker setup']) test(`failed ${failure} waits for new demand and recovers without restarting`, async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { account, remote, lab, bridges, errors } = accountFor(t, home);
+  const deny = join(account, 'deny'), missing = join(account, 'missing');
+  if (failure === 'SSH login') writeFileSync(deny, ''); else renameSync(lab.pi, missing);
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await until(() => !!work.machines.length);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  work.send('lab');
+  await until(() => !!errors.length);
+  assert.match(errors[0], failure === 'SSH login' ? /Permission denied/ : /Install Pi/);
+  if (failure === 'SSH login') unlinkSync(deny); else renameSync(missing, lab.pi);
+  work.send('lab'); // Home polls while the original call is pending.
+  await wait(30);
+  assert.equal(bridges.length, 1);
+  t.mock.timers.tick(31_000); // Cooldown and, for a failed worker start, SSH's idle timeout.
+  await wait(30);
+  assert.equal(bridges.length, 1, 'no automatic retries');
+  work.send('lab');
+  await until(() => !!work.replies.length);
+  assert.equal(bridges.length, 2);
+});
+
+test('a stopped Home does not trigger a warning banner', async t => {
+  const home = temporaryHome(), { remote, lab, errors } = accountFor(t, home);
+  createProfile(home, 'work');
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  await remote.announce('work');
+  assert.deepEqual(errors, []);
+});
 
 test('a worker dropping hello is reported and repeated Home requests wait for a retry', async t => {
   const home = temporaryHome(), work = await owner(t, home, 'work', true);

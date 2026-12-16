@@ -41,7 +41,11 @@ export async function packages(piPath?: string) {
 export async function workerSocket(optchat: { path: string; version: string }, dir: string, protocol: number) {
   const code = `import * as files from 'pi-optchat/files';
     console.log(JSON.stringify({ protocol: files.REMOTE_PROTOCOL, socket: files.profileSocket?.(process.argv[1], 'remote') }));`;
-  const { stdout } = await run(process.execPath, ['--input-type=module', '-e', code, dir], { cwd: optchat.path, timeout: 10_000 });
+  const { stdout } = await run(process.execPath, ['--input-type=module', '-e', code, dir], { cwd: optchat.path, timeout: 10_000 })
+    .catch((error: { stderr?: string }) => {
+      const detail = error.stderr?.trim().split('\n').at(-1);
+      throw new Error(`Could not read remote pi-optchat ${optchat.version}'s protocol${detail ? `: ${detail}` : '.'}`);
+    });
   const remote: { protocol?: number; socket?: string } = JSON.parse(stdout);
   if (remote.protocol !== protocol || !remote.socket) throw new Error(`Remote pi-optchat ${optchat.version} uses protocol ${remote.protocol ?? 'unknown'}; Home needs ${protocol}. Update pi-optchat.`);
   return remote.socket;

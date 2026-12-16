@@ -102,6 +102,7 @@ async function daemon() {
   const boot = randomUUID(), homes = new Map<string, { gen: number; supersede: () => void }>();
   let bridges = 0, idle: NodeJS.Timeout;
   const sleep = () => {
+    clearTimeout(idle);
     if (!bridges && !workers.active) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
   };
   const workers = new Workers(root, sleep);
@@ -144,7 +145,7 @@ async function daemon() {
           const { id, op } = frame;
           if (op === 'ping') mux.send({ type: 'res', id, value: 'pong' });
           else if (op === 'worker' || op === 'probe') void (op === 'worker' ? workers.ensure(frame.worker) : probe(frame.pi)).then(value => mux.send({ type: 'res', id, value }),
-            error => mux.send({ type: 'res', id, error: String(error) }));
+            error => mux.send({ type: 'res', id, error: error instanceof Error ? error.message : String(error) }));
           else mux.send({ type: 'res', id, error: 'Unknown operation' });
         } else throw new Error('Invalid remote frame');
       }

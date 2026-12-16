@@ -489,13 +489,13 @@ async function pictures(browser: Browser, control: Client) {
     { role: 'user', content: 'Task', timestamp: NOW - 378_000 },
     { role: 'assistant', content: [{ type: 'text', text: 'The client sends the last sequence number it saw.' }], timestamp: NOW - 276_000 },
   ]);
-  const remote = await open(['remote-agents']);
-  await remote.getByRole('button', { name: 'Agents and GitHub' }).click();
-  await remote.getByRole('complementary').getByText('Offline · Last seen running').waitFor();
-  await shot(remote, '27b-remote-agents');
-  await remote.getByRole('complementary').getByText('How T3 Code reconnects').click();
-  await remote.getByText('Check how T3 Code catches up after a disconnect.').waitFor();
-  await shot(remote, '27c-remote-agent-finished');
+  const remotePanel = await open(['remote-agents']);
+  await remotePanel.getByRole('button', { name: 'Agents and GitHub' }).click();
+  await remotePanel.getByRole('complementary').getByText('Offline · Last seen running').waitFor();
+  await shot(remotePanel, '27b-remote-agents');
+  await remotePanel.getByRole('complementary').getByText('How T3 Code reconnects').click();
+  await remotePanel.getByText('Check how T3 Code catches up after a disconnect.').waitFor();
+  await shot(remotePanel, '27c-remote-agent-finished');
 
   const agentUpdates = await open(['updates']);
   await agentUpdates.getByText('Windows took four seconds').waitFor();

@@ -79,9 +79,9 @@ test('machine requests and pushes: opt in by profile, retain on rename, never in
   createProfile(home, 'personal');
   const before = readFileSync(config, 'utf8');
   writeFileSync(sshConfig, 'Host lab');
-  const server = await startServer({ home, cwd: home, sshConfig });
+  const server = await startServer({ home, cwd: home, sshConfig, pi: { command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] } });
   t.after(() => server.close());
-  const pushed: Push[] = [], client = await connect(server.url), other = await connect(server.url, push => pushed.push(push));
+  const pushed: Push[] = [], client = await connect(server.url), other = await connect(server.url, push => { if (push.push === 'machines') pushed.push(push); });
   t.after(() => { client.close(); other.close(); });
   assert.deepEqual(await client.request('sshHosts', {}), { hosts: ['lab'] });
   assert.deepEqual(await client.request('machines', {}), { machines: [] });

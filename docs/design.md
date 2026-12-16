@@ -55,6 +55,7 @@ More in [ui.md](ui.md#run-it) and [desktop.md](desktop.md#run-it).
 6. The clickable memory tree. Reading it is done: the main chat as the agent reads it, every line opening down to its messages, and a search that finds a message and opens the tree at it ([ui.md](ui.md#memory-view)). Changing it is next.
 7. The GitHub list. Its first part is done: the issues and pull requests the main chat named by link, with how they stand ([ui.md](ui.md#github)). Tracking them is next.
 8. ~~The Electron shell around the same page.~~ Done for macOS and Linux ([desktop.md](desktop.md)): `npm run dist` builds the app and a dmg, or an AppImage for x64 and arm64, and the app updates itself from the releases ([desktop.md](desktop.md#updates)). Linux is an AppImage alone, Ubuntu 24.04 first: one file that runs anywhere and can replace itself without a password, where a `.deb` would need one for each update. Its window has no title bar, with the buttons over the page as T3 Code's, and closing it quits ([desktop.md](desktop.md#linux)). It has not run on a real Ubuntu desktop yet.
+9. [Remote subagents](remote.md). Per-profile opt-in, SSH and the worker link are in place. Memory replication, live remote agent chats and remote connected windows follow.
 
 ## Open
 

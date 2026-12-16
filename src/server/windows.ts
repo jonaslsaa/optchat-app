@@ -12,6 +12,7 @@ import { localHost, type LocalOptions, type Target, type Versions, type WindowHo
 import { opens, project, type Projection } from './window-records.ts';
 
 export interface WindowsOptions extends LocalOptions {
+  announce?(profile: string): Promise<void> | undefined;
   app: string;
   push(push: Push): void;
 }
@@ -463,6 +464,8 @@ export class Windows {
       await pi.request({ type: 'get_state' });
       attached();
       if (!opens(opened)) throw new Error(opened.fault ?? `pi-optchat did not open the profile. Is pi-optchat ${MINIMUM_OPTCHAT} or newer installed in this Pi? (pi install npm:pi-optchat)`);
+      if (!joins) await this.options.announce?.(state.profile);
+      attached();
       // The model picked before it ran. A Pi that cannot take it does not start, and says why; the pick is kept, so that the
       // next message does not go to another model unasked.
       await this.choose(opened, pi, opened.pick);

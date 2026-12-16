@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Mux, VERSION, type Control } from './mux.ts';
+import { Workers } from './workers.ts';
 import { probe } from './probe.ts';
 
 const file = process.argv[1] ?? '', root = dirname(file), socket = join(root, `daemon-v${VERSION}.sock`), logPath = join(root, 'daemon.log');
@@ -101,8 +102,9 @@ async function daemon() {
   const boot = randomUUID(), homes = new Map<string, { gen: number; supersede: () => void }>();
   let bridges = 0, idle: NodeJS.Timeout;
   const sleep = () => {
-    if (!bridges) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
+    if (!bridges && !workers.active) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
   };
+  const workers = new Workers(root, sleep);
   const server = createServer(client => {
     clearTimeout(idle);
     bridges++;
@@ -137,10 +139,11 @@ async function daemon() {
         mux.send({ type: 'welcome', v: VERSION, boot, gen: frame.gen });
       } else {
         if (frame.type === 'open' && frame.kind === 'echo') mux.attach(frame.ch, new PassThrough());
+        else if (frame.type === 'open' && frame.kind === 'worker') mux.attach(frame.ch, workers.connect(frame.key));
         else if (frame.type === 'req') {
           const { id, op } = frame;
           if (op === 'ping') mux.send({ type: 'res', id, value: 'pong' });
-          else if (op === 'probe') void probe(frame.pi).then(value => mux.send({ type: 'res', id, value }),
+          else if (op === 'worker' || op === 'probe') void (op === 'worker' ? workers.ensure(frame.worker) : probe(frame.pi)).then(value => mux.send({ type: 'res', id, value }),
             error => mux.send({ type: 'res', id, error: String(error) }));
           else mux.send({ type: 'res', id, error: 'Unknown operation' });
         } else throw new Error('Invalid remote frame');

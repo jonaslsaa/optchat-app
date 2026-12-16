@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { hostname, homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
 
 const run = promisify(execFile);
@@ -13,8 +13,10 @@ async function ask(command: string, args: string[]) {
 }
 
 /** As in Setup, ask Pi where it loads its packages from. A global npm install isn't necessarily in this Pi. */
-async function packages(piPath?: string) {
-  const path = (piPath ? [piPath] : (process.env.PATH ?? '').split(':').filter(isAbsolute).map(dir => join(dir, 'pi'))).find(path => {
+export async function packages(piPath?: string) {
+  const command = piPath?.replace(/^~\//, homedir() + '/') ?? 'pi';
+  const candidates = command.includes('/') ? [resolve(command)] : (process.env.PATH ?? '').split(':').filter(isAbsolute).map(dir => join(dir, command));
+  const path = candidates.find(path => {
     try {
       if (!statSync(path).isFile()) return false;
       accessSync(path, constants.X_OK);

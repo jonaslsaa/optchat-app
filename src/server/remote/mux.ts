@@ -1,14 +1,17 @@
 import type { Duplex, Readable, Writable } from 'node:stream';
 
 export const VERSION = 2;
+export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
+export type WorkerChannel = { kind: 'worker'; key: string };
 export type Control =
   | { type: 'hello'; v: number; home: string; gen: number }
   | { type: 'welcome'; v: number; boot: string; gen: number }
   | { type: 'incompatible'; version: number }
   | { type: 'superseded' }
   | { type: 'req'; id: number; op: 'ping' | 'probe'; pi?: string }
+  | { type: 'req'; id: number; op: 'worker'; worker: WorkerSpec }
   | { type: 'res'; id: number; value?: unknown; error?: string }
-  | { type: 'open'; ch: number; kind: 'echo' };
+  | ({ type: 'open'; ch: number } & ({ kind: 'echo' } | WorkerChannel));
 type Frame = Control | { type: 'data'; ch: number; bytes: string } | { type: 'credit'; ch: number; n: number } | { type: 'close'; ch: number; abort?: true };
 
 const CHUNK = 48 * 1024, WINDOW = 2 * CHUNK, MAX_LINE = 128 * 1024, MAX_QUEUE = 1024 * 1024;
@@ -73,10 +76,10 @@ export class Mux {
     }
   }
 
-  open(stream: Duplex, kind: 'echo') {
+  open(stream: Duplex, target: 'echo' | WorkerChannel) {
     const ch = ++this.next;
     this.attach(ch, stream);
-    this.send({ type: 'open', kind, ch });
+    this.send({ type: 'open', ch, ...(target === 'echo' ? { kind: target } : target) });
   }
 
   attach(ch: number, stream: Duplex) {

@@ -74,6 +74,15 @@ test('first use uploads a private helper; reconnect reuses the artifact and the 
   assert.equal(statSync(installed).ino, first.ino);
 });
 
+test('the helper checks the installed remote protocol before launching a worker', async t => {
+  const { plugin, machine } = account(t);
+  mkdirSync(join(plugin, 'dist'));
+  writeFileSync(join(plugin, 'dist', 'files.js'), 'exports.REMOTE_PROTOCOL = 42;');
+  const link = await machine().connect();
+  await assert.rejects(link.ensure({ key: '0123456789abcdef', protocol: 43 }), /protocol 42; Home needs 43/);
+  assert.equal(await link.ping(), 'pong');
+});
+
 test('newest bridge fences only its Home, even during concurrent first installs', async t => {
   const { machine } = account(t);
   const old = machine(), other = machine({}, 'other'), fresh = machine();

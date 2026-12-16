@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type Socket } from 'node:net';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { test, type TestContext } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { describeOwner, lockProfile, profileOwner, profileSocket } from 'pi-optchat/files';
+import { Machines } from '../src/server/remote/machines.ts';
+import { Remote } from '../src/server/remote/remote.ts';
+import { startServer } from '../src/server/server.ts';
+import { createProfile, temporaryHome } from './support.ts';
+
+async function until(check: () => boolean) {
+  for (let i = 0; i < 1000; i++) { if (check()) return; await wait(10); }
+  assert.fail(`Timed out: ${check}`);
+}
+
+/** A stand-in Home: keep the catalog open, send one message down each new link and collect the worker's answer. */
+async function owner(t: TestContext, home: string, name: string) {
+  const directory = createProfile(home, name);
+  let catalog: Socket | undefined;
+  const machines: string[][] = [], links = new Map<string, Socket>();
+  const replies: { machine: string; pid: number; cwd: string; text: string }[] = [];
+  const server = createServer(socket => {
+    let machine: string;
+    socket.on('close', () => { if (links.get(machine) === socket) links.delete(machine); });
+    createInterface({ input: socket }).on('line', line => {
+      const frame = JSON.parse(line);
+      if (frame.kind === 'machines') { catalog = socket; machines.push(frame.machines); }
+      else if (frame.kind === 'link') {
+        machine = frame.machine; links.set(machine, socket);
+        socket.write(JSON.stringify({ text: `from ${name} 🌍` }) + '\n');
+      } else replies.push({ machine, ...frame });
+    });
+  });
+  server.listen(profileSocket(directory, 'remote'));
+  await once(server, 'listening');
+  t.after(() => { server.close(); });
+  return { directory, machines, links, replies, send(machine: string, kind = 'connect') {
+    catalog!.write(JSON.stringify({ machine, kind }) + '\n');
+  } };
+}
+
+test('two profiles share SSH, two aliases on that same account keep separate workers, a dropped bridge reuses Pi', async t => {
+  const home = temporaryHome(), account = temporaryHome(), pi = join(account, 'pi');
+  const work = await owner(t, home, 'work'), personal = await owner(t, home, 'personal');
+  const plugin = fileURLToPath(import.meta.resolve('pi-optchat/package.json'));
+  mkdirSync(join(account, 'project'));
+  writeFileSync(pi, `#!${process.execPath}
+    const fs = require('node:fs'), path = require('node:path');
+    if (process.argv[2] === '--version') return console.log('1.6.0');
+    if (process.argv[2] === 'list') return console.log(path.dirname(${JSON.stringify(plugin)}));
+    require('node:assert/strict').deepEqual(process.argv.slice(2,6), ['--mode','rpc','--no-session','--optchat-worker']);
+    const dir = process.argv[6];
+    setInterval(() => { if (!fs.existsSync(dir)) process.exit(); }, 250);
+    process.stdin.on('end', () => process.exit()).resume();
+    require('node:net').createServer(socket => {
+      require('node:readline').createInterface({input: socket}).on('line', line => {
+        socket.write(JSON.stringify({pid: process.pid, cwd: process.cwd(), text: JSON.parse(line).text}) + '\\n');
+      });
+    }).listen(path.join(dir,'remote.sock'));
+  `, { mode: 0o700 });
+  const bridges: ChildProcess[] = [], errors: string[] = [];
+  const remote = new Remote({ home, owned: async () => {}, warn: (_, message) => errors.push(message), transport: {
+    idleMs: 300, backoffMs: 10, launch(args) {
+      const child = spawn('/bin/sh', ['-c', args.at(-1)!], { cwd: account, env: { HOME: account, PATH: '/usr/bin:/bin',
+        OPTCHAT_HOME: join(account, 'profiles'), OPTCHAT_APP_HOME: join(account, 'app'), PI_CODING_AGENT_DIR: join(account, 'agent'), OPTCHAT_DAEMON_IDLE_MS: '100' } });
+      bridges.push(child); return child;
+    },
+  } });
+  t.after(() => remote.close());
+  const lab = { id: 'lab', host: 'lab', node: process.execPath, pi, cwd: '~/project', profiles: ['work', 'personal'] };
+  remote.configure('home', [lab, { ...lab, id: 'other', profiles: ['work'] }]);
+  await until(() => !!work.machines.length && !!personal.machines.length);
+  assert.deepEqual(work.machines, [['lab', 'other']]);
+  assert.deepEqual(personal.machines, [['lab']]);
+  assert.equal(bridges.length, 0);
+  work.send('lab'); work.send('lab'); personal.send('lab');
+  await until(() => work.replies.length === 1 && personal.replies.length === 1);
+  assert.equal(bridges.length, 1);
+  work.send('other');
+  await until(() => work.replies.length === 2);
+  assert.equal(bridges.length, 2);
+  assert.equal(new Set([...work.replies, ...personal.replies].map(r => r.pid)).size, 3);
+  assert.equal(work.replies[0].text, 'from work 🌍');
+  assert.equal(work.replies[0].cwd, join(account, 'project'));
+  assert.equal(personal.replies[0].text, 'from personal 🌍');
+  bridges[0].kill();
+  await until(() => !work.links.has('lab') && !personal.links.size);
+  work.send('lab');
+  await until(() => work.replies.length === 3);
+  assert.deepEqual(work.replies[2], work.replies[0]);
+  work.send('lab', 'idle');
+  await until(() => !work.links.has('lab'));
+  assert.ok(work.links.has('other'), 'the busy link stayed awake');
+  work.send('lab');
+  await until(() => work.replies.length === 4);
+  assert.deepEqual(work.replies[3], work.replies[0]);
+  remote.configure('home', [{ ...lab, profiles: ['personal'] }]);
+  await until(() => !work.links.size);
+  assert.deepEqual(errors, []);
+});
+
+test('server startup announces to an outside owner, starts only opted-in profiles and reaps a Pi still starting at quit', async t => {
+  const home = temporaryHome(), app = join(home, 'app'), stopped = join(home, 'stopped');
+  const work = await owner(t, home, 'work'), mute = createProfile(home, 'mute');
+  createProfile(home, 'other');
+  const unlock = await lockProfile(work.directory, describeOwner({ profile: 'work', pid: process.pid, host: 'terminal', cwd: home }));
+  t.after(unlock);
+  process.env.FAKE_PI_STOPPED = stopped;
+  t.after(() => { delete process.env.FAKE_PI_STOPPED; });
+  new Machines(app, home, () => {}).add({ id: 'lab', host: 'lab', profiles: ['work', 'mute'] });
+  const server = await startServer({ home, app, cwd: home, pi: { command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] } });
+  try {
+    await until(() => !!work.machines.length && existsSync(profileSocket(mute, 'windows')));
+    assert.deepEqual(work.machines, [['lab']]);
+  } finally { await server.close(); }
+  assert.equal(readFileSync(stopped, 'utf8'), 'mute owner\n');
+  assert.equal(await profileOwner(mute), undefined);
+  assert.equal((await profileOwner(work.directory))?.pid, process.pid);
+});

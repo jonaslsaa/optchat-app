@@ -145,6 +145,7 @@ export type Machine = Static<typeof Machine>;
 const MachineProfile = Type.Object({ id: MachineId, profile: Type.String() });
 const MachineMemory = Type.Object({ state: Type.Enum(['idle', 'syncing', 'complete', 'offline', 'failed', 'deleted']), error: Type.Optional(Type.String()) });
 const Machines = Type.Object({ machines: Type.Array(Machine) });
+const Connections = Type.Record(Type.String(), Type.Enum(['disconnected', 'connecting', 'online', 'offline']));
 /** A setup check is a snapshot, not a connection indicator. Only an explicit install may echo the plan. */
 const MachineCheck = Type.Object({
   status: Type.Enum(['ready', 'install', 'login', 'error']), message: Type.String(), plan: Type.Optional(Type.String()),
@@ -480,7 +481,7 @@ export const methods = {
   importStatus: method(Type.Object({ profile: Type.String() }), Status),
 
   /** Machines set up for this home, including ones no profile uses yet. */
-  machines: method(none, Machines),
+  machines: method(none, Type.Object({ ...Machines.properties, connections: Connections })),
   /** Last observed sync state; reading it never wakes SSH. Delete removes just the offline copy until next use. */
   machineMemory: method(MachineProfile, MachineMemory),
   deleteMachineMemory: method(MachineProfile, MachineMemory),
@@ -542,6 +543,7 @@ export const Push = Type.Union([
   Type.Object({ push: Type.Literal('record'), window: Type.String(), seq: id, record: PiRecord }),
   Type.Object({ push: Type.Literal('settings'), settings: Settings }),
   Type.Object({ push: Type.Literal('machines'), ...Machines.properties }),
+  Type.Object({ push: Type.Literal('connections'), connections: Connections }),
   Type.Object({ push: Type.Literal('setup'), setup: Setup }),
   Type.Object({ push: Type.Literal('update'), update: Updating }),
 ]);

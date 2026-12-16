@@ -101,10 +101,14 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   }
   let settings = readSettings(app), updating: Updating | undefined;
   const setup = new Setup({ app, cwd, pi, npm, opener, push: setup => push({ push: 'setup', setup }), installed: () => void everywhere(), latest, built });
-  const remote = new Remote({ home, owned: profile => windows.owned(profile), warn(profile, error) {
-    const window = windows.list().windows.find(w => w.profile === profile && w.role === 'main');
-    if (window) push({ push: 'window', window, error });
-  } });
+  const remote = new Remote({
+    home, owned: profile => windows.owned(profile),
+    changed: () => push({ push: 'connections', connections: remote.connections() }),
+    warn(profile, error) {
+      const window = windows.list().windows.find(w => w.profile === profile && w.role === 'main');
+      if (window) push({ push: 'window', window, error });
+    },
+  });
   const agents = new Agents(home, { remote, start: profile => windows.owned(profile) });
   // A window runs in the folder the settings name, unless that folder is gone since it was kept.
   const windows: Windows = new Windows({ home, app, grace, push, remote, announce: profile => remote.announce(profile), cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
@@ -175,7 +179,8 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       await setup.openTerminal(`remote-${id}-${provider ?? 'pi'}`, signInCommand(machine(id), provider));
       return {};
     },
-    machines: () => machines.list(), addMachine: params => machines.add(params), updateMachine: params => machines.update(params),
+    machines: () => ({ ...machines.list(), connections: remote.connections() }),
+    addMachine: params => machines.add(params), updateMachine: params => machines.update(params),
     removeMachine: params => machines.remove(params), enableMachine: params => machines.enable(params), sshHosts: async () => ({ hosts: await sshHosts(sshConfig) }),
     settings: () => settings,
     setSettings: params => { settings = writeSettings(app, settings, params); push({ push: 'settings', settings }); changed?.(settings); return settings; },

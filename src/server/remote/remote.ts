@@ -15,6 +15,7 @@ type Options = {
   home: string;
   owned(profile: string): Promise<void>;
   warn(profile: string, message: string): void;
+  changed?(): void;
   transport?: ConstructorParameters<typeof Transport>[2];
 };
 const announce = (socket: Socket, frame: Announcement, done?: () => void) => socket.write(JSON.stringify(frame) + '\n', done);
@@ -53,6 +54,7 @@ export class Remote {
       // Two SSH aliases can reach the same account. Fence and namespace both the transport and its workers by id.
       const identity = `${homeId}:${id}`;
       const ssh = new Transport(machine, identity, { ...this.options.transport, changed: state => {
+        this.options.changed?.();
         if (state.status === 'online') for (const catalog of this.catalogs.values()) catalog.online(ssh);
       } });
       this.destinations.set(id, { machine, identity, ssh });
@@ -73,6 +75,10 @@ export class Remote {
       }
       catalog.update([...this.destinations.values()].filter(d => d.machine.profiles.includes(profile)));
     }
+  }
+  /** Snapshot of the existing SSH transports. Never connect to draw Settings. */
+  connections() {
+    return Object.fromEntries([...this.destinations].map(([id, { ssh }]) => [id, ssh.status.status]));
   }
   /** Resolve through the profile's opt-in, never by machine ID alone. */
   destination(profile: string, machine: string) {

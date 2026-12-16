@@ -1764,7 +1764,13 @@ test('the window picker owns Esc; a remote window queues only prompts offline an
   await page.keyboard.press('Escape');
   await question.waitFor({ state: 'hidden' });
   await queue.getByText('Run the full suite').waitFor();
+  await page.getByText('lab is offline').click();
+  const card = page.getByRole('listitem', { name: 'lab' });
+  await card.getByText('Offline', { exact: true }).waitFor();
+  assert.equal(await focused(page), 'Check lab');
   lab.reconnect();
+  await card.getByText('Connected', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
   await page.getByText('The full suite passed.').waitFor();
   await page.getByText('2 summaries to write').waitFor();
   assert.equal(await queue.count(), 0);

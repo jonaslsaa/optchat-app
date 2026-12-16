@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronsUpDownIcon, CircleMinusIcon, DownloadIcon, EllipsisIcon, PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
+import { CheckIcon, ChevronsUpDownIcon, CircleMinusIcon, DownloadIcon, EllipsisIcon, PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon, TriangleAlertIcon, WifiOffIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Machine, MachineCheck, Params, Result } from '../protocol.ts';
 import { escapes, MACHINE, useOverlay, walk } from './keys.ts';
@@ -34,12 +34,18 @@ function labelOf(state: State, profile: string) {
 }
 const PANEL = 'border-t p-3.5';
 const ACTIONS = 'mt-4 flex flex-wrap items-center justify-end gap-2';
-const LABEL = { idle: 'Syncs on first use', syncing: 'Syncing memory…', complete: 'Memory synced', offline: 'Offline', failed: 'Sync failed', deleted: 'Offline copy deleted' };
+const CONNECTION = { disconnected: 'On demand', connecting: 'Connecting…', online: 'Connected', offline: 'Offline' };
+const LABEL = { idle: 'Syncs on first use', syncing: 'Syncing memory…', complete: 'Memory synced', offline: 'Sync paused', failed: 'Sync failed', deleted: 'Offline copy deleted' };
 
 function MachineCard({ state, machine, visible, edit }: { state: State; machine: Machine; visible: boolean; edit: () => void }) {
   const { id, profiles } = machine, name = machine.name ?? machine.host;
+  const connection = profiles.length && state.connections && Object.hasOwn(state.connections, id) ? state.connections[id] : 'disconnected';
+  const selected = state.profile && state.selected[state.profile];
+  const fromOffline = state.windows.some(w => w.id === selected && w.machine === id && w.offline);
   const check = state.machineChecks && Object.hasOwn(state.machineChecks, id) ? state.machineChecks[id] : undefined;
   const pending = typeof check === 'string', ready = check && !pending && check.status === 'ready';
+  const status = profiles.length ? CONNECTION[connection] : ready && 'Ready';
+  const checked = profiles.length ? connection === 'online' : ready;
   const [panel, show] = useState<Access | 'allow' | 'closed'>();
   const access = typeof panel === 'object' ? panel : undefined;
   const choices = byName(state).filter(profile => !profiles.includes(profile));
@@ -48,15 +54,17 @@ function MachineCard({ state, machine, visible, edit }: { state: State; machine:
   const setup = check && !pending && !ready && panel !== 'closed' && !access;
   const consent = ready && choices.length > 0 && (panel === 'allow' || (!panel && !profiles.length));
   const offer = !setup && choices.length > 0 && (ready || profiles.length > 0);
-  const description = ready ? [check.message, check.node && `Node ${check.node}`, check.pi && `Pi ${check.pi}`, check.optchat && `pi-optchat ${check.optchat}`].filter(Boolean).join(' · ') : '';
+  const description = checked && ready ? [check.message, check.node && `Node ${check.node}`, check.pi && `Pi ${check.pi}`, check.optchat && `pi-optchat ${check.optchat}`].filter(Boolean).join(' · ') : '';
   const details = [address(machine) !== name && address(machine), machine.cwd].filter(Boolean).join(' · ');
   return <>
     <div className="flex items-center gap-2 px-3 py-2.5">
       <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0"><p className="truncate font-medium">{name}</p>{details && <p className="truncate font-mono text-muted-foreground text-xs">{details}</p>}</div>
-      {ready && <span title={description} className="ms-1 inline-flex items-center gap-1 text-muted-foreground text-xs"><CheckIcon className="size-3.5 text-success-foreground" />Ready</span>}
+      {!pending && status && <span title={description} className="ms-1 inline-flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
+        {connection === 'offline' ? <WifiOffIcon className="size-3.5 text-warning-foreground" /> : checked && <CheckIcon className="size-3.5 text-success-foreground" />}{status}
+      </span>}
       <div className="ms-auto flex shrink-0">
-        {!pending && !setup && !consent && !access && <Button variant="ghost-muted" size="xs" aria-label={`Check ${name}`} onClick={() => start()}>{ready ? <RefreshCwIcon /> : 'Check'}</Button>}
+        {!pending && !setup && !consent && !access && <Button autoFocus={visible && fromOffline} variant="ghost-muted" size="xs" aria-label={`Check ${name}`} onClick={() => start()}>{checked ? <RefreshCwIcon /> : 'Check'}</Button>}
         <Button variant="ghost-muted" size="xs" disabled={pending} aria-label={`Edit ${name}`} onClick={edit}>Edit</Button>
       </div>
     </div>

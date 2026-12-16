@@ -266,6 +266,9 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('navigation', { name: 'Windows' }).getByText('Check the Linux build', { exact: true }).hover();
     await page.getByRole('button', { name: 'Forget window' }).click();
     await shot(page, '364-forget-window');
+    await page.keyboard.press('Escape');
+    await page.getByText('lab is offline').click();
+    await shot(page, '365-machines-offline', page.getByText('Offline', { exact: true }));
     await page.context().close();
   }
 

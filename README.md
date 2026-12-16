@@ -39,7 +39,7 @@ The Memory view shows what the agent reads this turn, one line each: an icon say
 
 ## Work on another machine
 
-In **Settings → Machines**, pick an SSH alias or enter `user@host`. OptChat checks the machine, offers to install missing tools and walks you through signing in to Pi there. Your sign-in stays on that machine.
+In **Settings → Machines**, pick an SSH alias or enter `user@host`. OptChat checks the machine, offers to install missing tools and walks you through signing in to Pi there. Your sign-in stays on that machine. The list shows which machines are connected without waking idle ones.
 
 Choose which profiles can use it. Each one shares a full copy of its memory. Work can start while the copy catches up. To remove the copy, use the profile’s **⋯ → Delete offline copy** before turning off access.
 

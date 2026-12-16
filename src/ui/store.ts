@@ -70,6 +70,7 @@ export interface State {
   setup?: Setup;
   /** The machines set up for this home and the aliases your SSH config names, the latter only once Settings has read them. */
   machines?: Machine[];
+  connections?: Result<'machines'>['connections'];
   sshHosts?: string[];
   /** Checking and installing continue even when Settings is closed. No check ever grants access. */
   machineChecks?: Record<string, MachineCheck | 'checking' | 'installing'>;
@@ -510,6 +511,7 @@ export class App {
   receive(push: Push) {
     if (push.push === 'settings') { this.set({ settings: push.settings }); return; }
     if (push.push === 'setup') { this.set({ setup: push.setup }); return; }
+    if (push.push === 'connections') { this.set({ connections: push.connections }); return; }
     if (push.push === 'machines') { this.machinesChanged(push.machines); return; }
     if (push.push === 'update') { this.set({ update: push.update }); return; }
     if (push.push === 'window') {

@@ -8,14 +8,18 @@ export async function remotePage(page: Page, profile: string, now = Date.now()) 
   const window: WindowState = { id: `${profile}/w-lab`, profile, role: 'connected', machine: 'build-box', cwd: '~/workspace', status: 'stopped', seq: 0,
     model: { provider: 'openai', model: 'GPT-6.3 Astra', thinking: 'high' } };
   const messages: object[] = [];
+  let update: () => void;
   let push: (change: Partial<WindowState>) => void;
   await page.routeWebSocket('**/*', socket => {
     const server = socket.connectToServer();
     const send = (message: ServerMessage) => socket.send(JSON.stringify(message));
+    const connections = () => ({ 'build-box': window.offline ? 'offline' : 'online', studio: 'disconnected' } as const);
+    update = () => send({ push: 'connections', connections: connections() });
     push = change => send({ push: 'window', window: Object.assign(window, change) });
     socket.onMessage(frame => {
       const req: Request = JSON.parse(String(frame)), { id } = req;
-      if (req.method === 'machines') return send({ id, result: { machines: [
+      if (req.method === 'machineMemory') return send({ id, result: { state: req.params.id === 'studio' ? 'idle' : 'complete' } });
+      if (req.method === 'machines') return send({ id, result: { connections: connections(), machines: [
         { id: 'build-box', name: 'lab', host: 'build-box', cwd: '~/workspace', profiles: [profile] }, { id: 'studio', host: 'studio', profiles: [profile] }, { id: 'private', host: 'private', profiles: [] },
       ] } });
       if (req.method === 'remoteFolders') {
@@ -58,10 +62,11 @@ export async function remotePage(page: Page, profile: string, now = Date.now()) 
   });
   await page.reload();
   return {
-    disconnect: (status = window.status) => push({ offline: true, status }),
+    disconnect: (status = window.status) => { push({ offline: true, status }); update(); },
     reconnect() {
       messages.push({ role: 'user', content: window.queue!.items[0].text, timestamp: now + 4000 }, { role: 'assistant', timestamp: now + 5000, content: [{ type: 'text', text: 'The full suite passed.' }] });
       push({ offline: undefined, status: 'idle', queue: undefined, seq: 5 });
+      update();
     },
   };
 }

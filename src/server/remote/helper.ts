@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Mux, VERSION, type Control } from './mux.ts';
+import { replicaChannel } from './replica-store.ts';
 import { Workers } from './workers.ts';
 import { probe } from './probe.ts';
 
@@ -141,6 +142,7 @@ async function daemon() {
       } else {
         if (frame.type === 'open' && frame.kind === 'echo') mux.attach(frame.ch, new PassThrough());
         else if (frame.type === 'open' && frame.kind === 'worker') mux.attach(frame.ch, workers.connect(frame.key));
+        else if (frame.type === 'open' && frame.kind === 'replica') mux.attach(frame.ch, replicaChannel(workers.directory(frame.key), frame));
         else if (frame.type === 'req') {
           const { id, op } = frame;
           if (op === 'ping') mux.send({ type: 'res', id, value: 'pong' });

@@ -1,10 +1,11 @@
 import { connect, type Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import { profileSocket, REMOTE_PROTOCOL, type Announcement, type CatalogEvent } from 'pi-optchat/files';
-import type { Machine } from '../../protocol.ts';
+import type { Machine, Params } from '../../protocol.ts';
 import { reason } from '../pi.ts';
 import { profileDirectory } from '../profiles.ts';
 import { workspaceKey } from './machines.ts';
+import { Replica } from './replica.ts';
 import { Transport } from './transport.ts';
 
 type Destination = { machine: Machine; identity: string; ssh: Transport };
@@ -49,7 +50,7 @@ export class Remote {
       if (!catalog) {
         let dir: string;
         try { dir = profileDirectory(this.options.home, profile); } catch { continue; } // A deleted profile.
-        catalog = new Catalog(profileSocket(dir, 'remote'), profile, message => this.options.warn(profile, message));
+        catalog = new Catalog(dir, profile, message => this.options.warn(profile, message));
         this.catalogs.set(profile, catalog);
         void this.options.owned(profile).then(() => this.announce(profile), error => {
           if (this.catalogs.get(profile) === catalog) this.options.warn(profile, reason(error));
@@ -64,6 +65,17 @@ export class Remote {
     if (!destination?.machine.profiles.includes(profile)) throw new Error(`Machine ${machine} is not enabled for profile ${profile}.`);
     return destination;
   }
+  private memoryLink({ profile, id }: Params<'machineMemory'>) {
+    const link = this.catalogs.get(profile)?.link(id);
+    if (!link) throw new Error(`Machine ${id} is not enabled for ${profile}.`);
+    return link;
+  }
+  machineMemory(params: Params<'machineMemory'>) { return this.memoryLink(params).replica.status; }
+  deleteMachineMemory(params: Params<'deleteMachineMemory'>) {
+    const link = this.memoryLink(params);
+    return link.replica.delete(link.destination.ssh);
+  }
+  useMemory(profile: string, id: string) { this.memoryLink({ profile, id }).replica.use(); }
   /** Called as soon as Pi owns the profile, before the first prompt, and on a change of owner. */
   announce(profile: string) { return this.catalogs.get(profile)?.start(); }
   close() {
@@ -76,6 +88,7 @@ export class Remote {
 class Catalog {
   private readonly path: string;
   private readonly profile: string;
+  private readonly dir: string;
   private readonly warn: (message: string) => void;
   private readonly links = new Map<string, Link>();
   private destinations: Destination[] = [];
@@ -83,8 +96,8 @@ class Catalog {
   private starting?: Promise<void>;
   private retry?: NodeJS.Timeout;
   private failure?: string;
-  constructor(path: string, profile: string, warn: (message: string) => void) {
-    this.path = path; this.profile = profile; this.warn = warn;
+  constructor(dir: string, profile: string, warn: (message: string) => void) {
+    this.dir = dir; this.path = profileSocket(dir, 'remote'); this.profile = profile; this.warn = warn;
   }
   start() {
     if (this.socket) return this.starting;
@@ -121,14 +134,18 @@ class Catalog {
     }
     if (this.socket && !this.socket.connecting) this.send();
   }
-  private receive({ machine, kind }: CatalogEvent) {
+  link(machine: string) {
     const destination = this.destinations.find(d => d.machine.id === machine);
     if (!destination) return;
     let link = this.links.get(machine);
-    if (!link && kind === 'connect') {
-      link = new Link(destination, this.path, this.profile, this.warn);
+    if (!link) {
+      link = new Link(destination, this.dir, this.profile, this.warn);
       this.links.set(machine, link);
     }
+    return link;
+  }
+  private receive({ machine, kind }: CatalogEvent) {
+    const link = this.link(machine);
     if (kind === 'connect') link?.request(); else link?.busy(kind === 'busy');
   }
   online(ssh: Transport) {
@@ -146,6 +163,7 @@ class Catalog {
  * reports. Once a link has opened Home will ask for another if needed, even when no call is pending. */
 class Link {
   readonly destination: Destination;
+  readonly replica: Replica;
   private readonly key: string;
   private readonly path: string;
   private readonly warn: (message: string) => void;
@@ -158,14 +176,16 @@ class Link {
   private release?: () => void;
   private retry?: NodeJS.Timeout;
   private failure?: string;
-  constructor(destination: Destination, path: string, profile: string, warn: (message: string) => void) {
-    this.destination = destination; this.path = path; this.warn = warn;
+  constructor(destination: Destination, dir: string, profile: string, warn: (message: string) => void) {
+    this.destination = destination; this.path = profileSocket(dir, 'remote'); this.warn = warn;
     this.key = workspaceKey(destination.identity, profile);
+    this.replica = new Replica(dir, this.key);
   }
   busy(active: boolean) {
     // The first busy/idle confirms that the worker accepted Home's hello. Opening the mux stream does not.
     if (!this.socket) return;
     this.confirmed = true; this.failure = undefined; this.delay = 1000; this.wanted = false;
+    if (this.connection) this.replica.ready(this.connection, active);
     if (active) this.release ??= this.connection?.hold();
     else { this.release?.(); this.release = undefined; }
   }
@@ -200,6 +220,7 @@ class Link {
       if (this.socket !== socket) { release(); return; }
       this.release?.(); // May be a new hold taken after an idle → busy transition.
       this.socket = undefined; this.release = undefined; this.connection = undefined;
+      this.replica.stop();
       if (!this.confirmed && ssh.status.status === 'online') {
         this.report('The worker disconnected before it was ready. Check the remote Pi and pi-optchat versions.');
         this.retry = setTimeout(() => { this.retry = undefined; this.online(); }, this.delay);
@@ -215,6 +236,7 @@ class Link {
     } catch (error) { this.socket = undefined; socket.destroy(); throw error; }
   }
   close() {
+    this.replica.stop();
     this.wanted = false; clearTimeout(this.retry);
     this.release?.(); this.socket?.destroy(); this.socket = undefined;
   }

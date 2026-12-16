@@ -7,7 +7,7 @@ import { machineLogin } from '../src/server/remote/onboarding.ts';
  * an install offer, a login and finally a machine a profile may use. Never start SSH in browser tests. */
 export async function machinePage(page: Page, manual = false) {
   let deleted = false;
-  const fixture: { calls: { method: string; params: unknown }[]; check: MachineCheck; setup?: Setup } = {
+  const fixture: { calls: { method: string; params: unknown }[]; check: MachineCheck; setup?: Setup; deleteError?: string } = {
     calls: [],
     check: { status: 'install', plan: 'install-lab', message: 'Install Node.js 24 in ~/.optchat-remote, plus Pi and pi-optchat if missing. Pi uses this SSH account’s settings.' },
   };
@@ -33,7 +33,9 @@ export async function machinePage(page: Page, manual = false) {
         case 'checkMachine': return send(fixture.check);
         case 'installMachine': return send({ status: 'login', message: 'Sign in on lab.', command: 'ssh -t lab pi', terminal: true });
         case 'signInMachine': return send({});
-        case 'deleteMachineMemory': deleted = true; return send({ state: 'deleted' });
+        case 'deleteMachineMemory':
+          if (fixture.deleteError) return socket.send(JSON.stringify({ id, error: fixture.deleteError }));
+          deleted = true; return send({ state: 'deleted' });
         case 'machineMemory': return send({ state: deleted ? 'deleted' : 'complete' });
         default: server.send(data);
       }

@@ -346,12 +346,12 @@ export function parts(items: readonly Item[], previous: readonly Part[] = []): P
 /** The agents a `spawn` call started, in the order of its tasks: pi-optchat answers `Started: <id>, <id>.`. */
 export const started = (step: Step): string[] => step.type === 'tool' && step.name === 'spawn' ? /^Started: ([^.]+)\./.exec(step.output ?? '')?.[1].split(', ') ?? [] : [];
 const OPENED_CONVERSATION = /^Opened conversation ([^\s.]+)\./;
-const OPENED_EMPTY = /^Opened empty tab \(app window ID: ([^)\s]+)\)\./;
+const OPENED_EMPTY = /^Opened empty tab \(app window reference: ([^)\s]+)\)\./;
 /** A connected window created by a successful `open_window` tool call: either a started conversation (`agent`, 8 hex) or an
- * empty tab (`id`, e.g. `work/1`). `label` is the title or prompt it was asked for, as a fallback before the window is named. */
+ * empty tab (`ref`, independent of its reusable app ID). `label` is the title or prompt it was asked for, as a fallback before the window is named. */
 export type OpenedWindow =
   | { kind: 'agent'; agent: string; label?: string }
-  | { kind: 'empty'; id: string; label?: string };
+  | { kind: 'empty'; ref: string; label?: string };
 export function openedWindow(step: Step): OpenedWindow | undefined {
   if (step.type !== 'tool' || step.name !== 'open_window' || step.failed || !step.output) return;
   const output = step.output.trim();
@@ -360,7 +360,7 @@ export function openedWindow(step: Step): OpenedWindow | undefined {
   const conversation = OPENED_CONVERSATION.exec(output);
   if (conversation) return { kind: 'agent', agent: conversation[1], label };
   const empty = OPENED_EMPTY.exec(output);
-  if (empty) return { kind: 'empty', id: empty[1], label };
+  if (empty) return { kind: 'empty', ref: empty[1], label };
 }
 /** The agents a `spawn` call started, each with the title it was given. */
 function spawned(step: Step): [id: string, title: string][] {

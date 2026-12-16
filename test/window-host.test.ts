@@ -68,6 +68,18 @@ async function attached(replay?: PiRecord[]) {
   return { ...fixture, events: await fixture.attach() };
 }
 
+test('two servers reusing work/1 never share an empty-tab card target', async () => {
+  const open = async () => {
+    const { windows, state } = await attached();
+    await windowTool(windows, state, { type: 'extension_ui_request', placeholder: JSON.stringify({ action: 'open', machine: '@local' }) });
+    const tab = windows.list().windows.find(w => w.id === 'work/1');
+    assert.ok(tab?.emptyRef);
+    await windows.shutdown();
+    return tab.emptyRef;
+  };
+  assert.notEqual(await open(), await open());
+});
+
 test('a window tool acknowledges handoff start without waiting for the summary and reports later failure', { timeout: 5000 }, async () => {
   const { windows, link, state, actions, pushes } = await attached([start, user, settled]);
   const held = Promise.withResolvers<void>();

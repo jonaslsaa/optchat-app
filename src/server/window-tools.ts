@@ -46,7 +46,7 @@ export async function windowTool(windows: Windows, origin: WindowState, record: 
     provider: provider ?? model.provider, model: args.model ? parts.join('/') : model.model,
     thinking: args.thinking ?? model.thinking,
   } });
-  if (!args.prompt?.trim()) return `Opened empty tab (app window ID: ${id}). No conversation to complete yet.`;
+  if (!args.prompt?.trim()) return `Opened empty tab (app window reference: ${windows.linkEmpty(id)}). No conversation to complete yet.`;
   const from = agent ? `connected window ${agent}` : 'Main chat';
   try {
     const { disposition } = await windows.prompt({ window: id, text: `[Opened by ${from} agent, not the user]\n\n${args.prompt}` });

@@ -284,7 +284,7 @@ export const ReplyRow = memo(function ReplyRow({ part, working, latest, profile,
       )}
       {opened.length > 0 && (
         <div className="mt-2 mb-1.5 flex flex-col gap-1.5 empty:hidden">
-          {opened.map(item => <OpenedWindowCard key={item.kind === 'agent' ? `agent:${item.agent}` : `empty:${item.id}`} item={item} profile={profile} onWindow={onWindow} />)}
+          {opened.map(item => <OpenedWindowCard key={item.kind === 'agent' ? `agent:${item.agent}` : `empty:${item.ref}`} item={item} profile={profile} onWindow={onWindow} />)}
         </div>
       )}
     </div>
@@ -316,7 +316,7 @@ function OpenedWindowCard({ item, profile, onWindow }: { item: OpenedWindow; pro
   const names = useNames(profile, wants), known = item.kind === 'agent' ? names.run?.(item.agent) : undefined;
   const window = useSyncExternalStore(app.subscribe, () => item.kind === 'agent'
     ? app.state.windows.find(w => w.profile === profile && w.role === 'connected' && w.agent === item.agent && w.status !== 'closed')
-    : app.state.windows.find(w => w.profile === profile && w.id === item.id && w.role === 'connected' && w.unused && w.status !== 'closed'));
+    : app.state.windows.find(w => w.profile === profile && w.emptyRef === item.ref && w.role === 'connected' && w.status !== 'closed'));
   const writing = useSyncExternalStore(item.kind === 'agent' ? app.subscribe : UNFOLLOWED, () =>
     item.kind === 'agent' && !!app.state.agents[profile]?.handing?.some(({ id }) => id === item.agent));
   const listed = useContext(ListedWindows);

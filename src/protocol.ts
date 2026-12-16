@@ -88,6 +88,8 @@ export type Mention = Static<typeof Mention>;
 export const WindowState = Type.Object({
   id: Type.String(), profile: Type.String(), role: Type.Enum(['main', 'connected']), cwd: Type.String(), machine: Type.Optional(Type.String()),
   status: Type.Enum(['stopped', 'starting', 'idle', 'running', 'closed']), seq: id,
+  /** Stable link from an open_window card until the empty tab gets its first message. */
+  emptyRef: Type.Optional(Type.String()),
   /** An unprompted connected window can be replaced even if looking up slash commands started its Pi. */
   unused: Type.Optional(Type.Boolean()), closeFailed: Type.Optional(Type.Boolean()), offline: Type.Optional(Type.Boolean()), completionQueued: Type.Optional(Type.Boolean()), completed: Type.Optional(Type.Boolean()), completing: Type.Optional(Type.Boolean()), since: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
   outside: Type.Optional(Type.Union([Type.Object({ pid: Type.Integer(), host: Type.String(), cwd: Type.String() }), Type.Literal('unknown')])),

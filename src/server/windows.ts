@@ -149,6 +149,13 @@ export class Windows {
     if (isMain(opened)) await this.look(opened);
     return { window: opened.state };
   }
+  /** Numeric app IDs are reusable after restart; a card must never open a different tab. */
+  linkEmpty(id: string) {
+    const opened = this.get(id);
+    opened.state.emptyRef = randomUUID();
+    this.changed(opened);
+    return opened.state.emptyRef;
+  }
   async prompt({ window, text, images, whenBusy = 'steer' }: Params<'prompt'>): Promise<Result<'prompt'>> {
     const opened = this.get(window);
     if (opened.closed) throw new Error('This window was closed.');
@@ -203,7 +210,7 @@ export class Windows {
     // the time it arrives, and a run that began meanwhile (a subagent's report) cannot make it fail.
     const send = () => {
       const { profile, machine } = opened.state;
-      if (opened.state.unused) { delete opened.state.unused; this.changed(opened); }
+      if (opened.state.unused) { delete opened.state.unused; delete opened.state.emptyRef; this.changed(opened); }
       if (machine && !command(text)) this.options.remote?.useMemory(profile, machine);
       return pi.request({ type: 'prompt', message: text, ...images?.length && { images }, streamingBehavior: whenBusy });
     };
@@ -499,6 +506,7 @@ export class Windows {
     if (!opened) {
       opened = this.remember({ id, profile, role, cwd: host.directory(cwd), status: 'stopped', seq: 0, ...target && { machine: host.machine } }, host);
       if (role === 'connected') opened.state.unused = true;
+      if (previous?.emptyRef) opened.state.emptyRef = previous.emptyRef;
       if (previous?.name) opened.state.name = previous.name;
       if (previous?.model && previous.machine === host.machine) opened.pick = opened.state.model = previous.model;
       this.changed(opened);

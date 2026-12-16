@@ -4686,8 +4686,9 @@ test('agent-opened prompts, open_window navigation cards, and server-pushed back
     await control.request('prompt', { window: wTarget.id, text: '[Opened by Main chat agent, not the user]\n\nSay hello from target.' });
     const targetState = (await control.request('windows', {})).windows.find(w => w.id === wTarget.id);
     assert.ok(targetState?.agent, 'the window identifies itself before accepting its first prompt');
-    const wEmpty = (await control.request('open', { profile: 'work', role: 'connected' })).window;
-    await control.request('rename', { window: wEmpty.id, name: 'Empty scratchpad' });
+    await control.request('command', { window: wTarget.id, command: { type: 'open_empty_tab', title: 'Empty scratchpad' } });
+    const wEmpty = (await control.request('windows', {})).windows.find(w => w.name === 'Empty scratchpad');
+    assert.ok(wEmpty?.emptyRef);
     const wOrigin = (await control.request('open', { profile: 'work', role: 'connected' })).window;
     await control.request('rename', { window: wOrigin.id, name: 'Origin sibling' });
     writeScript({
@@ -4699,7 +4700,7 @@ test('agent-opened prompts, open_window navigation cards, and server-pushed back
           ],
           results: [
             `Opened conversation ${targetState.agent}. Opening message started.`,
-            `Opened empty tab (app window ID: ${wEmpty.id}). No conversation to complete yet.`,
+            `Opened empty tab (app window reference: ${wEmpty.emptyRef}). No conversation to complete yet.`,
           ],
         }],
         answer: 'Opened both windows.',

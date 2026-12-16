@@ -8,10 +8,10 @@ const file = (directory: string, id: string) => join(directory, 'windows', `${en
 export function saveWindow(directory: string, state: WindowState) {
   const target = file(directory, state.id);
   if (state.status === 'closed') return rmSync(target, { force: true });
-  const { id, profile, role, machine, cwd, unused, name, title, agent, model, status, offline, completed, since } = state;
+  const { id, profile, role, machine, cwd, unused, emptyRef, name, title, agent, model, status, offline, completed, since } = state;
   mkdirSync(join(directory, 'windows'), { recursive: true });
   const temp = `${target}.${process.pid}.new`;
-  writeFileSync(temp, JSON.stringify({ id, profile, role, machine, cwd, unused, name, title, agent, model, status, offline, completed, since, seq: 0 } satisfies WindowState), { mode: 0o600 });
+  writeFileSync(temp, JSON.stringify({ id, profile, role, machine, cwd, unused, emptyRef, name, title, agent, model, status, offline, completed, since, seq: 0 } satisfies WindowState), { mode: 0o600 });
   renameSync(temp, target);
 }
 

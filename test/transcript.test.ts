@@ -672,8 +672,8 @@ test('agent-opened window notices, completed handoffs without "by user", and win
   // open_window output parsing for inline navigation cards (prompted conversation, empty tab, failed/pending ignored).
   assert.deepEqual(openedWindow(call('open_window', { title: 'Canary', prompt: 'Look.' }, 'Opened conversation 7c41d2e0. Opening message started.')), { kind: 'agent', agent: '7c41d2e0', label: 'Canary' });
   assert.deepEqual(openedWindow(call('open_window', { prompt: 'Inspect logs.' }, 'Opened conversation 7c41d2e0. Opening message queued.')), { kind: 'agent', agent: '7c41d2e0', label: 'Inspect logs.' });
-  assert.deepEqual(openedWindow(call('open_window', { title: 'Scratchpad' }, 'Opened empty tab (app window ID: work/1). No conversation to complete yet.')), { kind: 'empty', id: 'work/1', label: 'Scratchpad' });
-  assert.deepEqual(openedWindow(call('open_window', {}, 'Opened empty tab (app window ID: work/2). No conversation to complete yet.')), { kind: 'empty', id: 'work/2', label: undefined });
+  assert.deepEqual(openedWindow(call('open_window', { title: 'Scratchpad' }, 'Opened empty tab (app window reference: scratch-123). No conversation to complete yet.')), { kind: 'empty', ref: 'scratch-123', label: 'Scratchpad' });
+  assert.equal(openedWindow(call('open_window', {}, 'Opened empty tab (app window ID: work/1). No conversation to complete yet.')), undefined, 'a reused app ID cannot link to a new tab');
   assert.equal(openedWindow(call('open_window', { title: 'Canary' })), undefined);
-  assert.equal(openedWindow({ ...call('open_window', { title: 'Canary' }, 'Opened a tab (app window ID: work/1), but could not confirm the first message: failed'), failed: true }), undefined);
+  assert.equal(openedWindow({ ...call('open_window', { title: 'Canary' }, 'Opened a tab (app window reference: scratch-123), but could not confirm the first message: failed'), failed: true }), undefined);
 });

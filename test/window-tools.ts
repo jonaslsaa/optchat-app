@@ -31,9 +31,12 @@ test('Main opens a conversation, that window opens a sibling, and both ways to C
   }
   const blank = await call(main.id, 'open_window', {});
   const empty = windows.list().windows[1];
-  assert.ok(blank.includes(`app window ID: ${empty.id}`));
+  assert.ok(empty.emptyRef && blank.includes(`app window reference: ${empty.emptyRef}`));
   assert.partialDeepStrictEqual(empty, { cwd: main.cwd, model: main.model, status: 'stopped' });
-  await windows.close({ window: empty.id });
+  const moved = (await windows.open({ profile: 'work', role: 'connected', replace: empty.id, cwd: dir })).window;
+  assert.notEqual(moved.id, empty.id);
+  assert.equal(moved.emptyRef, empty.emptyRef);
+  await windows.close({ window: moved.id });
   const answer = await call(main.id, 'open_window', { title: 'Ideas', prompt: 'Which colour?' });
   assert.match(answer, /Opened conversation/);
   const first = windows.list().windows[1];

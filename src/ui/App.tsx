@@ -164,7 +164,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
             <Choice label="What the page shows" name={`shows-${profile}`} title={`Chat or memory view (${label('alt+m')})`} options={SHOWS} value={memory} onChange={setMemory} />
           )}
           {window.completing ? <Button variant="outline" disabled><Spinner />Handing off…</Button>
-            : canComplete(window) && <Complete key={window.id} window={window} />}
+            : canComplete(window) && <Complete key={`complete:${window.id}`} window={window} />}
           {delegates && (
             <Button ref={panelButton} variant="ghost-muted" size="icon-sm" aria-label={panelLabel(parent)} title={agentsWork ? `${panelLabel(parent)}: agents are working` : panelLabel(parent)} aria-pressed={panel !== undefined}
               className="aria-pressed:bg-accent aria-pressed:text-foreground" onClick={() => setPanel(panel ? undefined : {})}>

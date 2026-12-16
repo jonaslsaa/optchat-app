@@ -27,13 +27,20 @@ export function useCompletionMenu() {
  * still on the button. Coming back to it previews the interrupt instead. */
 export function Complete({ window, compact, onHandOff }: { window: WindowState; compact?: boolean; onHandOff?: () => void }) {
   const [preview, setPreview] = useState(false);
-  const queued = window.completionQueued, running = window.status === 'running', force = queued && preview;
+  const queued = !!window.completionQueued, running = window.status === 'running', force = queued && preview;
+  // Stack the faces in one grid cell: the longest label sets the width, even mid-transition.
+  const face = (label: string, shown: boolean, Icon: typeof CheckIcon) => (
+    <span aria-hidden className={cn('col-start-1 row-start-1 inline-flex items-center gap-1.5 motion-safe:transition-[opacity,scale,visibility] motion-safe:ease-out',
+      shown ? 'motion-safe:delay-50 motion-safe:duration-100' : 'invisible opacity-0 motion-safe:scale-90 motion-safe:duration-75')}>
+      <Icon />{!compact && label}
+    </span>
+  );
   const title = queued ? `Completion queued · Click to stop and complete now · ${globalThis.optchat ? 'Right-click' : 'Shift-click'} to cancel`
     : running ? 'Complete when the agent finishes' : 'Complete: hand this conversation to the main chat';
   return (
     <Button variant={compact ? 'ghost-muted' : 'outline'} size={compact ? 'icon-xs' : 'sm'} title={title}
       aria-label={queued ? 'Stop and complete now' : 'Complete'} aria-description={title}
-      className={cn(queued && 'transition-colors duration-150',
+      className={cn('transition duration-150 ease-out motion-reduce:transition-none',
         queued && !force && 'border-violet-500/20 bg-violet-500/10 text-violet-700 hover:bg-violet-500/15 hover:text-violet-700 dark:bg-violet-400/12 dark:text-violet-300 dark:hover:bg-violet-400/15 dark:hover:text-violet-300',
         force && 'border-destructive/25 bg-destructive/10 text-destructive-foreground hover:bg-destructive/15 hover:text-destructive-foreground dark:hover:bg-destructive/20')}
       onMouseEnter={() => setPreview(!!queued)} onMouseLeave={() => setPreview(false)}
@@ -45,8 +52,11 @@ export function Complete({ window, compact, onHandOff }: { window: WindowState; 
         setPreview(false);
         void app.complete(window.id, queued ? 'force' : undefined);
       }}>
-      {queued && !force ? <Clock3Icon /> : <CheckIcon />}
-      {!compact && (force ? 'Stop now' : queued ? 'Queued' : 'Complete')}
+      <span className="grid place-items-center">
+        {face('Complete', !queued, CheckIcon)}
+        {face('Queued', queued && !force, Clock3Icon)}
+        {face('Stop now', force, CheckIcon)}
+      </span>
     </Button>
   );
 }

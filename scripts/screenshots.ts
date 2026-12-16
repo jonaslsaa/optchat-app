@@ -1,3 +1,4 @@
+import { importPage } from '../test/import-page.ts';
 import { machinePage } from '../test/machine-page.ts';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -247,6 +248,29 @@ async function pictures(browser: Browser, control: Client) {
   // and then for what moves (a row that opens, 200 ms) to have come to rest.
   const shot = async (page: Page, name: string, hovered?: Locator) => { await (hovered ? hovered.hover() : page.mouse.move(0, 0)); await page.waitForLoadState('networkidle'); await page.waitForFunction(() => !document.querySelector('[aria-busy=true]')); await page.waitForTimeout(300); await page.screenshot({ path: join(out, `${name}.png`) }); console.log(join(out, `${name}.png`)); };
   const say = async (page: Page, text: string, key = 'Enter') => { await page.getByRole('textbox', { name: 'Message' }).fill(text); await page.keyboard.press(key); };
+
+  // A profile without remote access can still bring history home from a configured SSH account.
+  {
+    const page = await open(['history'], { height: 900 }), { origin, retry } = await importPage(page);
+    const project = (name: string) => page.getByRole('checkbox', { name: `All of ${name}` });
+    await origin.selectOption('lab');
+    await project('lab:/home/dev/work/invoice-service').check();
+    await page.getByRole('button', { name: /invoice-service/ }).first().click();
+    await page.getByText('Counting…').waitFor({ state: 'detached' });
+    await shot(page, '374-import-machine');
+    await origin.selectOption('@all');
+    await retry.waitFor();
+    await page.getByRole('button', { name: /invoice-service/, expanded: true }).click();
+    await project('~/work/invoice-service').check();
+    await page.getByText(/duplicates? skipped/).waitFor();
+    await shot(page, '375-import-unreachable');
+    await retry.click();
+    await project('studio:/Users/dev/work/invoice-service').check();
+    await project('~/code/budget-app').check();
+    await page.getByText(/duplicates? skipped/).waitFor();
+    await shot(page, '376-import-all-machines');
+    await closeGroup();
+  }
 
   // A window on another machine. Its half of the conversation is staged, never an actual SSH connection.
   {

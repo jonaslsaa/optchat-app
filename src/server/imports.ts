@@ -2,7 +2,17 @@ import { appendFileSync, existsSync, mkdirSync, realpathSync, rmSync, statSync, 
 import { join, sep } from 'node:path';
 import { controlImport, historyRoots, previewImport, readImport, scanChatGPT, scanClaudeMemories, scanLocal, startImport, type Conversation, type Scan, type Source } from 'pi-optchat/files';
 import type { Found, Params, Result } from '../protocol.ts';
+import type { ImportHistory } from './import-history.ts';
 import { profileDirectory } from './profiles.ts';
+
+/** A conversation warning names the title and line instead of the session file. Only local paths use Home's `~`. */
+export function importWarnings(warnings: string[], conversations: Conversation[], shown?: (path: string) => string) {
+  return warnings.map(warning => {
+    const of = conversations.find(c => warning.startsWith(c.file));
+    if (of) return `“${of.title}”${warning.slice(of.file.length).replace(/^:(\d+):/, ', line $1:')}`;
+    return shown ? warning.split(' ').map(shown).join(' ') : warning;
+  });
+}
 
 /** Importing another tool's history into a profile, as pi-optchat does it (`pi-optchat/files`): the scan and the preview here,
  * from files and with no model; the import itself in the Pi that has the profile open, which pi-optchat's `startImport` asks
@@ -14,11 +24,13 @@ export class Imports {
   private readonly histories: string | undefined;
   /** The home folder as it is named and as the files read in it are: /tmp is /private/tmp on a Mac. */
   private readonly homes: string[];
+  private readonly history?: ImportHistory;
   private readonly upload: string;
   private readonly owned: (profile: string) => Promise<unknown>;
   /** `histories` is the home folder whose `.claude`, `.codex`, `.pi` and `.omp` are read: none reads none. `app` is the app's
    * own folder, where an uploaded export is kept. `owned` starts the Pi that has a profile, when none has it. */
-  constructor({ home, histories, app, owned }: { home: string; histories?: string; app: string; owned: (profile: string) => Promise<unknown> }) {
+  constructor({ home, histories, app, owned, history }: { history?: ImportHistory; home: string; histories?: string; app: string; owned: (profile: string) => Promise<unknown> }) {
+    this.history = history;
     this.home = home;
     this.histories = histories;
     this.homes = histories ? [...new Set([histories, existsSync(histories) ? realpathSync(histories) : histories])] : [];
@@ -48,18 +60,10 @@ export class Imports {
     const home = this.homes.find(home => path === home || path.startsWith(home + sep));
     return home ? `~${path.slice(home.length)}` : path;
   }
-  /** pi-optchat's warnings name the files it read: the page is told which conversation it was, and of any other file only where
-   * it is under your home. */
-  private told(warnings: string[], conversations: Conversation[]) {
-    return warnings.map(warning => {
-      const of = conversations.find(c => warning.startsWith(c.file));
-      return of ? `“${of.title}”${warning.slice(of.file.length).replace(/^:(\d+):/, ', line $1:')}` : warning.split(' ').map(word => this.shown(word)).join(' ');
-    });
-  }
   async found({ source, fresh }: Params<'importScan'>): Promise<Result<'importScan'>> {
     const { conversations, warnings, note } = await this.scan(source, fresh);
     const found = conversations.map(({ id, title, project, date, size }): Found => ({ id, title, project: this.shown(project), date, size }));
-    return { found, warnings: this.told(warnings, conversations), ...note && { note } };
+    return { found, warnings: importWarnings(warnings, conversations, path => this.shown(path)), ...note && { note } };
   }
   /** A ChatGPT export, a piece at a time. It is kept where the app keeps its own files, under one name, and the scan of the one
    * before it is forgotten. */
@@ -89,25 +93,50 @@ export class Imports {
       return found;
     });
   }
+  private remote() {
+    if (!this.history) throw new Error('No remote machines configured.');
+    return this.history;
+  }
+  cancel(profile: string) {
+    this.previews.get(profile)?.abort();
+    this.history?.discard(profile);
+  }
+  close() {
+    for (const cut of this.previews.values()) cut.abort();
+    this.history?.close();
+  }
   /** What the picked conversations would bring. A newer preview of the same profile cuts the one before short: it reads every
    * conversation, and the page asks again at every tick of a box. */
   async preview({ profile, picked }: Params<'importPreview'>): Promise<Result<'importPreview'>> {
-    this.previews.get(profile)?.abort();
+    this.cancel(profile);
     const cut = new AbortController();
     this.previews.set(profile, cut);
     try {
-      const conversations = await this.picked(picked), preview = await previewImport(profileDirectory(this.home, profile), conversations, cut.signal);
-      return { ...preview, warnings: this.told(preview.warnings, conversations) };
-    }
-    finally { if (this.previews.get(profile) === cut) this.previews.delete(profile); }
+      const directory = profileDirectory(this.home, profile), conversations = await this.picked(picked.filter(p => !p.machine));
+      cut.signal.throwIfAborted();
+      const remote = picked.filter(p => p.machine);
+      const parsed = remote.length ? await this.remote().prepare(profile, remote, cut.signal) : undefined;
+      // The remote warnings already name their account and conversation. Never rewrite them as local paths.
+      const preview = await previewImport(directory, conversations, cut.signal, parsed && { ...parsed, warnings: [] });
+      const warnings = importWarnings(preview.warnings, conversations, path => this.shown(path));
+      return { ...preview, warnings: parsed ? warnings.concat(parsed.warnings) : warnings };
+    } catch (error) {
+      if (!cut.signal.aborted) this.history?.discard(profile);
+      throw error;
+    } finally { if (this.previews.get(profile) === cut) this.previews.delete(profile); }
   }
   /** Starts an import, on `model` when one is given in place of the profile's compactor: that is for this import alone, which
    * pi-optchat keeps with it, so it resumes on the same model, and the profile's compactor stays as it was. */
-  async start({ profile, picked, mode, model }: Params<'importStart'>): Promise<Result<'importStart'>> {
-    const conversations = await this.picked(picked), directory = profileDirectory(this.home, profile);
-    await this.owned(profile);
-    const chatgpt = conversations.some(c => c.source === 'chatgpt') && this.exported;
-    return startImport(directory, { conversations, mode, ...chatgpt && { chatgpt }, ...model && { model } });
+  async start({ profile, picked, mode, model }: Params<'importStart'>, current?: (profile: string) => Promise<void>): Promise<Result<'importStart'>> {
+    const start = async (entries?: string) => {
+      if (model || entries) await current?.(profile);
+      const conversations = await this.picked(picked.filter(p => !p.machine)), directory = profileDirectory(this.home, profile);
+      await this.owned(profile);
+      const chatgpt = conversations.some(c => c.source === 'chatgpt') && this.exported;
+      return startImport(directory, { conversations, mode, entries, ...chatgpt && { chatgpt }, ...model && { model } });
+    };
+    const remote = picked.filter(p => p.machine);
+    return remote.length ? this.remote().stage(profile, remote, start) : start();
   }
   async control({ profile, action }: Params<'importControl'>): Promise<Result<'importControl'>> {
     // Resuming needs the Pi that runs it; discarding and pausing do not start one.

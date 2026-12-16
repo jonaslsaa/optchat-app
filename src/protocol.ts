@@ -270,10 +270,11 @@ export const ACTIONS = ['pause', 'resume', 'discard'] as const satisfies readonl
 /** A conversation another tool kept, as the server's scan found it (pi-optchat's `Conversation`, without its file, which only
  * the server knows): its `title`, its `project` (the folder it ran in, with your home folder as `~`), when it began (`date`)
  * and its `size` in bytes. A memory of Claude Code's is one too. */
-export type Found = Omit<Conversation, 'source' | 'file' | 'exported'>;
+export type Found = Omit<Conversation, 'source' | 'file' | 'exported'> & { machine?: string };
 const Found = Type.Unsafe<Found>(Type.Object({}));
 /** Conversations picked for an import, by their source and id in the scan: the page never names a file. */
-const Picked = Type.Array(Type.Object({ source: From, id: Type.String() }));
+const Picked = Type.Array(Type.Object({ source: From, id: Type.String(), machine: Type.Optional(MachineId) }));
+const Scan = Type.Object({ found: Type.Array(Found), warnings: Type.Array(Type.String()), note: Type.Optional(Type.String()) });
 /** How an import of a profile stands, as pi-optchat says it (its `ImportStatus`): `idle` (none, or the last one finished),
  * `running`, `paused` (also when the Pi that ran it is gone) or `failed`, with its numbers. */
 const Status = Type.Unsafe<ImportStatus>(Type.Object({}));
@@ -475,12 +476,16 @@ export const methods = {
 
   /** The conversations of a source on this machine, as pi-optchat's scan finds them, newest first: read from files only, no
    * model and no Pi. Kept in the server until `fresh` asks again. A ChatGPT export is the one `importUpload` gave last. */
-  importScan: method(Type.Object({ source: From, fresh: Type.Optional(Type.Boolean()) }), Type.Object({ found: Type.Array(Found), warnings: Type.Array(Type.String()), note: Type.Optional(Type.String()) })),
+  importScan: method(Type.Object({ source: From, fresh: Type.Optional(Type.Boolean()) }), Scan),
+  /** All four on-disk sources, in one SSH visit to a configured account. */
+  importMachine: method(Type.Object({ machine: MachineId }), Type.Object({ claude: Scan, 'claude-memory': Scan, codex: Scan, pi: Scan })),
   /** A ChatGPT export, sent a piece at a time (`data` in base64, at `offset`): one at `offset` 0 begins a new one in place of the
    * last. `name` says whether it is a ZIP or a JSON file. */
   importUpload: method(Type.Object({ name: Type.String({ pattern: '\\.([zZ][iI][pP]|[jJ][sS][oO][nN])$' }), offset: Type.Integer({ minimum: 0 }), data: Type.String({ maxLength: PIECE }) }), Type.Object({ received: Type.Integer({ minimum: 0 }) })),
+  /** Abandon a preview and release any temporary remote entries. */
+  importCancel: method(Type.Object({ profile: Type.String() }), none),
   /** What importing the picked conversations into a profile would bring (pi-optchat's `previewImport`): how many are new and how many the
-   * memory has already, its warnings, and what it would cost appended or rebuilt. Reads, writes nothing. A newer preview
+   * memory has already, its warnings, and what it would cost appended or rebuilt. Never changes the profile. A newer preview
    * for the same profile cuts this one short. */
   importPreview: method(Type.Object({ profile: Type.String(), picked: Picked }), Type.Unsafe<ImportPreview>(Type.Object({}))),
   /** Starts an import of the picked conversations in the Pi that has the profile open, which is started first if none has

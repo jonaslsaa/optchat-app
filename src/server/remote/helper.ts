@@ -9,6 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 import { packages } from '../packages.ts';
+import { serveHistory } from './history.ts';
 import { serveFiles } from './files.ts';
 import { Mux, VERSION, type Control } from './mux.ts';
 import { replicaChannel } from './replica-store.ts';
@@ -159,13 +160,14 @@ async function daemon() {
       } else {
         if (frame.type === 'open' && frame.kind === 'echo') mux.attach(frame.ch, new PassThrough());
         else if (frame.type === 'open' && frame.kind === 'files') mux.attach(frame.ch, serveFiles(frame.request));
+        else if (frame.type === 'open' && frame.kind === 'history') mux.attach(frame.ch, serveHistory(frame.action));
         else if (frame.type === 'open' && frame.kind === 'worker') mux.attach(frame.ch, workers.connect(frame.key));
         else if (frame.type === 'open' && frame.kind === 'replica') mux.attach(frame.ch, replicaChannel(workers.directory(frame.key), frame));
         else if (frame.type === 'open' && frame.kind === 'agent') mux.attach(frame.ch, agentStream(workers.directory(frame.key), frame));
         else if (frame.type === 'open' && frame.kind === 'window') mux.attach(frame.ch, windows.open(root, frame, sleep));
         else if (frame.type === 'req') {
           const { id, op } = frame;
-          if (op === 'ping') mux.send({ type: 'res', id, value: 'pong' });
+          if (op === 'ping' || op === 'history') mux.send({ type: 'res', id, value: op === 'ping' ? 'pong' : true });
           else {
             const result = op === 'check' ? check(frame.check)
               : op === 'packages' ? accountPackages(frame)

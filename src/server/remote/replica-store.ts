@@ -2,12 +2,12 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commitMemoryPlan, markMemorySync, memoryManifest, stageMemoryChunk, type MemoryPlan } from 'pi-optchat/files';
 import type { ReplicaChannel } from './mux.ts';
-import { ReplicaWire } from './replica-wire.ts';
+import { Transfer } from './transfer.ts';
 
 // One writer per workspace. A replacement bridge or Delete fences even a transfer with buffered bytes.
-const transfers = new Map<string, ReplicaWire>();
+const transfers = new Map<string, Transfer>();
 export function replicaChannel(workspace: string, request: ReplicaChannel) {
-  const wire = new ReplicaWire();
+  const wire = new Transfer();
   transfers.get(workspace)?.channel.destroy();
   transfers.set(workspace, wire);
   void receive(workspace, request, wire).catch(error => {
@@ -18,7 +18,7 @@ export function replicaChannel(workspace: string, request: ReplicaChannel) {
   return wire.channel;
 }
 
-async function receive(workspace: string, request: ReplicaChannel, wire: ReplicaWire) {
+async function receive(workspace: string, request: ReplicaChannel, wire: Transfer) {
   const dir = join(workspace, 'replica'), deleted = join(workspace, 'replica-deleted');
   if (request.action === 'delete') {
     mkdirSync(workspace, { recursive: true, mode: 0o700 });

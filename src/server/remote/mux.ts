@@ -9,7 +9,8 @@ export const VERSION = 14;
 export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
 export type ReplicaChannel = { kind: 'replica'; key: string } & ({ action: 'delete' } | { action: 'sync'; generation: string; used: boolean });
 export type WorkerChannel = { kind: 'worker'; key: string };
-export type Request = { op: 'ping' | 'probe'; pi?: string } | { op: 'worker'; worker: WorkerSpec } | { op: 'check'; check: Check }
+export type HistoryChannel = { kind: 'history'; action: 'scan' | 'read' };
+export type Request = { op: 'history' } | { op: 'ping' | 'probe'; pi?: string } | { op: 'worker'; worker: WorkerSpec } | { op: 'check'; check: Check }
   | { op: 'packages'; pi?: string; change?: PackageChange };
 export type Control =
   | { type: 'hello'; v: number; home: string; gen: number }
@@ -18,7 +19,7 @@ export type Control =
   | { type: 'superseded' }
   | ({ type: 'req'; id: number } & Request)
   | { type: 'res'; id: number; value?: unknown; error?: string }
-  | ({ type: 'open'; ch: number } & ({ kind: 'echo' } | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel | WindowChannel));
+  | ({ type: 'open'; ch: number } & ({ kind: 'echo' } | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel | HistoryChannel | WindowChannel));
 type Frame = Control | { type: 'data'; ch: number; bytes: string } | { type: 'credit'; ch: number; n: number } | { type: 'close'; ch: number; abort?: true };
 
 const CHUNK = 48 * 1024, WINDOW = 2 * CHUNK, MAX_LINE = 128 * 1024, MAX_QUEUE = 1024 * 1024;
@@ -83,7 +84,7 @@ export class Mux {
     }
   }
 
-  open(stream: Duplex, target: 'echo' | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel | WindowChannel) {
+  open(stream: Duplex, target: 'echo' | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel | HistoryChannel | WindowChannel) {
     const ch = ++this.next;
     this.attach(ch, stream);
     this.send({ type: 'open', ch, ...(target === 'echo' ? { kind: target } : target) });

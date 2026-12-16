@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { connect, type Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import { profileSocket, REMOTE_PROTOCOL, type Announcement, type CatalogEvent } from 'pi-optchat/files';
@@ -102,22 +103,28 @@ export class Remote {
     const destination = this.destinations.get(machine);
     return !destination?.machine.profiles.includes(profile) || destination.ssh.status.status === 'offline';
   }
-  /** Setup and user packages belong to the account. Neither grants a profile access. */
-  private async account<T>(machine: Machine, use: (ssh: Transport, active: boolean) => Promise<T>, readOnly = false) {
+  /** Setup, history and user packages belong to the account. None grants a profile access. */
+  private async account<T>(machine: Machine, use: (ssh: Transport, active: boolean) => Promise<T>, readOnly = false, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const { id } = machine;
     if (this.checking.has(id)) throw new Error('A check or package operation is already running on this machine.');
     if (!readOnly) this.checking.add(id);
     const active = this.destinations.get(id)?.ssh;
-    const ssh = active ?? new Transport(machine, `${readOnly ? 'list' : 'check'}:${id}`, this.options.transport);
+    // Independent short reads (packages, scans, previews) must not supersede one another.
+    const ssh = active ?? new Transport(machine, `${readOnly ? randomUUID() : 'check'}:${id}`, this.options.transport);
     const stop = () => ssh.disconnect();
     this.closing.signal.addEventListener('abort', stop);
+    // A preview may be cancelled even before SSH connects or the daemon answers its capability probe.
+    if (!active) signal?.addEventListener('abort', stop);
     try { return await use(ssh, !!active); }
     finally {
       if (!readOnly) this.checking.delete(id);
       this.closing.signal.removeEventListener('abort', stop);
+      signal?.removeEventListener('abort', stop);
       if (!active) stop();
     }
   }
+  history<T>(machine: Machine, use: (ssh: Transport) => Promise<T>, signal?: AbortSignal) { return this.account(machine, use, true, signal); }
   packages(machine: Machine, change: Params<'packages'>['change']) {
     const request = async (ssh: Transport) => (await ssh.connect()).packages(change);
     if (change) return this.account(machine, request);

@@ -1,3 +1,4 @@
+import { importPage } from './import-page.ts';
 import { machinePage } from './machine-page.ts';
 import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -513,6 +514,30 @@ test('the Import page opens from the memory view and closes on Esc, and the run 
   await page.getByRole('heading', { name: 'Import into into' }).waitFor({ state: 'detached', timeout: 2000 });
   await page.waitForTimeout(400);
   assert.ok(await stop(page).isVisible(), 'Esc on the Import page stopped the run.');
+});
+
+test('Import from All machines keeps local picks and a failed account can rejoin independently', async () => {
+  const page = await open('priced'), { origin, reads, retry } = await importPage(page);
+  assert.equal(await origin.inputValue(), '');
+  assert.deepEqual(reads, []);
+  const local = page.getByRole('checkbox', { name: 'All of ~/work/invoice-service' });
+  const lab = page.getByRole('checkbox', { name: 'All of lab:/home/dev/work/invoice-service' });
+  await local.check();
+  await origin.selectOption('@all');
+  await retry.waitFor();
+  assert.ok(await local.isChecked());
+  await lab.check();
+  await page.getByText(/duplicates? skipped/).waitFor();
+  assert.ok(await page.getByRole('button', { name: 'Start import' }).isEnabled());
+  await retry.click();
+  await page.getByRole('checkbox', { name: 'All of studio:/Users/dev/work/invoice-service' }).waitFor();
+  assert.deepEqual(reads, ['lab', 'studio', 'studio']);
+  await origin.selectOption('lab');
+  assert.equal(await page.getByText('Choose the ZIP…').count(), 0);
+  assert.equal(await local.count(), 0);
+  assert.ok(await lab.isChecked());
+  await page.getByRole('checkbox', { name: 'Select all shown projects' }).press('Space');
+  await page.getByText('33 conversations', { exact: true }).waitFor();
 });
 
 test('the Import header selects and clears just the shown projects with Space', async () => {

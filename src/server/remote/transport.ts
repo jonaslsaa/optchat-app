@@ -183,8 +183,10 @@ class Connection {
   ping() { return this.request({ op: 'ping' }).finally(this.hold()); }
   check(spec: Check) { return this.request({ op: 'check', check: { ...spec, pi: this.pi } }).finally(this.hold()) as Promise<Checked>; }
   // An older v14 daemon can still own live windows. Do not start a second daemon against the same sessions.
-  async packages(change?: PackageChange) {
-    try { return await this.request({ op: 'packages', pi: this.pi, change }).finally(this.hold()) as Result<'packages'>; }
+  packages(change?: PackageChange) { return this.optional({ op: 'packages', pi: this.pi, change }) as Promise<Result<'packages'>>; }
+  history() { return this.optional({ op: 'history' }); }
+  private async optional(request: Request) {
+    try { return await this.request(request).finally(this.hold()); }
     catch (error) {
       if (!(error instanceof Error) || error.message !== 'Unknown operation') throw error;
       throw new Error('This machine is running an older OptChat helper. Finish its agents and remove its connected windows, then quit OptChat for a few minutes so the helper can exit.');

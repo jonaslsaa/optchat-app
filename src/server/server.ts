@@ -11,6 +11,7 @@ import { Agents } from './agents.ts';
 import { chatFiles } from './chat-files.ts';
 import { installed, opening, preferred, EDITORS, type Installed, type Launch as Opened } from './files.ts';
 import { GitHub } from './github.ts';
+import { ImportHistory } from './import-history.ts';
 import { Imports } from './imports.ts';
 import { localWork } from './lifecycle.ts';
 import { reason } from './pi.ts';
@@ -113,7 +114,8 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   const agents = new Agents(home, { remote, start: profile => windows.owned(profile) });
   // A window runs in the folder the settings name, unless that folder is gone since it was kept.
   const windows: Windows = new Windows({ home, app, grace, push, remote, announce: profile => remote.announce(profile), cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
-  const imports = new Imports({ home, histories, app, owned: profile => windows.owned(profile) });
+  const history = new ImportHistory(app, () => machines.list().machines, remote);
+  const imports = new Imports({ home, histories, app, history, owned: profile => windows.owned(profile) });
   // A Pi of the app's on a pi-optchat older than the one installed now is started again while nothing is at work in its
   // profile (`Windows.current`): before what an older one may not know (resuming agents, regenerating a title), and once
   // pi-optchat may have changed (an install here, the setup's "Check again" after a pull in a checkout).
@@ -169,10 +171,10 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     complete: params => windows.complete(params), close: params => windows.close(params), rename: params => windows.rename(params),
     regenerateTitle: params => windows.regenerateTitle(params, current), records: params => windows.records(params),
     command: params => windows.command(params), answer: params => windows.answer(params), commands: params => windows.commands(params), models: params => windows.models(params), setModel: params => windows.setModel(params),
+    importMachine: params => history.scan(params), importCancel: ({ profile }) => { imports.cancel(profile); return {}; },
     importScan: params => imports.found(params), importUpload: params => imports.receive(params), importPreview: params => imports.preview(params),
-    // On a model of its own, an import needs a pi-optchat that keeps it: an idle Pi of the app's on an older one is started
-    // again first, as for resuming agents, rather than refuse it. Resuming one on its own model does the same.
-    importStart: async params => { if (params.model) await current(params.profile); return imports.start(params); },
+    // A custom model and remote entries both need a recent pi-optchat. Restart an older idle Pi first.
+    importStart: params => imports.start(params, current),
     importControl: async params => {
       if (params.action === 'resume') { const status = await imports.status(params); if (status.state !== 'idle' && status.model) await current(params.profile); }
       return imports.control(params);
@@ -319,6 +321,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     /** No request is taken from here on; one already under way ends with its Pi. */
     async close() {
       closing = true;
+      imports.close();
       remote.close();
       setup.close();
       await Promise.all([windows.shutdown(), ...Array.from(logins.keys(), stopLogin)]);

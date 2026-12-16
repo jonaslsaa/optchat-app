@@ -1,9 +1,18 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import type { Page } from 'playwright-core';
+import { chromium, type Page } from 'playwright-core';
 import type { RunInfo } from 'pi-optchat/files';
 
+/** Launches Playwright's bundled headless Chromium when installed (`npx playwright-core install chromium`), falling back to the
+ * machine's installed Chrome so UI tests and screenshots do not contend with the user's browser. */
+export async function launchBrowser(options?: Parameters<typeof chromium.launch>[0]) {
+  if (options?.channel) return chromium.launch(options);
+  try { return await chromium.launch(options); } catch (error) {
+    if (error instanceof Error && /Executable doesn't exist/i.test(error.message)) return chromium.launch({ ...options, channel: 'chrome' });
+    throw error;
+  }
+}
 /** A throwaway OPTCHAT_HOME under /tmp (a short path: profile sockets have a length limit), removed when the test process exits.
  * No test may touch the real ~/.optchat, nor the app's own folder: a server started without one gets a folder in here. */
 export function temporaryHome() {

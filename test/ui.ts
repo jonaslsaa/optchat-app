@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { after, before, test } from 'node:test';
-import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
+import { after, afterEach, before, test } from 'node:test';
+import type { Browser, Locator, Page } from 'playwright-core';
 import { build } from 'vite';
 import { agents, CHANGES, DELEGATED, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, recalled, remember, seed, SEEN, SEEN_IMAGE, TEAM, windowAgents } from '../scripts/seed.ts';
 import type { Launch } from '../src/server/files.ts';
@@ -13,11 +13,12 @@ import { cite, cited, citing, named } from '../src/ui/cite.ts';
 import { copied } from '../src/ui/transcript.ts';
 import { describeOwner, lockProfile } from 'pi-optchat/files';
 import { writeHistories } from './histories.ts';
-import { createProfile, give, png, temporaryHome, writeMemory, writeRun, type Given } from './support.ts';
+import { createProfile, give, launchBrowser, png, temporaryHome, writeMemory, writeRun, type Given } from './support.ts';
 
 /** `npm run test:ui`: whose a key is and where the focus goes, which only a browser decides. The page is built and driven in
- * your installed Chrome, headless, against the fake Pi and throwaway profiles under /tmp: no model, no network, nothing of
- * yours is read. Each test has a profile of its own, with the agents and the chat of the screenshots' `team`. */
+ * Playwright's headless Chromium (falling back to your installed Chrome), against the fake Pi and throwaway profiles under /tmp:
+ * no model, no network, nothing of yours is read. Each test has a profile of its own, with the agents and the chat of the
+ * screenshots' `team`. */
 const home = temporaryHome(), pi = { command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] };
 // A machine that is set up: Pi with pi-optchat in it and two providers logged in, so there are models to pick.
 process.env.FAKE_PI_HOME = join(home, 'pi');
@@ -131,8 +132,9 @@ before(async () => {
   server = await startServer({ home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, launcher: launch => launched.push(launch), editors: () => new Map(EDITORS) });
   // A machine with no profile yet, for the first one's name.
   fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, pi });
-  browser = await chromium.launch({ channel: 'chrome' });
+  browser = await launchBrowser();
 });
+afterEach(async () => { await Promise.all(browser?.contexts().map(context => context.close().catch(() => {})) ?? []); });
 after(async () => { await browser?.close(); await Promise.all([server?.close(), fresh?.close()]); });
 
 const WIDE = { width: 1280, height: 800 }, NARROW = { width: 420, height: 800 };

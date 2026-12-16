@@ -1,21 +1,21 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
+import type { Browser, Locator, Page } from 'playwright-core';
 import { build } from 'vite';
 import { connect, type Client } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
 import { startServer } from '../src/server/server.ts';
 // pi-optchat's own lock, which only Pi takes: here it stands for a Pi in a terminal.
 import { defaults, describeOwner, lockProfile } from 'pi-optchat/files';
-import { createProfile, give, png, writeRun } from '../test/support.ts';
+import { createProfile, give, launchBrowser, png, writeRun } from '../test/support.ts';
 import { chatgptExport, writeHistories } from '../test/histories.ts';
 import { agents, ALERT, CHANGES, DELEGATED, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, recalled, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, windowAgents, WINDOWED } from './seed.ts';
 
 /** `npm run screenshots [directory] [--dark]`: a PNG of every main state of the UI, in /tmp/optchat-app-shots unless a directory
  * is named, and all of them in dark mode with `--dark`. It builds the UI, serves it against throwaway profiles under /tmp with
- * the fake Pi (no model, no network, nothing of yours is read), and drives it in your installed Chrome. The same command gives
- * the same pictures. */
+ * the fake Pi (no model, no network, nothing of yours is read), and drives it in Playwright's Chromium (falling back to your
+ * installed Chrome). The same command gives the same pictures. */
 // The pages are drawn in UTC (`timezoneId` below), and so is what the server makes of a day: its bars of what a profile used.
 process.env.TZ = 'UTC';
 const options = process.argv.slice(2), allDark = options.includes('--dark'), out = options.find(option => !option.startsWith('--')) ?? '/tmp/optchat-app-shots';
@@ -25,9 +25,10 @@ const NOW = Date.UTC(2026, 10, 12, 9, 0, 0);
 const WORKSPACE = '/tmp/optchat-app-shots-home';
 try { mkdirSync(WORKSPACE); } catch { throw new Error(`${WORKSPACE} is there already: another run is taking pictures, or one was killed. Remove it once none is running.`); }
 const home = realpathSync(WORKSPACE);
+let browser: Browser | undefined;
 // Whatever happens, it is not left behind: not after an error, and not when the run is told to end.
 process.on('exit', () => rmSync(home, { recursive: true, force: true }));
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(1));
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void Promise.resolve(browser?.close()).catch(() => {}).finally(() => process.exit(1)); });
 createProfile(home, 'empty');
 createProfile(home, 'queued');
 const team = createProfile(home, 'team');
@@ -179,11 +180,11 @@ const server = await startServer({ home, app: join(home, 'app'), cwd: home, hist
 mkdirSync(join(home, 'new'));
 const fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, histories: join(home, 'mac'), pi: { command: join(home, 'no-such-pi'), args: [] }, npm: { command: process.execPath, args: [join(import.meta.dirname, '../test/fake-npm.ts')] }, latest: async what => ({ pi: '1.6.0', optchat: '0.12.2' })[what],
   opener: { command: process.execPath, args: ['-e', ''] } }); // In place of the terminal a sign-in opens: nothing.
-let control: Client | undefined, browser: Browser | undefined;
+let control: Client | undefined;
 // Whatever happens, nothing is left running: the browser, and the servers with their fake Pis.
 try {
   control = await connect(server.url);
-  browser = await chromium.launch({ channel: 'chrome', args: ['--hide-scrollbars', '--disable-gpu', '--force-color-profile=srgb'] });
+  browser = await launchBrowser({ args: ['--hide-scrollbars', '--disable-gpu', '--force-color-profile=srgb'] });
   await pictures(browser, control);
 } finally {
   await browser?.close();

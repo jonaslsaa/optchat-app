@@ -8,9 +8,12 @@ import { createInterface } from 'node:readline';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { describeOwner, lockProfile, memoryDirectory, memoryManifest, profileOwner, profileSocket, readMemory } from 'pi-optchat/files';
+import { describeOwner, loadConfig, lockProfile, memoryDirectory, memoryManifest, profileOwner, profileSocket, readMemory, saveInstructions, updateConfig } from 'pi-optchat/files';
 import { Machines, workspaceKey } from '../src/server/remote/machines.ts';
 import { Remote } from '../src/server/remote/remote.ts';
+import { queueDirectory } from '../src/server/follow-ups.ts';
+import { savedWindows, saveWindow } from '../src/server/remote/window-files.ts';
+import { Windows } from '../src/server/windows.ts';
 import { startServer } from '../src/server/server.ts';
 import { createProfile, temporaryHome, writeMemory } from './support.ts';
 
@@ -20,7 +23,7 @@ async function until(check: () => boolean) {
 }
 
 /** A stand-in Home: keep the catalog open, send one message down each new link and collect the worker's answer. */
-async function owner(t: TestContext, home: string, name: string, mode?: 'retry' | 'drain', ready = 'busy') {
+async function owner(t: TestContext, home: string, name: string, mode?: 'retry' | 'drain' | 'seed', ready = 'busy') {
   const directory = createProfile(home, name);
   let catalog: Socket | undefined;
   const attempts: number[] = [], machines: string[][] = [], links = new Map<string, Socket>();
@@ -40,7 +43,7 @@ async function owner(t: TestContext, home: string, name: string, mode?: 'retry' 
         if (mode === 'drain' && !replies.length && frame.machines.includes('lab')) socket.write('{"kind":"connect","machine":"lab"}\n');
       } else if (frame.kind === 'link') {
         machine = frame.machine; links.set(machine, socket); attempts.push(Date.now());
-        socket.write(JSON.stringify({ text: `from ${name} 🌍` }) + '\n');
+        socket.write(JSON.stringify({ text: mode === 'seed' ? loadConfig(directory).subagent.model : `from ${name} 🌍` }) + '\n');
       } else {
         catalog!.write(JSON.stringify({ machine, kind: ready }) + '\n');
         replies.push({ machine, ...frame });
@@ -64,6 +67,42 @@ function accountFor(t: TestContext, home: string, idleMs = 300) {
     if (process.argv[2] === '--offline') return console.log('provider model context');
     if (process.argv[2] === '--version') return console.log('1.6.0');
     if (process.argv[2] === 'list') return console.log(path.dirname(${JSON.stringify(plugin)}));
+    if (process.argv.includes('--optchat-worker-window') || process.argv.includes('--no-extensions')) {
+      const session = process.argv[process.argv.indexOf('--session') + 1];
+      const send = frame => console.log(JSON.stringify(frame));
+      let agent = 'first', completed = false;
+      let model = {provider:'fixture', id:'remote'}, thinkingLevel = 'off';
+      const role = () => send({type:'extension_ui_request', method:'setStatus', statusKey:'optchat.role', statusText:JSON.stringify({profile:'work', id:agent, completed})});
+      if (process.argv.includes('--optchat-worker-window')) {
+        if (process.argv.includes('--no-session') || !session.endsWith('.jsonl')) process.exit(2);
+        setInterval(() => { if (!fs.existsSync(process.env.HOME)) process.exit(); }, 250);
+        fs.appendFileSync(path.join(process.env.HOME,'pids'), process.pid+'\\n');
+        role();
+      }
+      const messages = [];
+      require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+        const {type, message, id, provider, modelId, level} = JSON.parse(line);
+        const answer = data => send({type:'response',success:true,id,data});
+        if (type === 'set_model') { model = {provider, id:modelId}; answer(); }
+        if (type === 'set_thinking_level') { thinkingLevel = level; answer(); }
+        if (type === 'get_state') answer({thinkingLevel, model});
+        if (type === 'get_available_models') answer({models:[]});
+        if (type === 'get_commands') answer({commands:[]});
+        if (type === 'get_messages') answer({messages,pid:process.pid,cwd:process.cwd(),session});
+        if (type === 'prompt') {
+          if (message === '/complete') {completed = true; role(); return answer({disposition:'handled'});}
+          if (completed) {agent = 'second';completed = false;role();}
+          messages.push(message); send({type:'agent_start'});
+          send({type:'message_update', text:'streamed'});
+          if (message === 'hold') {const done = setInterval(() => {if (fs.existsSync(path.join(process.env.HOME,'finish'))) {clearInterval(done); send({type:'agent_settled'});}}, 20);}
+          else if (message === 'dialog') send({type:'extension_ui_request',method:'confirm',id:'question'});
+          else send({type:'agent_settled'});
+          answer({disposition:'started'});
+        }
+        if (type === 'extension_ui_response') { messages.push(id);send({type:'agent_settled'}); }
+      }).on('close', () => process.exit());
+      return;
+    }
     require('node:assert/strict').deepEqual(process.argv.slice(2,6), ['--mode','rpc','--no-session','--optchat-worker']);
     const dir = process.argv[6];
     setInterval(() => { if (!fs.existsSync(dir)) process.exit(); }, 250);
@@ -78,7 +117,7 @@ function accountFor(t: TestContext, home: string, idleMs = 300) {
   const bridges: ChildProcess[] = [], errors: string[] = [];
   const remote = new Remote({ home, owned: async () => {}, warn: (_, message) => errors.push(message), transport: {
     idleMs, backoffMs: 10, launch(args) {
-      const command = existsSync(join(account, 'deny')) ? 'echo Permission denied >&2; exit 255' : args.at(-1)!;
+      const command = existsSync(join(account, 'offline')) ? 'exit 255' : existsSync(join(account, 'deny')) ? 'echo Permission denied >&2; exit 255' : args.at(-1)!;
       const child = spawn('/bin/sh', ['-c', command], { cwd: account, env: { HOME: account, PATH: '/usr/bin:/bin',
         OPTCHAT_HOME: join(account, 'profiles'), OPTCHAT_APP_HOME: join(account, 'app'), PI_CODING_AGENT_DIR: join(account, 'agent'), OPTCHAT_DAEMON_IDLE_MS: '100' } });
       bridges.push(child); return child;
@@ -378,4 +417,267 @@ test('an idle window retries a failed copy on a later Home edit without reconnec
   writeFileSync(join(work.directory, 'AGENTS.md'), 'second update');
   await until(() => readFileSync(join(dir, 'AGENTS.md'), 'utf8') === 'second update');
   assert.equal(bridges.length, 1);
+});
+function startWindows(home: string, remote: Remote, lab: ReturnType<typeof accountFor>['lab']) {
+  remote.configure('home', [{ ...lab, profiles: ['work'] }]);
+  const windows = new Windows({ home, app: join(home, 'app'), remote, grace: 3000, push() {}, cwd: () => home,
+    pi: async () => assert.fail('local Pi'), versions: async () => ({}), catalog: async () => assert.fail('local catalog') });
+  windows.restoreRemote();
+  return windows;
+}
+
+test('an open remote window waits for a fresh Home seed on profile edits, not ordinary memory appends', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work', 'seed');
+  const { remote, lab, bridges } = accountFor(t, home, 15_000);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: { id: window } } = await windows.open({ profile: 'work', role: 'connected', machine: 'lab' });
+  const prompt = (text: string) => windows.prompt({ window, text });
+  await prompt('first');
+  const { subagent } = loadConfig(work.directory);
+  await updateConfig(work.directory, { subagent: { ...subagent, model: 'new-model' } });
+  await prompt('delegate');
+  assert.deepEqual(work.replies.map(r => r.text), [subagent.model, 'new-model']);
+  writeMemory(work.directory, 1);
+  await prompt('continue');
+  assert.equal(work.replies.length, 2);
+  saveInstructions(work.directory, 'New instructions');
+  await prompt('read instructions');
+  assert.equal(work.replies.length, 3);
+  const generation = 'memories/00000000-0000-0000-0000-000000000123';
+  writeMemory(join(work.directory, generation), 1);
+  writeFileSync(join(work.directory, 'active-memory.json'), JSON.stringify(generation));
+  await prompt('read replacement');
+  assert.equal(work.replies.length, 4);
+  assert.equal(bridges.length, 1);
+  assert.equal(new Set(work.replies.map(r => r.pid)).size, 1);
+  assert.partialDeepStrictEqual((await windows.command({ window, command: { type: 'get_messages' } })).data,
+    { messages: ['first', 'delegate', 'continue', 'read instructions', 'read replacement'] });
+});
+
+test('remote windows wait for Home, survive bridge and app restarts, retain dialogs and reuse Pi across Complete', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { account, remote, lab, bridges } = accountFor(t, home);
+  const start = () => startWindows(home, remote, lab);
+  let windows = start();
+  t.after(async () => { await windows.shutdown(); });
+  await assert.rejects(windows.open({ profile: 'work', machine: 'lab' }), /connected/);
+  await assert.rejects(windows.open({ profile: 'work', role: 'connected', machine: 'other' }), /not enabled/);
+  const { window: first } = await windows.open({ profile: 'work', role: 'connected', machine: 'lab' });
+  const window = first.id;
+  assert.throws(() => remote.checkWindows([], [first]), /Close the connected windows/);
+  assert.throws(() => remote.checkWindows([{ ...lab, host: 'elsewhere' }], [first]), /Close the connected windows/);
+  remote.checkWindows([{ ...lab, node: '/different/node' }], [first]);
+  assert.equal(bridges.length, 0);
+  assert.equal((await windows.models({ window })).preset?.model, 'remote');
+  assert.equal(first.status, 'stopped');
+  assert.equal(work.replies.length, 1);
+  await windows.prompt({ window, text: 'dialog' });
+  assert.equal(first.status, 'running');
+  assert.equal(first.cwd, join(account, 'project'));
+  assert.equal(first.agent, 'first');
+  const messages = async () => (await windows.command({ window, command: { type: 'get_messages' } })).data;
+  const before = await messages();
+  assert.partialDeepStrictEqual(before, { cwd: first.cwd, messages: ['dialog'] });
+  bridges[0].kill();
+  await until(() => bridges.length === 2 && !first.offline);
+  assert.deepEqual(await messages(), before);
+  assert.equal([...savedWindows(queueDirectory(join(home, 'app'), home))][0].offline, undefined);
+  windows.rename({ window, name: 'Testing' });
+  await windows.shutdown(); remote.close();
+  windows = start();
+  const restored = windows.list().windows[0];
+  await until(() => !restored.offline && restored.status === 'running');
+  assert.partialDeepStrictEqual(restored, { id: window, name: 'Testing', agent: 'first', machine: 'lab' });
+  assert.deepEqual(await messages(), before);
+  assert.ok(windows.records({ window }).ui.some(record => record.id === 'question'));
+  assert.ok(windows.records({ window }).records.some(({ record }) => record.text === 'streamed'));
+  windows.answer({ window, id: 'question', confirmed: true });
+  await until(() => restored.status === 'idle');
+  await windows.complete({ window });
+  assert.equal(restored.completed, true);
+  await windows.prompt({ window, text: 'next' });
+  assert.equal(restored.agent, 'second');
+  assert.equal(restored.completed, undefined);
+  assert.equal(readFileSync(join(account, 'pids'), 'utf8').trim().split('\n').length, 1);
+  await windows.close({ window });
+  windows.restoreRemote();
+  assert.deepEqual(windows.list().windows, []);
+});
+
+test('forget releases an offline window after a failed close, but only once the queue is empty', async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work', undefined, 'idle');
+  const { account, remote, lab, bridges } = accountFor(t, home, 150);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: state } = await windows.open({ profile: 'work', role: 'connected', machine: 'lab' });
+  const window = state.id;
+  await windows.prompt({ window, text: 'done' });
+  await until(() => state.status === 'idle' && remote.destination('work', 'lab').ssh.status.status === 'disconnected');
+  await assert.rejects(windows.close({ window, forget: true }), /offline/);
+  writeFileSync(join(account, 'deny'), '');
+  await assert.rejects(windows.close({ window }), /Permission denied/);
+  assert.equal(state.offline, true);
+  await windows.prompt({ window, text: 'keep this' });
+  await assert.rejects(windows.close({ window, forget: true }), /queued messages/);
+  const [queued] = state.queue!.items;
+  assert.equal(queued.text, 'keep this');
+  await windows.queueAction({ window, action: 'remove', id: queued.id });
+  const attempts = bridges.length;
+  await windows.close({ window, forget: true });
+  assert.equal(bridges.length, attempts, 'forget does not contact the machine');
+  windows.restoreRemote();
+  assert.deepEqual(windows.list().windows, []);
+  remote.checkWindows([], windows.list().windows);
+});
+
+test('a failed first start retries with the picked model after SSH recovers', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { account, remote, lab } = accountFor(t, home), offline = join(account, 'offline');
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: state } = await windows.open({ profile: 'work', role: 'connected', machine: 'lab' });
+  const window = state.id;
+  await windows.setModel({ window, model: { provider: 'other', model: 'chosen', thinking: 'high' } });
+  writeFileSync(offline, '');
+  await assert.rejects(windows.prompt({ window, text: 'first' }), /SSH disconnected/);
+  unlinkSync(offline);
+  await until(() => !!work.replies.length && !state.offline);
+  await windows.prompt({ window, text: 'retry' });
+  const { data } = await windows.command({ window, command: { type: 'get_state' } });
+  assert.deepEqual(data, { model: { provider: 'other', id: 'chosen' }, thinkingLevel: 'high' });
+  await windows.close({ window });
+});
+
+test('closing a window whose first SSH login failed needs no connection', async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work');
+  const { account, remote, lab, bridges } = accountFor(t, home);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: { id: window } } = await windows.open({ profile: 'work', role: 'connected', machine: 'lab' });
+  writeFileSync(join(account, 'deny'), '');
+  await assert.rejects(windows.prompt({ window, text: 'first' }), /Permission denied/);
+  await windows.close({ window });
+  assert.equal(bridges.length, 1);
+  assert.deepEqual(windows.list().windows, []);
+});
+
+test('restoring while SSH is down keeps the attachment and sends queued work once after recovery', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { account, remote, lab, bridges } = accountFor(t, home), offline = join(account, 'offline');
+  const start = () => startWindows(home, remote, lab);
+  let windows = start();
+  t.after(async () => { await windows.shutdown(); });
+  const { window: first } = await windows.open({ profile: 'work', role: 'connected', machine: 'lab' });
+  const window = first.id;
+  await windows.prompt({ window, text: 'hold' });
+  writeFileSync(offline, '');
+  bridges[0].kill();
+  await until(() => !!first.offline);
+  assert.equal([...savedWindows(queueDirectory(join(home, 'app'), home))][0].offline, true);
+  assert.deepEqual(await windows.prompt({ window, text: 'later', images: [{ type: 'image', mimeType: 'image/png', data: 'eA==' }] }), { disposition: 'queued' });
+  assert.equal(first.queue?.items[0].images, 1);
+  await assert.rejects(windows.prompt({ window, text: '/complete' }), /offline/);
+  await assert.rejects(windows.complete({ window }), /offline/);
+  await assert.rejects(windows.abort({ window }), /offline/);
+  await assert.rejects(windows.close({ window }), /offline/);
+  await assert.rejects(windows.command({ window, command: { type: 'abort' } }), /offline/);
+  await assert.rejects(windows.queueAction({ window, action: 'send', id: first.queue!.items[0].id }), /offline/);
+  writeFileSync(join(account, 'finish'), '');
+  await windows.shutdown(); remote.close();
+  await until(() => !work.links.size);
+  const attempts = bridges.length;
+  windows = start();
+  const restored = windows.list().windows[0];
+  await until(() => bridges.length >= attempts + 2);
+  assert.equal(restored.queue?.paused, undefined);
+  unlinkSync(offline);
+  await until(() => work.replies.length > 1);
+  await until(() => restored.status === 'idle' && !restored.offline && !restored.queue);
+  const { data } = await windows.command({ window, command: { type: 'get_messages' } });
+  assert.partialDeepStrictEqual(data, { messages: ['hold', 'later'] });
+  await windows.close({ window });
+});
+
+test('a confirmed Pi exit while restoring a missing folder is not a network outage', async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work');
+  const { account, remote, lab } = accountFor(t, home);
+  let windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: { id: window } } = await windows.open({ profile: 'work', role: 'connected', machine: 'lab' });
+  await windows.prompt({ window, text: 'hold' });
+  await windows.prompt({ window, text: 'later', whenBusy: 'followUp' });
+  await windows.shutdown(); remote.close();
+  // This is the PID written by our throwaway worker-window fixture, not the worker itself.
+  const pid = Number(readFileSync(join(account, 'pids'), 'utf8').trim());
+  process.kill(pid, 'SIGTERM');
+  await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+  rmdirSync(join(account, 'project'));
+  windows = startWindows(home, remote, lab);
+  const restored = windows.list().windows[0];
+  await until(() => !!restored.error);
+  assert.match(restored.error!, /ENOENT/);
+  assert.equal(restored.offline, undefined);
+  const [binding] = savedWindows(queueDirectory(join(home, 'app'), home));
+  assert.equal(binding.status, 'stopped');
+  assert.equal(binding.offline, undefined);
+  await assert.rejects(windows.prompt({ window, text: 'retry' }), /ENOENT/);
+  assert.ok(restored.queue?.paused);
+  mkdirSync(join(account, 'project'));
+  await windows.queueAction({ window, action: 'resume' });
+  await until(() => !restored.queue);
+  const { data } = await windows.command({ window, command: { type: 'get_messages' } });
+  assert.partialDeepStrictEqual(data, { messages: ['later'] });
+  await windows.close({ window });
+});
+
+for (const action of ['finish', 'send'] as const) test(`${action} wakes an intentionally sleeping SSH window before queued delivery`, async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work', undefined, 'idle');
+  const { account, remote, lab } = accountFor(t, home, 150);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: state } = await windows.open({ profile: 'work', role: 'connected', machine: 'lab' });
+  const window = state.id, editor = {};
+  await windows.prompt({ window, text: 'hold' });
+  await windows.prompt({ window, text: 'later', whenBusy: 'followUp' });
+  const id = state.queue!.items[0].id;
+  windows.editQueued({ window, id }, editor);
+  writeFileSync(join(account, 'finish'), '');
+  await until(() => state.status === 'idle' && remote.destination('work', 'lab').ssh.status.status === 'disconnected');
+  assert.equal(state.offline, undefined);
+  if (action === 'finish') windows.finishEdit({ window, id, message: { text: 'edited' } }, editor);
+  else {
+    windows.disconnected(editor);
+    await windows.queueAction({ window, id, action: 'send' });
+  }
+  await until(() => !state.queue);
+  const { data } = await windows.command({ window, command: { type: 'get_messages' } });
+  assert.partialDeepStrictEqual(data, { messages: ['hold', action === 'finish' ? 'edited' : 'later'] });
+  await windows.close({ window });
+});
+
+test('Check again reattaches an offline window after repairing Pi while SSH stayed online', async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work');
+  const { account, remote, lab, bridges } = accountFor(t, home, 30_000);
+  const window = `work/w-${crypto.randomUUID()}`;
+  saveWindow(queueDirectory(join(home, 'app'), home), { id: window, profile: 'work', role: 'connected', machine: lab.id, cwd: lab.cwd, status: 'idle', seq: 0 });
+  const missing = join(account, 'missing');
+  renameSync(lab.pi, missing);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const restored = windows.list().windows[0];
+  await until(() => !!restored.error);
+  assert.ok(restored.offline);
+  renameSync(missing, lab.pi);
+  const count = bridges.length;
+  const check = await remote.check(lab, false);
+  assert.equal(check.status, 'ready', check.message);
+  await until(() => !restored.offline && restored.status === 'idle');
+  assert.equal(bridges.length, count);
+  await windows.close({ window });
 });

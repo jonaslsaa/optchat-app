@@ -39,7 +39,7 @@ export function Complete({ window, compact, onHandOff }: { window: WindowState; 
   const title = queued ? `Completion queued · Click to stop and complete now · ${globalThis.optchat ? 'Right-click' : 'Shift-click'} to cancel`
     : running ? 'Complete when the agent finishes' : 'Complete: hand this conversation to the main chat';
   return (
-    <Button variant={compact ? 'ghost-muted' : 'outline'} size={compact ? 'icon-xs' : 'sm'} title={title}
+    <Button variant={compact ? 'ghost-muted' : 'outline'} size={compact ? 'icon-xs' : 'sm'} disabled={window.offline} title={title}
       aria-label={queued ? 'Queued — Stop now and complete' : 'Complete'}
       className={cn('transition duration-150 ease-out motion-reduce:transition-none',
         queued && !force && 'border-violet-500/20 bg-violet-500/10 text-violet-700 hover:bg-violet-500/15 hover:text-violet-700 dark:bg-violet-400/12 dark:text-violet-300 dark:hover:bg-violet-400/15 dark:hover:text-violet-300',
@@ -49,7 +49,7 @@ export function Complete({ window, compact, onHandOff }: { window: WindowState; 
       onBlur={() => { if (preview === 'keyboard') setPreview(undefined); }}
       onMouseEnter={() => { if (queued && !preview) setPreview('pointer'); }}
       onMouseLeave={() => { if (preview === 'pointer') setPreview(undefined); }}
-      data-completion={!compact && queued ? window.id : undefined}
+      data-completion={!compact && !window.offline && queued ? window.id : undefined}
       onClick={event => {
         if (event.detail > 1) return; // A double-click on Complete is not consent to interrupt.
         if (queued && event.shiftKey) { void app.complete(window.id, 'cancel'); return; }

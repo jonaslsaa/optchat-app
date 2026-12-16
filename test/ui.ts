@@ -14,6 +14,7 @@ import { cite, cited, citing, named } from '../src/ui/cite.ts';
 import { copied } from '../src/ui/transcript.ts';
 import { describeOwner, lockProfile } from 'pi-optchat/files';
 import { writeHistories } from './histories.ts';
+import { remotePage } from './remote-page.ts';
 import { createProfile, give, launchBrowser, png, temporaryHome, writeMemory, writeRun, type Given } from './support.ts';
 
 /** `npm run test:ui`: whose a key is and where the focus goes, which only a browser decides. The page is built and driven in
@@ -26,6 +27,7 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
+createProfile(home, 'remote-window');
 for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'editing', 'paused', 'finish', 'queue-complete', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
   if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'chart', 'arrows', 'unread', 'backlog', 'editing', 'paused', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
@@ -1655,6 +1657,71 @@ test('a menu that lies over the page takes Esc and gives the focus back to its b
   assert.equal(await page.getByRole('dialog', { name: 'Model' }).count(), 0);
   assert.equal(await panel(page).getByText('Working ·').count(), 1, 'the agent works on');
   assert.equal(await back(page).count(), 1, 'its chat is still open');
+});
+
+test('the window picker owns Esc; a remote window queues only prompts offline and recovers missed messages and records', async () => {
+  const page = await open('remote-window'), choose = page.getByRole('button', { name: 'Choose where to open a window' });
+  assert.equal(await choose.count(), 0);
+  const lab = await remotePage(page, 'remote-window');
+  await run(page);
+  await choose.click();
+  const menu = page.getByRole('dialog', { name: 'New connected window' });
+  await menu.waitFor();
+  assert.equal(await menu.getByText('private').count(), 0);
+  await goesOn(page, 'in the window picker');
+  assert.equal(await choose.evaluate(button => document.activeElement === button), true);
+  await choose.click();
+  await menu.getByRole('button', { name: 'Choose folder on lab' }).click();
+  await menu.getByRole('button', { name: 'optchat-app' }).click();
+  await menu.getByRole('button', { name: 'Open here' }).click();
+  await page.getByTitle('lab · /home/dev/workspace/optchat-app').waitFor();
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await box.fill('Check the build');
+  await box.press('Enter');
+  await page.getByText('The build is healthy.', { exact: false }).waitFor();
+  lab.disconnect();
+  await page.getByText('lab is offline').waitFor();
+  assert.ok(await page.getByRole('main').getByRole('button', { name: 'Complete' }).isDisabled());
+  assert.ok(await page.getByRole('button', { name: 'Model', exact: true }).isDisabled());
+  await box.fill('/complete');
+  await box.press('Enter');
+  assert.equal(await value(box), '/complete');
+  await box.fill('Run the tests');
+  await box.press('Enter');
+  const queue = page.getByLabel('Messages waiting for the agent');
+  await queue.getByText('Queued until reconnect').waitFor();
+  assert.equal(await queue.getByText('Send now').count(), 0);
+  await queue.getByRole('button', { name: 'Edit queued message' }).click();
+  await page.getByText('Editing queued message').waitFor();
+  await box.fill('Run the full suite');
+  await box.press('Enter');
+  await queue.getByText('Run the full suite').waitFor();
+  const row = page.getByRole('navigation', { name: 'Windows' }).getByText('Check the Linux build', { exact: true });
+  const forget = page.getByRole('button', { name: 'Forget window' }), question = page.getByRole('dialog', { name: 'Forget window' });
+  const confirm = question.getByRole('button', { name: 'Forget window' });
+  await row.hover();
+  await forget.click();
+  assert.ok(await confirm.isDisabled());
+  await page.keyboard.press('Escape');
+  await question.waitFor({ state: 'hidden' });
+  await queue.getByText('Run the full suite').waitFor();
+  lab.reconnect();
+  await page.getByText('The full suite passed.').waitFor();
+  await page.getByText('2 summaries to write').waitFor();
+  assert.equal(await queue.count(), 0);
+  lab.disconnect();
+  await row.hover();
+  await forget.click();
+  await question.getByText(/won’t stop Pi on lab/).waitFor();
+  await confirm.click();
+  await row.waitFor({ state: 'detached' });
+  await choose.click();
+  await page.keyboard.press('ControlOrMeta+Shift+o');
+  await page.getByRole('main').getByText('Connected window', { exact: true }).waitFor();
+  assert.equal(await menu.count(), 0);
+  await choose.click();
+  await menu.getByRole('button', { name: 'Manage machines…' }).click();
+  await page.getByRole('tab', { name: 'Machines', selected: true }).waitFor();
 });
 
 test('the windows over a narrow chat are open for one pick: a window picked, a new one and Esc close them, and that Esc does nothing else', async () => {

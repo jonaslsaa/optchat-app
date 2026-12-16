@@ -92,11 +92,11 @@ type Tab = keyof typeof TABS;
 let chosen: Tab = 'general';
 const ORDER = Object.keys(TABS) as Tab[];
 
-export function Settings({ state, onClose, onMade }: { state: State; onClose: () => void; onMade: (profile: string) => void }) {
+export function Settings({ state, initial, onClose, onMade }: { state: State; initial?: Tab; onClose: () => void; onMade: (profile: string) => void }) {
   const { profile } = state, config = profile === undefined ? undefined : state.config[profile], id = useId();
   // It opens on what a chat still needs, if it needs something. With no profile there is only what is the app's, and no tabs.
   // With no profile there is nothing of one's to show: only the app's own tabs.
-  const order = profile === undefined ? ORDER.slice(0, 3) : ORDER, [picked, setPicked] = useState(missing(state) ? 'general' : chosen), tab = order.includes(picked) ? picked : 'general';
+  const order = profile === undefined ? ORDER.slice(0, 3) : ORDER, [picked, setPicked] = useState(initial ?? (missing(state) ? 'general' : chosen)), tab = order.includes(picked) ? picked : 'general';
   // Read each time the page is opened: a terminal may have changed them since. The models are those the profile's chat can
   // run on, which its Pi lists while it runs.
   useEffect(() => { if (profile !== undefined) { void app.readImport(profile); void app.readConfig(profile); void app.readModels(mainOf(profile)); } }, [profile]);
@@ -114,7 +114,7 @@ export function Settings({ state, onClose, onMade }: { state: State; onClose: ()
     general: <>{state.settings && <Choices settings={state.settings} />}<Needs state={state} onMade={onMade} onOpen={onClose} /></>,
     appearance: state.settings && <Appearance state={state} settings={state.settings} onOpen={onClose} />,
     // Read when the tab is first shown, not with the page: most never look at it.
-    machines: tab === 'machines' || state.machines ? (
+    machines: tab === 'machines' || state.sshHosts ? (
       <Section title="Machines" hint="Run agents and connected windows on other computers over SSH.">
         <Machines state={state} visible={tab === 'machines'} />
       </Section>

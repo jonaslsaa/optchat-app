@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
 import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Machine, type MachineCheck, type Message, type Method, type ModelChoice, type Params, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
-import { command, current } from '../window.ts';
+import { command, current, dialogTimeout } from '../window.ts';
 import { needsCheck } from './machines.ts';
 import type { Image } from './images.ts';
 import { asTyped, yours, type Place } from './cite.ts';
@@ -68,7 +68,7 @@ export interface State {
   /** Your own themes, as the files in the app's themes folder (`folder`) are read (`themes.ts`), once the server has said. */
   themes?: { folder: string; files: (Theme | Unread)[] };
   setup?: Setup;
-  /** The machines set up for this home and the aliases your SSH config names, once the settings have read them. */
+  /** The machines set up for this home and the aliases your SSH config names, the latter only once Settings has read them. */
   machines?: Machine[];
   sshHosts?: string[];
   /** Checking and installing continue even when Settings is closed. No check ever grants access. */
@@ -143,6 +143,7 @@ export const cutOffShown = ({ cutOff, dismissed }: Pick<State, 'cutOff' | 'dismi
   cutOff.filter(({ profile, agents }) => agents.some(({ started }) => started > (Object.hasOwn(dismissed, profile) ? dismissed[profile] : -Infinity)));
 /** The name you gave a profile (`names` in the settings), if you gave it one: only its own, as an id may be `constructor`. */
 export const givenName = ({ settings }: Pick<State, 'settings'>, profile: string) => settings?.names && Object.hasOwn(settings.names, profile) ? settings.names[profile] : undefined;
+export const machineName = (state: Pick<State, 'machines'>, id: string) => state.machines?.find(machine => machine.id === id)?.name ?? id;
 /** What a profile is called: the name you gave it, else its id, which is pi-optchat's and its folder's. */
 export const profileName = (state: Pick<State, 'settings'>, profile: string) => givenName(state, profile) ?? profile;
 /** The profiles in the order of the names they are shown by, as the list of profiles has them. */
@@ -267,7 +268,8 @@ export class App {
     const sidebarWidth = isObject(saved) && typeof saved.sidebarWidth === 'number' ? saved.sidebarWidth : this.state.sidebarWidth;
     this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, sidebarWidth, windows: ordered(windows.windows),
       live: kept(this.state.live), sessions: kept(this.state.sessions), models: kept(this.state.models), commands: kept(this.state.commands), attached: typed(this.state.attached), error: undefined });
-    // Neither is waited for: looking for Pi takes a moment, and the chat does not need it to show.
+    // None is waited for: looking for Pi takes a moment, and the chat does not need it to show.
+    void this.ask('machines', {}).then(result => result && this.set(result));
     void this.ask('settings', {}).then(settings => settings && this.set({ settings }));
     void this.readThemes();
     void this.ask('update', {}).then(said => said && this.set({ update: said.update }));
@@ -466,15 +468,16 @@ export class App {
     this.set({ live: { ...this.state.live, [id]: live } });
     // Pi stops waiting after a dialog's `timeout` and says nothing when it does: the dialog goes then, in whichever window.
     for (const { id: dialog, timeout } of live.dialogs) {
-      const key = `${id} ${dialog}`;
-      if (typeof timeout === 'number' && timeout > 0 && !this.deadlines.has(key)) this.deadlines.set(key, setTimeout(() => this.expire(id, String(dialog)), timeout));
+      const key = `${id} ${dialog}`, delay = dialogTimeout(timeout);
+      if (delay && !this.deadlines.has(key)) this.deadlines.set(key, setTimeout(() => this.expire(id, String(dialog)), delay));
     }
   }
   private window(id: string) { return this.state.windows.find(window => window.id === id); }
   /** Replay the latest run, catching up to any pushes that overtook the snapshot. Even a push covered by the
    * snapshot may have ended a turn since we read the log. */
   private async replayed(id: string, missed = 0) {
-    if (this.loading.has(id)) return;
+    const pending = this.loading.get(id);
+    if (pending) { pending.seq = Math.max(pending.seq, missed); return; }
     const latest = { seq: missed };
     this.loading.set(id, latest);
     try {
@@ -497,7 +500,7 @@ export class App {
   }
   private async session(id: string) {
     const window = this.window(id);
-    if (window?.role !== 'connected' || window.status === 'stopped') return;
+    if (window?.role !== 'connected' || window.offline || window.status === 'stopped') return;
     const answer = await this.client?.request('command', { window: id, command: { type: 'get_messages' } }).catch(() => undefined);
     const messages = isObject(answer?.data) && Array.isArray(answer.data.messages) ? answer.data.messages.filter(isMessage) : undefined;
     if (messages && this.window(id)) this.set({ sessions: { ...this.state.sessions, [id]: messages } });
@@ -513,6 +516,8 @@ export class App {
       const { window } = push, was = this.window(window.id), outside = was?.outside, live = this.state.live[window.id];
       this.put(window);
       if (push.error) this.set({ error: push.error });
+      // The remote Pi may have finished whole turns without this page seeing a record.
+      if (was?.offline && !window.offline && window.status !== 'closed') void this.replayed(window.id, window.seq);
       // A Pi outside the app had the chat and let it go: what it wrote meanwhile is in the log.
       if (outside && !window.outside) void this.read(window.profile);
       // A Pi that died in a run never says the run is over; what it had logged by then is in the log.
@@ -558,11 +563,14 @@ export class App {
     const status = await this.ask('importStatus', { profile });
     if (!status) return;
     this.importing(profile, status);
-    if (askProfile(this.state) === profile) return this.newWindow(profile, draft);
+    if (askProfile(this.state) === profile) return this.newWindow(profile, { draft });
+  }
+  async remoteFolders(params: Params<'remoteFolders'>) {
+    try { return await this.request('remoteFolders', params); } catch (error) { return { error: reason(error) }; }
   }
   /** A new connected window beside the profile's main chat. */
-  async newWindow(profile: string, draft?: string) {
-    const opened = await this.ask('open', { profile, role: 'connected' });
+  async newWindow(profile: string, { draft, machine, cwd }: { draft?: string; machine?: string; cwd?: string } = {}) {
+    const opened = await this.ask('open', { profile, role: 'connected', machine, cwd });
     if (!opened) return;
     if (draft) this.keep(opened.window.id, draft);
     this.put(opened.window);
@@ -811,9 +819,9 @@ export class App {
     // It is in the chat at once, as Pi will have it (`Live.sent`). Not a command, which is no message (a skill is one), and not in a run, where
     // it waits under the chat until the agent reads it (`queued`).
     const isCommand = command(text), target = this.window(window);
-    const shown = !isCommand && target?.status !== 'running' && !(later && target?.queue);
+    const shown = !isCommand && !target?.offline && target?.status !== 'running' && !(later && target?.queue);
     if (shown) this.live(window, live => ({ ...live, sent: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }, ...images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))] } }));
-    const answer = await this.ask('prompt', { window, text, images, whenBusy: later ? 'followUp' : 'steer' });
+    const answer = await this.ask('prompt', { window, text, images, whenBusy: target?.offline || later ? 'followUp' : 'steer' });
     // Taken back unless it began a run, whose first record is Pi's copy of it: it was refused, it failed, or a run that began
     // meanwhile has it waiting.
     if (shown && answer?.disposition !== 'started') this.live(window, live => ({ ...live, sent: undefined }));
@@ -865,6 +873,7 @@ export class App {
   }
   async openFile(window: string, path: string, line?: number, run?: string) { await this.ask('openFile', { window, path, line, run }); }
   async closeWindow(window: string) { await this.ask('close', { window }); }
+  async forgetWindow(window: string) { await this.ask('close', { window, forget: true }); }
   resizeSidebar(sidebarWidth: number) { this.set({ sidebarWidth }); }
   toggleSidebar() { this.set({ sidebar: !this.state.sidebar }); }
   toggleShelf(shelf: Shelf) { this.set({ shelves: { ...this.state.shelves, [shelf]: !this.state.shelves[shelf] } }); }

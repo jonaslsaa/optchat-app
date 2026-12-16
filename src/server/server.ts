@@ -93,7 +93,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   const machines = new Machines(app, home, list => {
     remote.configure(machines.homeId, list);
     push({ push: 'machines', machines: list });
-  });
+  }, list => remote.checkWindows(list, windows.list().windows));
   function machine(id: string) {
     const found = machines.list().machines.find(m => m.id === id);
     if (!found) throw new Error(`No machine named ${id}.`);
@@ -107,7 +107,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   } });
   const agents = new Agents(home, { remote, start: profile => windows.owned(profile) });
   // A window runs in the folder the settings name, unless that folder is gone since it was kept.
-  const windows: Windows = new Windows({ home, app, grace, push, announce: profile => remote.announce(profile), cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
+  const windows: Windows = new Windows({ home, app, grace, push, remote, announce: profile => remote.announce(profile), cwd: () => settings.cwd && isDirectory(settings.cwd) ? settings.cwd : cwd, pi: async () => { const { command, args } = await setup.launch(); return { command, args: [...args, ...flags] }; }, versions: () => setup.versions(), catalog: () => setup.catalog() });
   const imports = new Imports({ home, histories, app, owned: profile => windows.owned(profile) });
   // A Pi of the app's on a pi-optchat older than the one installed now is started again while nothing is at work in its
   // profile (`Windows.current`): before what an older one may not know (resuming agents, regenerating a title), and once
@@ -269,6 +269,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   try {
     const list = machines.list().machines;
     if (list.length) remote.configure(machines.homeId, list);
+    windows.restoreRemote();
   } catch (error) { console.warn('Remote machines:', error); }
   const address = server.address() as AddressInfo;
   return {

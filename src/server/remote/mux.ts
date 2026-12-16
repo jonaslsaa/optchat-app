@@ -2,8 +2,9 @@ import type { Check } from './probe.ts';
 import type { Duplex, Readable, Writable } from 'node:stream';
 import type { FileChannel } from './files.ts';
 import type { AgentChannel } from './agent.ts';
+import type { WindowChannel } from './window-wire.ts';
 
-export const VERSION = 12;
+export const VERSION = 13;
 export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
 export type ReplicaChannel = { kind: 'replica'; key: string } & ({ action: 'delete' } | { action: 'sync'; generation: string; used: boolean });
 export type WorkerChannel = { kind: 'worker'; key: string };
@@ -15,7 +16,7 @@ export type Control =
   | { type: 'superseded' }
   | ({ type: 'req'; id: number } & Request)
   | { type: 'res'; id: number; value?: unknown; error?: string }
-  | ({ type: 'open'; ch: number } & ({ kind: 'echo' } | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel));
+  | ({ type: 'open'; ch: number } & ({ kind: 'echo' } | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel | WindowChannel));
 type Frame = Control | { type: 'data'; ch: number; bytes: string } | { type: 'credit'; ch: number; n: number } | { type: 'close'; ch: number; abort?: true };
 
 const CHUNK = 48 * 1024, WINDOW = 2 * CHUNK, MAX_LINE = 128 * 1024, MAX_QUEUE = 1024 * 1024;
@@ -80,7 +81,7 @@ export class Mux {
     }
   }
 
-  open(stream: Duplex, target: 'echo' | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel) {
+  open(stream: Duplex, target: 'echo' | WorkerChannel | ReplicaChannel | AgentChannel | FileChannel | WindowChannel) {
     const ch = ++this.next;
     this.attach(ch, stream);
     this.send({ type: 'open', ch, ...(target === 'echo' ? { kind: target } : target) });

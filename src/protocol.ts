@@ -386,7 +386,7 @@ export const methods = {
   /** A profile's main window (the same one each time), or a new connected window, which runs in `cwd` or else the folder in
    * the settings. No Pi starts until its first prompt; a connected window's first prompt starts the main window's Pi too if the
    * profile has no owner yet. Opening the main window also looks again at who holds the profile (`outside`). */
-  open: method(Type.Object({ profile: Type.String(), role: Type.Optional(Type.Enum(['main', 'connected'])), cwd: Type.Optional(Type.String()) }), Type.Object({ window: WindowState })),
+  open: method(Type.Object({ profile: Type.String(), role: Type.Optional(Type.Enum(['main', 'connected'])), machine: Type.Optional(MachineId), cwd: Type.Optional(Type.String()) }), Type.Object({ window: WindowState })),
   /** Sends your message, starting the window's Pi first if it has none. In a run it is queued: `steer` (the default) reaches the
    * agent after its current tool calls, `followUp` once it has stopped. `disposition` is: `started`, `queued`, or `handled`
    * (a command took it and no run started). */
@@ -410,7 +410,7 @@ export const methods = {
   complete: method(Type.Object({ ...target.properties, action: Type.Optional(Type.Enum(['force', 'cancel'])) }), none),
   /** Stops the window's Pi, letting it shut down cleanly. A main window stays in the list and starts again on its next prompt;
    * a connected window leaves it. */
-  close: method(target, none),
+  close: method(Type.Object({ ...target.properties, forget: Type.Optional(Type.Literal(true)) }), none),
   /** Names a connected window, trimmed; an empty name gives it back its automatic one. The name lives in the server as long as
    * the window does, and is only sent to Pi on explicit regeneration. The main chat has no name to give. */
   rename: method(Type.Object({ window: Type.String(), name: Type.String({ maxLength: NAME }) }), none),

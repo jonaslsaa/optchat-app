@@ -97,7 +97,7 @@ test('a dialog goes when its time is up, when its answer has arrived, and with i
   app.receive(window('idle'));
   const ask = (id: string, timeout?: number): Push => ({ push: 'record', window: 'work/1', seq: id === 'a' ? 1 : 2, record: { type: 'extension_ui_request', id, method: 'confirm', title: 'Go on?', ...timeout && { timeout } } });
   app.receive(ask('a', 30));
-  app.receive(ask('b'));
+  app.receive(ask('b', 3_000_000_000)); // A delay above the timer limit must not turn into 1 ms.
   assert.deepEqual(app.state.live['work/1'].dialogs.map(dialog => dialog.id), ['a', 'b']);
   // No window is shown here: the time runs in the store, not in the dialog on the page.
   assert.deepEqual((await until(state => state.live['work/1'].dialogs.length === 1)).live['work/1'].dialogs.map(dialog => dialog.id), ['b']);

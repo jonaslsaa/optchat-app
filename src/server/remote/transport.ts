@@ -24,7 +24,7 @@ const attention = /permission denied|host key verification failed|remote host id
 /** One connection per machine. Losing a connection rejects its outstanding calls; only a caller knows which are safe to
  * repeat. Reconnect in the background after a drop, not after intentional sleep, failed authentication or replacement. */
 export class Transport {
-  private readonly target: Target;
+  private target: Target;
   private readonly home: string;
   private readonly options: Options;
   private current?: Connection;
@@ -38,9 +38,18 @@ export class Transport {
     this.options = options;
   }
   get status() { return this.state; }
+  private readonly listeners = new Set<() => void>();
+  onOnline(listener: () => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
   private change(state: State) {
     this.state = state;
     this.options.changed?.(state);
+    if (state.status === 'online') this.wakeWindows();
+  }
+  wakeWindows() {
+    for (const online of this.listeners) online();
   }
 
   connect() {
@@ -62,6 +71,13 @@ export class Transport {
     }).catch(error => link.close(error instanceof Error ? error.message : String(error), false));
     this.change({ status: 'connecting' });
     return link.ready.promise;
+  }
+
+  /** Keep the subscriptions for this account when its Pi or Node path is corrected. */
+  reconfigure(target: Target) {
+    this.target = target;
+    this.disconnect();
+    if (this.listeners.size) void this.connect().catch(() => {});
   }
 
   disconnect() {

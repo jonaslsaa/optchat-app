@@ -37,11 +37,15 @@ The Memory view shows what the agent reads this turn, one line each: an icon say
   </picture>
 </p>
 
+## Work on another machine
+
+In **Settings → Machines**, pick an SSH alias or enter `user@host`. OptChat checks the machine, offers to install missing tools and walks you through signing in to Pi there. Your sign-in stays on that machine.
+
+Choose which profiles can use it. Each one shares a full copy of its memory. Work can start while the copy catches up. To remove the copy, use the profile’s **⋯ → Delete offline copy** before turning off access.
+
+Ask your agent to send work there, or click **⌄** beside **New window** to choose the machine and a folder yourself. Work keeps going when your laptop disconnects. In an existing remote window you can queue messages and images while offline. OptChat reconnects, delivers them and brings reports back to the main chat.
+
 ## Agents you can steer
-
-Give a profile access to another machine over SSH and ask the agent to send work there. A remote subagent can keep working while your laptop is offline and report back when you reconnect. Both machines need Pi and pi-optchat.
-
-Only the profiles you enable share their memory. Agents can start right away while the offline copy catches up, and an interrupted transfer picks up where it left off.
 
 The panel lists your subagents and the agents they started. Those working on another machine show its name. You can follow their chats as they work and read finished chats offline once they’ve been copied back. A connected window has its own: the agents it starts are in its own panel and under its own messages, apart from the main chat's. Open one to read its chat, tell it something, interrupt it, stop it, or start a finished one again. In the chat, a speech bubble and “Update” mark progress messages, while a bot marks the final report. Agents started together that report at once arrive as one card, a tab for each or one under the other, as you choose in Appearance. When the app restarts on agents that were cut off, one bar offers to resume them, a line a profile; it never spends tokens on its own.
 
@@ -58,7 +62,7 @@ Press **⌘N** on Mac or **Ctrl+N** on Linux to open a connected window for a si
 
 If the agent is still working, **Complete** waits for it to finish. Click the clock to stop it and hand off now, or right-click the window and choose **Cancel queued completion** to keep the conversation open.
 
-In a remote window, `@` lists files on that machine. A chart or screenshot the agent shows you comes from there too. Paste or drop an image from your computer to send it along.
+In a remote window, `@` lists files on that machine. A chart or screenshot the agent shows you comes from there too. Paste or drop an image from your computer to send it along. If a machine is gone for good, click the × beside its offline window to forget it without stopping Pi on that machine.
 
 Connected windows get a short title from your first message. Double-click to rename one, or right-click it in the sidebar and choose **Regenerate title** to use the conversation so far.
 

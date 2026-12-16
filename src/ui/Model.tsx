@@ -148,7 +148,10 @@ export function Model({ state, window }: { state: State; window: WindowState }) 
   const [open, setOpen] = useState<Place>(), root = useRef<HTMLDivElement>(null), chip = useRef<HTMLButtonElement>(null);
   const models = state.models[window.id], model = window.model ?? models?.preset;
   const shown = open !== undefined;
-  useEffect(() => { if (shown || !models) void app.readModels(window.id); }, [window.id, shown]);
+  useEffect(() => {
+    if (window.offline) setOpen(undefined);
+    else if (shown || !models) void app.readModels(window.id);
+  }, [window.id, shown, window.offline]);
   useOverlay(shown, () => setOpen(undefined), root, chip);
   // Placed again wherever it may have moved: after each render (a draft typed, a notice, the first message taking the composer
   // to the foot of the page), and when the window, the composer or the chat's column change size.
@@ -168,8 +171,8 @@ export function Model({ state, window }: { state: State; window: WindowState }) 
   }, [shown]);
   return (
     <div ref={root} className="flex min-w-0 shrink">
-      <button ref={chip} type="button" aria-label="Model" title="Model and thinking level" aria-haspopup="dialog" aria-expanded={shown} aria-busy={!models} onClick={event => setOpen(open ? undefined : placed(event.currentTarget))}
-        className="flex h-7 min-w-13 max-w-64 cursor-pointer items-center gap-1.5 rounded-[var(--control-radius)] px-2 font-medium text-foreground/80 text-sm outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent aria-expanded:text-foreground">
+      <button ref={chip} type="button" aria-label="Model" title="Model and thinking level" aria-haspopup="dialog" aria-expanded={shown} disabled={window.offline} aria-busy={!window.offline && !models} onClick={event => setOpen(open ? undefined : placed(event.currentTarget))}
+        className="flex h-7 min-w-13 max-w-64 cursor-pointer items-center gap-1.5 rounded-[var(--control-radius)] disabled:pointer-events-none disabled:opacity-60 px-2 font-medium text-foreground/80 text-sm outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent aria-expanded:text-foreground">
         {model ? <ModelName model={model} models={models} /> : <><Mark /><span className="text-muted-foreground">Model</span></>}
       </button>
       {open && <Picker window={window} models={models} own={model} subagent={state.config[window.profile]?.subagent} place={open} />}

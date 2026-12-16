@@ -9,6 +9,7 @@ import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
 import { startServer } from '../src/server/server.ts';
 // pi-optchat's own lock, which only Pi takes: here it stands for a Pi in a terminal.
 import { defaults, describeOwner, lockProfile } from 'pi-optchat/files';
+import { remotePage } from '../test/remote-page.ts';
 import { createProfile, give, launchBrowser, png, writeRun } from '../test/support.ts';
 import { chatgptExport, writeHistories } from '../test/histories.ts';
 import { agents, ALERT, CHANGES, DELEGATED, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, recalled, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, windowAgents, WINDOWED } from './seed.ts';
@@ -238,6 +239,35 @@ async function pictures(browser: Browser, control: Client) {
   // and then for what moves (a row that opens, 200 ms) to have come to rest.
   const shot = async (page: Page, name: string, hovered?: Locator) => { await (hovered ? hovered.hover() : page.mouse.move(0, 0)); await page.waitForLoadState('networkidle'); await page.waitForFunction(() => !document.querySelector('[aria-busy=true]')); await page.waitForTimeout(300); await page.screenshot({ path: join(out, `${name}.png`) }); console.log(join(out, `${name}.png`)); };
   const say = async (page: Page, text: string, key = 'Enter') => { await page.getByRole('textbox', { name: 'Message' }).fill(text); await page.keyboard.press(key); };
+
+  // A window on another machine. Its half of the conversation is staged, never an actual SSH connection.
+  {
+    const page = await open(['work']), lab = await remotePage(page, 'work', NOW);
+    await page.getByRole('button', { name: 'Choose where to open a window' }).click();
+    const folder = page.getByRole('button', { name: 'Choose folder on lab' });
+    await shot(page, '360-window-destination', folder);
+    await folder.click();
+    const project = page.getByRole('button', { name: 'optchat-app', exact: true });
+    await shot(page, '361-window-folder', project);
+    await project.click();
+    await page.getByRole('button', { name: 'Open here' }).click();
+    await page.getByTitle('lab · /home/dev/workspace/optchat-app').waitFor();
+    await say(page, 'Could you check what’s slowing down the build on lab?');
+    await page.getByText('The build is healthy.', { exact: false }).waitFor();
+    await shot(page, '362-remote-window');
+    lab.disconnect();
+    await page.getByText('lab is offline').waitFor();
+    await say(page, 'Run the full suite and send me the slowest tests.');
+    await page.getByText('Queued until reconnect').waitFor();
+    await shot(page, '363-window-offline');
+    lab.reconnect();
+    await page.getByText('The full suite passed.').waitFor();
+    lab.disconnect();
+    await page.getByRole('navigation', { name: 'Windows' }).getByText('Check the Linux build', { exact: true }).hover();
+    await page.getByRole('button', { name: 'Forget window' }).click();
+    await shot(page, '364-forget-window');
+    await page.context().close();
+  }
 
   const empty = await open(['empty']);
   await shot(empty, '01-empty-profile');

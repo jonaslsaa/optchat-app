@@ -97,6 +97,23 @@ test('live and replayed role changes immediately surface destination mismatch in
   await windows.shutdown();
 });
 
+test('a snapshot after sleep publishes its queue destination and missed failure in one update', async () => {
+  const { windows, state, attach, pushes } = await remoteFixture();
+  const events = await attach();
+  events.record(start);
+  await windows.prompt({ window: state.id, text: 'for-abc', whenBusy: 'followUp' });
+  // Waking a sleeping session gets a snapshot without an intervening offline event.
+  const snapshot = { state: { ...state, status: 'idle' as const }, ui: [], records: [], dropped: 0 };
+  events.snapshot({ ...snapshot, state: { ...snapshot.state, agent: 'def' } });
+  assert.match(state.queue?.paused ?? '', /conversation changed/);
+  const before = pushes.length;
+  events.snapshot({ ...snapshot, failed: true });
+  events.synced();
+  assert.equal(pushes.length - before, 1);
+  assert.match(state.queue?.paused ?? '', /failed/);
+  await windows.shutdown();
+});
+
 test('resuming or sending a remote follow-up after exit aborts cleanly if the reattached conversation changed', async () => {
   const { home, app, windows, state, control, attach, actions } = await remoteFixture();
   const events = await attach();
@@ -238,6 +255,8 @@ test('non-finite and overflowing dialog timeouts do not warn or immediately dele
     events.record({ type: 'extension_ui_request', id: 'huge', method: 'confirm', timeout: 3_000_000_000 });
     events.record({ type: 'extension_ui_request', id: 'nan', method: 'confirm', timeout: Number.NaN });
     events.record({ type: 'extension_ui_request', id: 'neg', method: 'confirm', timeout: -5 });
+    const ui = windows.records({ window: state.id }).ui.filter(record => record.id);
+    events.snapshot({ state: { ...state }, ui: ui.map(record => [`dialog ${record.id}`, { ...record }]), records: [], dropped: 0 });
     await sleep(20);
     const ids = windows.records({ window: state.id }).ui.map(r => r.id).filter(Boolean).sort();
     assert.deepEqual(ids, ['huge', 'inf', 'nan', 'neg']);
@@ -358,7 +377,7 @@ test('pre-dispatch offline wait preserves auto-retry on reconnect without writin
   control.online = false;
   await windows.queueAction({ window: state.id, action: 'resume' });
   await sleep(20);
-  assert.equal(state.queue?.paused, 'Waiting for reconnect.');
+  assert.equal(state.queue?.paused, undefined);
   assert.deepEqual(windows.activity().active, []);
   assert.deepEqual(actions, []);
   const saved = JSON.parse(readFileSync(join(queueDirectory(app, home), `${encodeURIComponent(state.id)}.json`), 'utf8'));

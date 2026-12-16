@@ -115,7 +115,7 @@ export function useOverlay(open: boolean, close: () => void, root: RefObject<HTM
 /** The arrows walk a list's buttons, round its ends. */
 export function walk(event: ReactKeyboardEvent) {
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-  const all = [...event.currentTarget.querySelectorAll('button')], here = all.findIndex(button => button === document.activeElement);
+  const all = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')], here = all.findIndex(button => button === document.activeElement);
   event.preventDefault();
   all[(here + (event.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
 }

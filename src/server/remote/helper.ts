@@ -1,3 +1,4 @@
+import { WindowService } from './window-service.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -109,8 +110,9 @@ async function daemon() {
   let bridges = 0, idle: NodeJS.Timeout;
   const sleep = () => {
     clearTimeout(idle);
-    if (!bridges && !workers.active) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
+    if (!bridges && !workers.active && !windows.active) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
   };
+  const windows = new WindowService();
   const workers = new Workers(root, sleep);
   const server = createServer(client => {
     clearTimeout(idle);
@@ -150,6 +152,7 @@ async function daemon() {
         else if (frame.type === 'open' && frame.kind === 'worker') mux.attach(frame.ch, workers.connect(frame.key));
         else if (frame.type === 'open' && frame.kind === 'replica') mux.attach(frame.ch, replicaChannel(workers.directory(frame.key), frame));
         else if (frame.type === 'open' && frame.kind === 'agent') mux.attach(frame.ch, agentStream(workers.directory(frame.key), frame));
+        else if (frame.type === 'open' && frame.kind === 'window') mux.attach(frame.ch, windows.open(root, frame, sleep));
         else if (frame.type === 'req') {
           const { id, op } = frame;
           if (op === 'ping') mux.send({ type: 'res', id, value: 'pong' });

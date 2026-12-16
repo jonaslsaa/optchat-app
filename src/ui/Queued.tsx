@@ -16,11 +16,11 @@ function Actions({ window, id, busy }: { window: WindowState; id: string; busy: 
   if (window.queue?.sending === id) return 'Sending…';
   return <>
     <Button size="xs" variant="ghost-muted" disabled={busy} aria-label="Edit queued message" title="Edit queued message" onClick={() => void app.editQueued(window.id, id)}>
-      <ListPlusIcon />{window.queue?.paused ? 'Queued' : 'Queued for after this run'}<PencilIcon className="ms-0.5 size-3" />
+      <ListPlusIcon />{window.queue?.paused ? 'Queued' : window.offline ? 'Queued until reconnect' : 'Queued for after this run'}<PencilIcon className="ms-0.5 size-3" />
     </Button>
-    <Button size="xs" variant="ghost-muted" disabled={busy} title={window.status === 'running' ? 'Steer the agent with this message' : 'Start a run with this message'} onClick={() => void app.queueAction({ window: window.id, action: 'send', id })}>
+    {!window.offline && <Button size="xs" variant="ghost-muted" disabled={busy} title={window.status === 'running' ? 'Steer the agent with this message' : 'Start a run with this message'} onClick={() => void app.queueAction({ window: window.id, action: 'send', id })}>
       <ArrowUpIcon />Send now
-    </Button>
+    </Button>}
     <Button size="icon-xs" variant="ghost-muted" disabled={busy} aria-label="Remove queued message" title="Remove queued message" onClick={() => void app.queueAction({ window: window.id, action: 'remove', id })}><XIcon /></Button>
   </>;
 }
@@ -43,7 +43,7 @@ export function Queued({ messages, later = 0, window }: { messages: readonly str
             <span className="me-1 flex flex-wrap items-center justify-end gap-1 text-muted-foreground text-xs leading-none">
               {window && item ? <Actions window={window} id={item.id} busy={busy} /> : <>
                 {steer ? <><CornerUpRightIcon className="size-3" />Steer · waiting to be read</> : <><ListPlusIcon className="size-3" />Queued for after this run</>}
-                {window && !index && !busy && <> · <Kbd>{label('alt+↑')}</Kbd> take back all</>}
+                {window && !window.offline && !index && !busy && <> · <Kbd>{label('alt+↑')}</Kbd> take back all</>}
               </>}
             </span>
             <div className={cn('flex min-w-0 flex-col gap-1.5 rounded-2xl border border-muted-foreground/40 border-dashed px-3 py-2 text-muted-foreground text-sm [overflow-wrap:anywhere]', editing && 'border-solid bg-accent text-foreground')}>

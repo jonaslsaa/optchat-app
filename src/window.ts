@@ -12,3 +12,7 @@ export const busy = ({ status, completing }: WindowState) => status === 'startin
 export const canComplete = ({ role, status, completed, completing }: WindowState) => role === 'connected' && (status === 'idle' || status === 'running') && !completed && !completing;
 /** Pi runs extension commands immediately, even while streaming. A /skill: is part of the prompt instead. */
 export const command = (text: string) => text.startsWith('/') && !text.startsWith('/skill:') || text.trim() === '/complete';
+
+/** Pi answers timed dialogs itself. Longer delays overflow the signed 32-bit timer in both Node and the page. */
+export const dialogTimeout = (timeout: unknown) => typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0
+  ? Math.min(timeout, 2_147_483_647) : undefined;

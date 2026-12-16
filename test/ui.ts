@@ -2966,16 +2966,52 @@ test('a profile tab is dragged to another place, where it stays when the page is
   await context.close();
 });
 
-test('the sidebar closed beside the chat stays closed in another profile, after Settings and when the page is opened again, till ⌘B or its button opens it', async () => {
+async function sidebarPage() {
   const context = await browser.newContext({ viewport: WIDE, reducedMotion: 'reduce' });
   await context.addInitScript(saved => { if (!localStorage.getItem('optchat-app')) localStorage.setItem('optchat-app', saved); }, JSON.stringify({ tabs: ['ant', 'bee'], profile: 'ant', selected: {} }));
-  const page = await context.newPage(), windows = page.getByRole('navigation', { name: 'Windows' }), toggle = page.getByRole('button', { name: 'Toggle the sidebar' });
+  await context.addInitScript(dismissed => localStorage.setItem('optchat-app-cut-off', dismissed), JSON.stringify(Object.fromEntries(readdirSync(join(home, 'profiles')).map(name => [name, Number.MAX_SAFE_INTEGER]))));
+  const page = await context.newPage();
+  await page.goto(server.page);
+  return page;
+}
+
+test('dragging the sidebar resizes it, and dragging it away keeps its last width for reopening', async () => {
+  const page = await sidebarPage(), edge = page.getByRole('separator', { name: 'Resize sidebar' });
+  const width = () => page.getByRole('navigation', { name: 'Windows' }).evaluate(nav => nav.getBoundingClientRect().width);
+  const drag = async (x: number) => {
+    await edge.hover();
+    await page.mouse.down();
+    await page.mouse.move(x, 300, { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag(900);
+  assert.equal(await width(), 420);
+  await page.setViewportSize({ width: 960, height: 800 });
+  await page.waitForFunction(() => document.querySelector('nav')?.offsetWidth === 320);
+  await page.setViewportSize(WIDE);
+  await page.waitForFunction(() => document.querySelector('nav')?.offsetWidth === 420);
+  await drag(290);
+  assert.equal(await width(), 290);
+  await drag(1);
+  await edge.waitFor({ state: 'detached' });
+  await page.reload();
+  await page.getByRole('button', { name: 'Toggle the sidebar', pressed: false }).click();
+  assert.equal(await width(), 290);
+  await edge.press('ArrowLeft');
+  assert.equal(await width(), 274);
+  await page.setViewportSize(NARROW);
+  await page.getByRole('button', { name: 'Toggle the sidebar', pressed: false }).click();
+  assert.equal(await edge.count(), 0);
+  await page.context().close();
+});
+
+test('the sidebar closed beside the chat stays closed in another profile, after Settings and when the page is opened again, till ⌘B or its button opens it', async () => {
+  const page = await sidebarPage(), windows = page.getByRole('navigation', { name: 'Windows' }), toggle = page.getByRole('button', { name: 'Toggle the sidebar' });
   const closed = async (where: string) => {
     await page.getByRole('textbox', { name: 'Message' }).waitFor();
     await page.waitForTimeout(200);
     assert.equal(await windows.count(), 0, `The sidebar opened again ${where}.`);
   };
-  await page.goto(server.page);
   await windows.waitFor();
   await page.keyboard.press('ControlOrMeta+b');
   await windows.waitFor({ state: 'detached' });
@@ -3001,7 +3037,7 @@ test('the sidebar closed beside the chat stays closed in another profile, after 
   await closed('beside a wide chat after it was open over a narrow one');
   await toggle.click();
   await windows.waitFor();
-  await context.close();
+  await page.context().close();
 });
 
 test('the settings are in tabs: the arrows go from one to the next, the page opens again on the last one, and Esc closes it while the run goes on', async () => {

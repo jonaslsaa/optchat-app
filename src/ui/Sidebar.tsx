@@ -1,5 +1,5 @@
 import { CheckIcon, ChevronDownIcon, MessageSquareIcon, MessagesSquareIcon, SquarePenIcon, XIcon } from 'lucide-react';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { ROW_EVENT } from '../menu.ts';
 import type { Handing, WindowState } from '../protocol.ts';
 import { canComplete } from '../window.ts';
@@ -11,6 +11,51 @@ import { isObject } from './transcript.ts';
 import { app, automaticTitle, called, shelf, shelved, title, UNTITLED, type Shelf, type State } from './store.ts';
 import { Button, cn, Kbd, Spinner, WindowDot } from './ui.tsx';
 import { UpdateButton } from './Update.tsx';
+
+const MIN = 208;
+const resized = (changed: () => void) => { addEventListener('resize', changed); return () => removeEventListener('resize', changed); };
+
+/** Preview locally so dragging doesn't redraw the chat or save every intermediate width. Below the minimum,
+ * slide the sidebar off the left edge. Releasing it more than halfway out hides it without replacing the saved width. */
+export function SidebarFrame({ ref, wide, panel, width, children }: { ref: Ref<HTMLDivElement>; wide: boolean; panel: boolean; width: number; children: ReactNode }) {
+  const [drag, setDrag] = useState<number>();
+  const offset = useRef(0);
+  const viewport = useSyncExternalStore(resized, () => innerWidth);
+  if (!wide) return <div ref={ref} className="enter enter-from-left fixed inset-y-0 left-0 z-40 w-(--sidebar-width) shadow-xl">{children}</div>;
+  // Leave 640px for chat, or 352px alongside the 416px panel, without squeezing the default sidebar.
+  const max = Math.min(420, Math.max(256, viewport - (panel ? 768 : 640)));
+  const clamp = (value: number) => Math.max(MIN, Math.min(max, value));
+  const size = clamp(drag ?? width);
+  const position = (x: number) => Math.max(0, Math.round(x + offset.current));
+  return (
+    <div ref={ref} className="relative shrink-0" style={{ width: size, marginLeft: Math.min(0, (drag ?? size) - MIN) }}>
+      {children}
+      <div role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={MIN} aria-valuemax={max} aria-valuenow={size} tabIndex={0}
+        className="absolute inset-y-0 -right-1 z-10 w-2 touch-none cursor-col-resize select-none outline-none [-webkit-app-region:no-drag] after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 hover:after:bg-primary/50 focus-visible:after:bg-primary active:after:bg-primary"
+        onPointerDown={event => {
+          if (event.button !== 0 || !event.isPrimary) return;
+          event.preventDefault();
+          offset.current = size - event.clientX;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={event => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) setDrag(position(event.clientX));
+        }}
+        onPointerUp={event => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+          const end = position(event.clientX);
+          if (end < MIN / 2) app.toggleSidebar();
+          else if (clamp(end) !== clamp(width)) app.resizeSidebar(clamp(end));
+        }}
+        onLostPointerCapture={() => setDrag(undefined)}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          app.resizeSidebar(clamp(size + (event.key === 'ArrowLeft' ? -16 : 16)));
+        }} />
+    </div>
+  );
+}
 
 /** The profile's windows: its main chat on top, connected windows below, and at the foot the shelves of those being handed to
  * the main chat and those it has (`list`, from `shelved`: the profile's, as ⌥ and a digit pick them too), under a top row as high as the chat's, where a new window is opened, and over the
@@ -75,7 +120,7 @@ export function Sidebar({ state, profile, list: { top, shelves, rows }, selected
     );
   };
   return (
-    <nav aria-label="Windows" className="relative flex h-full w-(--sidebar-width) shrink-0 flex-col border-sidebar-border border-r bg-sidebar text-sidebar-foreground">
+    <nav aria-label="Windows" className="relative flex h-full w-full shrink-0 flex-col border-sidebar-border border-r bg-sidebar text-sidebar-foreground">
       {/* A theme's drawing, under the top row: what is on it is white, since the sky is dark in light and dark alike. */}
       <Art />
       <div className="window-bar window-start max-md:window-corner relative flex h-(--topbar-height) shrink-0 items-center justify-between ps-4.5 pe-2.5">

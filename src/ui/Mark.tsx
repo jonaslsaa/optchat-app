@@ -11,6 +11,10 @@ const MARKS: Record<string, { viewBox: string; className: string; path: string }
 MARKS['openai-codex'] = MARKS.openai;
 
 export function Mark({ provider, className }: { provider?: string; className?: string }) {
+  if (provider === 'github-copilot') return <svg aria-hidden="true" viewBox="0 0 24 24" className={cn('size-4 shrink-0', className)} stroke="currentColor" strokeWidth="2" strokeLinejoin="round" fill="none">
+    <path d="M3 11v6q9 8 18 0v-6m-20 1v4m22-4v4M9 13v3m6-3v3" strokeLinecap="round" />
+    <path d="M12 5Q9 2 5 3Q1 5 3 10q9 2 9-5ZM12 5q3-3 7-2q4 2 2 7q-9 2-9-5Z" />
+  </svg>;
   const mark = provider === undefined ? undefined : MARKS[provider];
   if (!mark) return <BoxIcon aria-hidden="true" className={cn('size-4 shrink-0 text-muted-foreground', className)} />;
   return <svg aria-hidden="true" viewBox={mark.viewBox} preserveAspectRatio="xMidYMid" className={cn('size-4 shrink-0', mark.className, className)}><path fillRule="evenodd" clipRule="evenodd" d={mark.path} /></svg>;

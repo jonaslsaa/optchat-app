@@ -33,7 +33,7 @@ async function setup(t: TestContext, options: Partial<ServerOptions> = {}, pi?: 
     waiting.add(check); check();
   });
   const ended = () => heard(({ job }) => job !== undefined && job.state !== 'running');
-  return { app, folder, pushed, heard, ended, request: client.request };
+  return { app, folder, pushed, heard, ended, request: client.request, url: server.url };
 }
 
 test('the settings are kept in the app\'s own folder, reach every page, and name where new windows run', async t => {
@@ -484,4 +484,27 @@ test('package changes use the configured Pi, leave pinned and required packages 
   const result = await change('install', name);
   assert.equal(result.packages.find(pkg => pkg.source === name)?.version, '0.12.2');
   assert.equal((await change('remove', name)).packages.some(pkg => pkg.source === name), false);
+});
+
+test('only the requesting socket can see or answer a one-shot provider challenge', async t => {
+  const { url } = await setup(t, {}, { version: '1.10.0', providers: [], packages: {} });
+  const seen: Push[] = [], observer = await connect(url, push => seen.push(push));
+  let next = Promise.withResolvers<Extract<Push, { push: 'challenge' }>>();
+  const client = await connect(url, push => { if (push.push === 'challenge') next.resolve(push); });
+  t.after(() => { client.close(); observer.close(); });
+  const first = client.request('providerLogin', { attempt: 'one', provider: 'anthropic' });
+  assert.match((await next.promise).url, /^https:\/\/claude.ai\//);
+  await observer.request('providerReply', { attempt: 'one' });
+  await client.request('providerReply', { attempt: 'one', code: 'test-only' });
+  assert.equal((await first).status, 'done');
+  next = Promise.withResolvers();
+  const second = client.request('providerLogin', { attempt: 'two', provider: 'github-copilot' });
+  assert.equal((await next.promise).code, 'TEST-CODE');
+  await client.request('providerReply', { attempt: 'two' });
+  assert.equal((await second).status, 'cancelled');
+  const failed = await client.request('providerLogin', { attempt: 'three', provider: 'openai-codex' });
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.command, /auth login openai-codex$/);
+  assert.doesNotMatch(JSON.stringify(failed), /private login error/);
+  assert(!seen.some(push => push.push === 'challenge'));
 });

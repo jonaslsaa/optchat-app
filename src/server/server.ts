@@ -15,6 +15,7 @@ import { Imports } from './imports.ts';
 import { localWork } from './lifecycle.ts';
 import { reason } from './pi.ts';
 import { profileDirectory, Profiles } from './profiles.ts';
+import { ProviderLogin } from './provider-login.ts';
 import { Remote } from './remote/remote.ts';
 import { signInCommand } from './remote/onboarding.ts';
 import { Machines } from './remote/machines.ts';
@@ -131,6 +132,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       message: `Remote work needs pi-optchat ${MINIMUM_REMOTE} or newer on this computer. Update it in Settings → General, then try again.` };
     return remote.check(machine(id), !!opener, plan);
   };
+  const logins = new WeakMap<WebSocket, ProviderLogin>();
   const handlers: { [M in Method]: (params: Params<M>, client: WebSocket) => Result<M> | Promise<Result<M>> } = {
     agents: params => agents.list(params), agent: params => agents.one(params), github: params => github.list(params),
     remoteFolders: files.folders, mentions: files.mentions,
@@ -194,6 +196,21 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       return {};
     },
     setup: async params => { const state = await setup.state(params); if (params.fresh) await everywhere(); return state; }, install: async params => { const { ended } = await setup.install(params); return params.wait ? { done: await ended } : {}; },
+    providerLogin: async ({ attempt, machine: id, provider }, client) => {
+      logins.get(client)?.reply();
+      const login = new ProviderLogin(attempt);
+      logins.set(client, login);
+      try {
+        const target = id ? machine(id) : await setup.launch();
+        return { terminal: !!opener, ...await login.run(provider, target, cwd, challenge => send(client, challenge)) };
+      } catch { throw new Error('Could not start sign-in. Check Pi setup and try again.'); }
+      finally { if (logins.get(client) === login) logins.delete(client); }
+    },
+    providerReply: ({ attempt, code }, client) => {
+      const login = logins.get(client);
+      if (login?.attempt === attempt) login.reply(code);
+      return {};
+    },
     signIn: async params => { await setup.signIn(params); return {}; }, signedIn: params => setup.signedIn(params),
   };
   const isMethod = (method: string): method is Method => Object.hasOwn(handlers, method);
@@ -211,7 +228,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     return loopback(`http://${host}`) && (origin === undefined || origin === `http://127.0.0.1:${port}` || origins.includes(origin));
   };
   sockets.on('connection', socket => {
-    socket.on('close', () => windows.disconnected(socket));
+    socket.on('close', () => { logins.get(socket)?.reply(); windows.disconnected(socket); });
     socket.on('error', () => socket.terminate()); // A broken frame or a dropped connection ends that client, not the server.
     socket.on('message', async data => {
       let request: unknown;

@@ -82,8 +82,9 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
   // What the update button has to say, which keeps it in the top row while the sidebar is closed.
   const heard = updates(state);
   const since = window?.since, run = useMemo(() => current({ since }, live.messages), [since, live.messages]);
-  const before = useMemo(() => own ? spoken(current({ since }, session ?? [])) : logged(log?.entries ?? []), [own, since, session, log?.entries]);
-  const items = useMemo(() => chat(before, { ...live, messages: run }), [before, run, live.streaming, live.sent]);
+  const before = useMemo(() => own ? spoken(current({ since }, session ?? [])) : logged(log?.messages ?? []), [own, since, session, log?.messages]);
+  const next = own ? undefined : log?.total;
+  const items = useMemo(() => chat(before, { ...live, messages: run }, next), [before, run, live.streaming, live.sent, next]);
   // The skills the window's Pi lists, once it was asked: a message it has not read yet names them by their chips already.
   const commands = window && state.commands[window.id], known = useMemo(() => skillsOf(commands ?? []).map(({ name }) => name), [commands]);
   const name = window && title(window, state), composer = useRef<ComponentRef<typeof Composer>>(null), [renaming, setRenaming] = useState(false);
@@ -138,7 +139,7 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
   const [resumeSlot, setResumeSlot] = useState<HTMLSpanElement | null>(null);
   if (!window) return <p className="m-auto text-muted-foreground text-sm">Opening {profileName(state, profile)}…</p>;
   const machine = window.machine && machineName(state, window.machine);
-  const more = !own && log && log.entries.length > 0 && log.entries[0].i > 0;
+  const more = !own && log?.start;
   const queued = [...live.queued.steering, ...live.queued.followUp];
   const queue = (queued.length > 0 || !!window.queue?.items.length) && <Queued resumeSlot={setResumeSlot} messages={queued} later={live.queued.followUp.length} window={window} />;
   // Nothing has been said here, as far as is known: a window that may have a conversation waits for it rather than say so.
@@ -191,7 +192,7 @@ function Profile({ state, profile, onSettings, onMachines, onUsage, onNewProfile
               </p>
               {window.unused && !window.completed && !window.offline && <WindowPicker state={state} profile={profile} window={window} onMachines={onMachines} />}
             </div>
-          ) : <Timeline ref={timeline} items={items} live={live} running={!window.offline && window.status === 'running'} starting={!window.offline && window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.entries.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={windows} handing={handing} onWindow={openWindow} footer={queue} />}
+          ) : <Timeline ref={timeline} items={items} live={live} running={!window.offline && window.status === 'running'} starting={!window.offline && window.status === 'starting'} profile={profile} loading={log?.loading} older={more ? () => void app.older(profile) : undefined} onAgent={delegates ? openAgent : undefined} onCite={cite} logged={own ? undefined : log?.messages.at(-1)?.i} onPlace={recall} onMemory={search} agents={agents} windows={windows} handing={handing} onWindow={openWindow} footer={queue} />}
           {!panel && agentsWork && agents && (
             // The line goes when the panel opens: the focus goes first to the panel's button, where closing the panel brings it back.
             <AtWork agents={agents} under={parent} onOpen={() => { panelButton.current?.focus(); setPanel({}); }} />

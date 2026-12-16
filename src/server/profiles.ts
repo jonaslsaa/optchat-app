@@ -97,8 +97,18 @@ export class Profiles {
     return memory;
   }
   async history({ profile, before, limit = PAGE }: Params<'history'>): Promise<Result<'history'>> {
-    const memory = await this.memory(profile), total = memory.root.length, end = Math.min(before ?? total, total);
-    return { total, messages: memory.root.slice(Math.max(0, end - limit), end).map(message => ({ ...message, text: memory.text(message.i) })) };
+    const memory = await this.memory(profile), total = memory.root.length, messages: Result<'history'>['messages'] = [];
+    // Keep the log's numbers for citations. Scan past imports to the next chat message, even at a page boundary.
+    let start = Math.min(before ?? total, total);
+    while (start > 0) {
+      const message = memory.root[start - 1];
+      if (!message.origin && !message.receipt?.startsWith('import:')) {
+        if (messages.length === limit) break;
+        messages.push({ ...message, text: memory.text(message.i) });
+      }
+      start--;
+    }
+    return { total, start, messages: messages.reverse() };
   }
   async view({ profile }: Params<'view'>): Promise<Result<'view'>> {
     // Which memory it is: an import moves the profile to another directory, and a log that begins otherwise is another log.

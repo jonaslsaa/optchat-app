@@ -155,15 +155,26 @@ test('while a reply streams only its own part is made again, so the chat above i
 });
 
 test('pages of the log join by their entries\' numbers, whichever order they arrive in and however they overlap', () => {
-  const page = (from: number, to: number) => Array.from({ length: to - from }, (_, n) => entry(from + n, 'talk', from + n, `message ${from + n}`));
-  const numbers = (entries: Message[]) => entries.map(entry => entry.i);
-  const newest = merged([], page(6, 10));
+  const page = (start: number, total: number) => ({ start, total, messages: Array.from({ length: total - start }, (_, n) => entry(start + n, 'talk', start + n, `message ${start + n}`)) });
+  const numbers = (page: ReturnType<typeof merged>) => page.messages.map(entry => entry.i);
+  const newest = page(6, 10);
   assert.deepEqual(numbers(merged(newest, page(2, 6))), [2, 3, 4, 5, 6, 7, 8, 9]);
   // The same older page twice, and the newest page again once the log has grown: nothing is doubled.
   assert.deepEqual(numbers(merged(merged(newest, page(2, 6)), page(2, 6))), [2, 3, 4, 5, 6, 7, 8, 9]);
   assert.deepEqual(numbers(merged(newest, page(8, 12))), [6, 7, 8, 9, 10, 11]);
   // The log grew by more than a page while nobody read it: what was loaded no longer reaches the newest page, and is let go.
   assert.deepEqual(numbers(merged(newest, page(15, 18))), [15, 16, 17]);
+  // Entries 0–5, 10–14 and 16 are imports: neither the gap within a page nor the one between pages is unread.
+  const history = merged({ ...page(15, 18), start: 10, messages: [entry(15, 'user', 15, 'hello'), entry(17, 'talk', 17, 'hi')] }, { ...newest, start: 0 });
+  assert.deepEqual([history.start, history.total, numbers(history)], [0, 18, [6, 7, 8, 9, 15, 17]]);
+});
+
+test('a live turn after imports keeps its log numbers and appears only once as the log catches up', () => {
+  const before = entry(2, 'talk', -1, 'earlier'), question = entry(10, 'user', 1, 'hello');
+  const live = run(ended(user(1, 'hello')), ended(reply(2, text('hi'))));
+  const expected = [[2, 'talk', 'earlier'], [10, 'user', 'hello'], [11, 'talk', 'hi']];
+  assert.deepEqual(shown(chat(logged([before]), live, 10)), expected);
+  assert.deepEqual(shown(chat(logged([before, question]), live, 11)), expected);
 });
 
 test('a report is named by the title its agent was started under, once the chat reaches back to that start', () => {

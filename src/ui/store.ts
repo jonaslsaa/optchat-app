@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { connect, type Client } from '../client.ts';
-import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Machine, type MachineCheck, type Message, type Method, type ModelChoice, type Params, type PiRecord, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
+import { PIECE, REFS, type Agent, type Command, type Config, type FollowUp, type ImportPreview, type ImportStatus, type Line, type Machine, type MachineCheck, type Method, type ModelChoice, type Params, type PiRecord, type Push, type Result, type Settings, type Setup, type Updating, type Usage, type WindowState, type Handing } from '../protocol.ts';
 import { command, current, dialogTimeout } from '../window.ts';
 import { needsCheck } from './machines.ts';
 import type { Image } from './images.ts';
@@ -25,7 +25,7 @@ export interface State {
   /** The window shown for each profile. */
   selected: Record<string, string>;
   /** Each open profile's log, as far back as it has been read. */
-  logs: Record<string, { total: number; entries: Message[]; loading?: boolean }>;
+  logs: Record<string, Result<'history'> & { loading?: boolean }>;
   /** Each window's latest run and what its Pi shows. */
   live: Record<string, Live>;
   /** A connected window's conversation, which only its Pi has. */
@@ -350,7 +350,7 @@ export class App {
   /** Reads a page of a profile's log into what is read of it already: the newest page, or the one before entry `before`. */
   private async read(profile: string, before?: number) {
     const page = await this.ask('history', { profile, limit: PAGE, ...before !== undefined && { before } });
-    if (page) this.set({ logs: { ...this.state.logs, [profile]: { ...this.state.logs[profile], total: page.total, entries: merged(this.state.logs[profile]?.entries ?? [], page.messages) } } });
+    if (page) this.set({ logs: { ...this.state.logs, [profile]: { ...this.state.logs[profile], ...merged(this.state.logs[profile], page) } } });
   }
   /** The app's own Update: it offers the one it has (or looks for one), and says so itself. */
   update() { return this.ask('updateNow', {}); }
@@ -567,10 +567,10 @@ export class App {
   install(what: Params<'install'>['what'], wait = false) { return this.ask('install', { what, ...wait && { wait } }); }
   /** Reads the page before the oldest one read. */
   async older(profile: string) {
-    const log = this.state.logs[profile], first = log?.entries[0]?.i;
-    if (!log || log.loading || !first) return;
+    const log = this.state.logs[profile];
+    if (!log?.start || log.loading) return;
     this.set({ logs: { ...this.state.logs, [profile]: { ...log, loading: true } } });
-    await this.read(profile, first);
+    await this.read(profile, log.start);
     const { loading: _, ...read } = this.state.logs[profile];
     this.set({ logs: { ...this.state.logs, [profile]: read } });
   }

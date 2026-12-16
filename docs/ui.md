@@ -144,7 +144,7 @@ The update button is always at the sidebar's foot (in the top row while the side
 
 **Joining the log with the run.** pi-optchat dates an entry with its message's time and logs a run in order, so a message of the run counts as logged once the log has an entry of its time, and so does everything before it. That is an interim rule: a run number published by pi-optchat would be sound where timestamps are not.
 
-**Keys.** A row's key is its first entry's number in the log, and what a run has said and the log does not have yet is numbered on from the log's last entry, which is the number the log will give it. A connected window's conversation is numbered by its place in it.
+**Keys.** Chat pages skip imported entries but keep the log numbers that citations use. Pages join by the `start` cursor, not by consecutive numbers. A row's key is its first entry's number in the log, and what a run has said and the log does not have yet is numbered on from the log's last entry, which is the number the log will give it. A connected window's conversation is numbered by its place in it.
 
 **Reconnecting.** Windows live in the server. The page asks `windows`, then `records` for each, and replays them; a gap in the pushed record numbers makes it ask again, and read again what the run said. During replay the page tracks the newest pushed number. If the snapshot is behind it asks again, and if any records arrived it refreshes the log or conversation in case the turn ended. A lost connection is retried every second, from one place: the socket's closing.
 

@@ -53,7 +53,7 @@ test('a server that is away is tried again one connection at a time, and found o
 test('a server that started again numbers its records from one, and the page follows them', async t => {
   const first = await startServer({ home: directory, cwd: mkdtempSync(join(directory, 'empty-')), pi, token: 'again' });
   const { app, until } = page(t, 25);
-  const answered = (replies: number) => until(state => state.windows[0]?.status === 'idle' && state.logs.work?.entries.filter(entry => entry.kind === 'talk').length === replies);
+  const answered = (replies: number) => until(state => state.windows[0]?.status === 'idle' && state.logs.work?.messages.filter(entry => entry.kind === 'talk').length === replies);
   await app.start(first.url);
   await until(state => state.windows.length > 0);
   await app.send('work/main', 'hello');

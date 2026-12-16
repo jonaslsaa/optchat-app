@@ -4,7 +4,7 @@ import type { Machine, PackageChange, PiPackage } from '../protocol.ts';
 import { MACHINE } from './keys.ts';
 import { address } from './machines.ts';
 import { app } from './store.ts';
-import { Button, Spinner } from './ui.tsx';
+import { Button, Select, Spinner } from './ui.tsx';
 
 const here = `This ${MACHINE}`;
 const verbs = { install: 'Install', update: 'Update', remove: 'Remove' };
@@ -14,10 +14,10 @@ export function Packages({ machines = [] }: { machines?: Machine[] }) {
   const [id, choose] = useState(''), target = machines.find(m => m.id === id);
   // A changed destination discards the old list and any unconfirmed action along with it.
   return <Account key={target && JSON.stringify([id, address(target), target.node, target.pi])} machine={target} picker={busy =>
-    <select aria-label="Package destination" value={target?.id ?? ''} disabled={busy} onChange={e => choose(e.target.value)} className={`${field} max-w-full font-medium`}>
+    <Select aria-label="Package destination" value={target?.id ?? ''} disabled={busy} onChange={e => choose(e.target.value)} className="font-medium">
       <option value="">{here}</option>
       {machines.map(m => <option key={m.id} value={m.id}>{m.name ? `${m.name} · ${address(m)}` : address(m)}</option>)}
-    </select>} />;
+    </Select>} />;
 }
 
 function Row({ pkg, children }: { pkg: PiPackage; children: ReactNode }) {

@@ -8,7 +8,7 @@ import { THINKING } from './config.ts';
 import { ModelList, ModelName } from './Model.tsx';
 import { listed, provider, thinks } from './models.ts';
 import { app, mainOf, profileName, useApp, type State } from './store.ts';
-import { Button, Choice, cn, Spinner } from './ui.tsx';
+import { Button, Choice, cn, Select, Spinner } from './ui.tsx';
 
 /** The Import page, in place of the chat as the settings are: other tools' histories found here or over SSH, picked down to single
  * conversations, brought into the profile's memory by its own Pi ([ui.md](../../docs/ui.md#import)). What is picked and what the
@@ -34,11 +34,11 @@ function Origin({ state, selected, machines, choose }: { state: State; selected:
   return <div className="mx-1 mb-4 flex flex-col gap-1.5">
     <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
       <span className="px-1.5">Import from</span>
-      <select value={selected} onChange={e => choose(e.target.value)} className="h-8 w-full min-w-0 rounded-[var(--control-radius)] border border-input bg-popover px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-input/32">
+      <Select value={selected} onChange={e => choose(e.target.value)}>
         <option value="">This {MACHINE}</option>
         <option value={ALL}>All machines</option>
         {state.machines?.map(m => <option key={m.id} value={m.id}>{m.name ? `${m.name} · ${m.id}` : m.id}</option>)}
-      </select>
+      </Select>
     </label>
     <p className="px-1.5 text-muted-foreground text-xs max-md:hidden">You pick what to import. Large imports keep the compactor busy.</p>
     {machines.map(m => {

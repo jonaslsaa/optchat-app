@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon, LoaderCircleIcon } from 'lucide-react';
+import { CheckIcon, ChevronDownIcon, CopyIcon, LoaderCircleIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import type { WindowState } from '../protocol.ts';
 import { extendTailwindMerge, type ClassNameValue } from 'tailwind-merge';
@@ -26,6 +26,15 @@ const VARIANTS = {
 };
 export function Button({ className, variant = 'default', size = 'sm', ...props }: ComponentProps<'button'> & { variant?: keyof typeof VARIANTS; size?: keyof typeof SIZES }) {
   return <button type="button" {...props} className={cn(BUTTON, SIZES[size], VARIANTS[variant], className)} />;
+}
+/** The browser still owns the menu and its keys; only the arrow is drawn here. */
+export function Select({ className, ...props }: ComponentProps<'select'>) {
+  return (
+    <span className="relative inline-flex min-w-0 max-w-full items-center has-disabled:opacity-64">
+      <select {...props} className={cn('h-8 w-full min-w-0 cursor-pointer appearance-none truncate rounded-[var(--control-radius)] border border-input bg-popover ps-2.5 pe-8 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default dark:bg-input/32', className)} />
+      <ChevronDownIcon aria-hidden className="pointer-events-none absolute end-2.5 size-3.5 text-muted-foreground" />
+    </span>
+  );
 }
 export function Kbd({ className, ...props }: ComponentProps<'kbd'>) {
   return <kbd {...props} className={cn('pointer-events-none inline-flex h-5 min-w-5 select-none items-center justify-center gap-1 rounded bg-foreground/[0.07] px-1 font-medium font-sans text-muted-foreground text-xs', className)} />;

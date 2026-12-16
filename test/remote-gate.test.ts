@@ -345,6 +345,7 @@ test('a worker answers before sync; reconnect resumes a partial copy, then appen
   bridges[0].kill();
   await until(() => !work.links.size);
   assert.deepEqual(remote.machineMemory(target), { state: 'offline' });
+  await until(() => JSON.parse(readFileSync(join(dir, 'sync.json'), 'utf8')).state === 'offline');
   const offset = memoryManifest(dir).staged?.[image] ?? 0;
   assert.ok(offset >= 1024 * 1024 && offset < payload.length);
   assert.equal(existsSync(join(dir, image)), false);

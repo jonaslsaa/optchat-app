@@ -51,17 +51,18 @@ test('SSH discovery follows nested Includes from ~/.ssh once, and only suggests 
   writeFileSync(file, `# Host ignored
     Host=lab *.example.com !never pi? 'box' -oBad # alias
       HostName actual.example.com
-    Include conf.d/*.conf "~/my hosts" missing.conf
+    Include conf.d/*.conf "~/my hosts" 'it\\'s.conf' missing.conf
     Match host noshow
     hOsT  =  other lab
   `);
   writeFileSync(join(root, 'conf.d', 'one.conf'), 'Host one\nInclude loop extra\n');
   writeFileSync(join(root, 'conf.d', 'two.conf'), 'Host two\n');
+  writeFileSync(join(root, "it's.conf"), 'Host quoted');
   writeFileSync(join(root, 'my-hosts'), 'Host not-included');
   writeFileSync(join(root, 'extra'), 'Host extra\nInclude config');
   writeFileSync(join(home, 'my hosts'), 'Host more');
   symlinkSync(file, join(root, 'loop'));
-  assert.deepEqual(await sshHosts(file, home), ['box', 'extra', 'lab', 'more', 'one', 'other', 'two']);
+  assert.deepEqual(await sshHosts(file, home), ['box', 'extra', 'lab', 'more', 'one', 'other', 'quoted', 'two']);
 });
 
 test('SSH discovery expands ~/ Includes against the given home even when config lives elsewhere', async () => {

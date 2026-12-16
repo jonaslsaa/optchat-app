@@ -33,11 +33,11 @@ export function trimLog(path: string, max = MAX_LOG) {
     try {
       const size = fstatSync(fd).size;
       if (size <= max) return;
-      const read = readSync(fd, tail, 0, keep, size - keep), view = tail.subarray(0, read);
-      const newline = view.indexOf(10);
-      let start = newline >= 0 && newline + 1 < view.length ? newline + 1 : 0;
-      if (!start) while (start < view.length && (view[start] & 0xc0) === 0x80) start++;
-      const slice = view.subarray(start);
+      if (readSync(fd, tail, 0, keep, size - keep) < keep) return; // Another bridge may have trimmed first.
+      const newline = tail.indexOf(10);
+      let start = newline >= 0 && newline + 1 < tail.length ? newline + 1 : 0;
+      if (!start) while (start < tail.length && (tail[start] & 0xc0) === 0x80) start++;
+      const slice = tail.subarray(start);
       for (let at = 0; at < slice.length;) at += writeSync(fd, slice, at, slice.length - at, at);
       ftruncateSync(fd, slice.length);
     } finally { closeSync(fd); }

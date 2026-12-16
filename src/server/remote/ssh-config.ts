@@ -10,7 +10,7 @@ function words(text: string) {
   let word = '', quote = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === '\\' && quote !== "'" && i + 1 < text.length && /["'\\ ]/.test(text[i + 1])) word += text[++i];
+    if (c === '\\' && (/^["'\\]$/.test(text[i + 1]) || (!quote && text[i + 1] === ' '))) word += text[++i];
     else if (quote) { if (c === quote) quote = ''; else word += c; }
     else if (c === '"' || c === "'") quote = c;
     else if (c === '#' && !word) break;

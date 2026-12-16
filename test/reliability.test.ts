@@ -303,6 +303,133 @@ test('machines.json isolates homes, writes atomically with 0600 permissions, and
   assert.ok(existsSync(file));
 });
 
+test('resuming a restored local queue when Pi fails to start pauses retryably and clears activity', async () => {
+  const home = temporaryHome(), app = join(home, 'app');
+  createProfile(home, 'work');
+  const dir = queueDirectory(app, home), queueFile = join(dir, `${encodeURIComponent('work/main')}.json`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(queueFile, JSON.stringify({
+    window: 'work/main', cwd: home, paused: 'manual',
+    items: [{ id: 'q1', text: 'after restart' }],
+  }));
+
+  let piAvailable = false;
+  const windows = new Windows({
+    home, app, grace: 500, cwd: () => home, versions: async () => ({}), push: () => {},
+    pi: async () => {
+      if (!piAvailable) throw new Error('Pi binary not found.');
+      return { command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] };
+    },
+    catalog: async () => ({ models: [] }),
+  });
+
+  const restored = windows.list().windows.find(w => w.id === 'work/main')!;
+  assert.equal(restored.queue?.items.length, 1);
+  assert.deepEqual(windows.activity().active, []);
+
+  await windows.queueAction({ window: 'work/main', action: 'resume' });
+  await sleep(20);
+
+  const afterFailure = windows.list().windows.find(w => w.id === 'work/main')!;
+  assert.equal(afterFailure.status, 'stopped');
+  assert.equal(afterFailure.queue?.paused, 'Pi binary not found.');
+  assert.doesNotMatch(afterFailure.queue?.paused ?? '', /Check the chat/);
+  assert.deepEqual(windows.activity().active, [], 'failed pre-dispatch must not wedge activity().active');
+  const saved = JSON.parse(readFileSync(queueFile, 'utf8'));
+  assert.equal(saved.paused, 'manual', 'pre-dispatch failure must stay retryable, not uncertain');
+  assert.equal(saved.sending, undefined);
+
+  // Once Pi is available again, Resume retries cleanly without uncertainty warnings.
+  piAvailable = true;
+  await windows.queueAction({ window: 'work/main', action: 'resume' });
+  for (let i = 0; i < 60 && windows.list().windows.find(w => w.id === 'work/main')?.queue; i++) await sleep(20);
+  assert.equal(windows.list().windows.find(w => w.id === 'work/main')?.queue, undefined);
+  await windows.shutdown();
+});
+
+test('pre-dispatch offline wait preserves auto-retry on reconnect without writing a manual pause', async () => {
+  const { home, app, windows, state, actions, control, attach } = await remoteFixture();
+  const events1 = await attach();
+  events1.record(start);
+  await windows.prompt({ window: state.id, text: 'wait-for-link', whenBusy: 'followUp' });
+  events1.exited();
+
+  // Reattach succeeds while the transport is still offline; Resume triggers prepare which sees !pi.online.
+  control.online = false;
+  await windows.queueAction({ window: state.id, action: 'resume' });
+  await sleep(20);
+  assert.equal(state.queue?.paused, 'Waiting for reconnect.');
+  assert.deepEqual(windows.activity().active, []);
+  assert.deepEqual(actions, []);
+  const saved = JSON.parse(readFileSync(join(queueDirectory(app, home), `${encodeURIComponent(state.id)}.json`), 'utf8'));
+  assert.equal(saved.paused, undefined, 'offline wait must not write a manual or uncertain pause');
+
+  // Once the transport reconnects and syncs, the queue auto-retries without another manual Resume.
+  control.online = true;
+  const events2 = await attach();
+  events2.synced();
+  await sleep(20);
+  assert.deepEqual(actions, ['prompt:wait-for-link']);
+  assert.equal(state.queue, undefined);
+  await windows.shutdown();
+});
+
+test('a new Stop or failure pause set during preparation aborts auto-send without sending', async () => {
+  const home = temporaryHome(), app = join(home, 'app');
+  createProfile(home, 'work');
+  const actions: string[] = [];
+  const windows = new Windows({
+    home, app, grace: 500, cwd: () => home, versions: async () => ({}), push: () => {},
+    pi: async () => ({ command: process.execPath, args: [join(import.meta.dirname, 'fake-pi.ts')] }),
+    catalog: async () => ({ models: [] }),
+  });
+  let events!: WindowEvents;
+  let replayFailure = false;
+  const host: WindowHost = {
+    machine: 'lab', directory: () => '/only-on-lab', catalog: async () => ({ models: [] }),
+    async stop() {}, async title() { return 'Title'; },
+    async prepare() {
+      return {
+        start(callbacks) {
+          events = callbacks;
+          let first = true;
+          return {
+            online: true,
+            async request(cmd) {
+              if (first) {
+                first = false;
+                callbacks.replay(replayFailure
+                  ? [role('abc'), start, { type: 'message_end', message: { role: 'assistant', stopReason: 'error' } }, settled]
+                  : [role('abc')]);
+              }
+              if (cmd.type === 'get_state') return { model: { provider: 'test', id: 'm1' }, thinkingLevel: 'off' };
+              if (cmd.type === 'get_commands') return { commands: [] };
+              if (cmd.type === 'set_model' || cmd.type === 'set_thinking_level') return {};
+              actions.push(`prompt:${String(cmd.message)}`);
+              return { disposition: 'started' };
+            },
+            send() {}, async stop() { callbacks.exited(); }, async detach() {},
+          };
+        },
+      };
+    },
+  };
+  const { window: state } = await windows.open({ profile: 'work', role: 'connected' }, { host, key: 'r1' });
+  await windows.commands({ window: state.id });
+  events.record(start);
+  await windows.prompt({ window: state.id, text: 'do-not-auto-send', whenBusy: 'followUp' });
+  events.exited();
+
+  replayFailure = true;
+  await windows.queueAction({ window: state.id, action: 'resume' });
+  await sleep(20);
+
+  assert.deepEqual(actions, [], 'replayed failure during prepare must abort auto-send');
+  assert.match(state.queue?.paused ?? '', /failed/);
+  assert.deepEqual(windows.activity().active, []);
+  await windows.shutdown();
+});
+
 test('seeded reliability smoke checks pass across all server durability harnesses', async () => {
   await fuzzSshConfig({ seed: 101, iterations: 6 });
   fuzzMachines({ seed: 102, iterations: 4, steps: 30 });

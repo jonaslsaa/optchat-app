@@ -229,15 +229,29 @@ export class FollowUps {
     } finally { this.withdrawing = false; }
   }
   /** Don't forget it until Pi confirms. An interrupted dispatch is recovered paused, never retried on its own.
-   * When `prepare` is supplied, it runs before marking the item in-flight so destination changes during start/attach
-   * abort cleanly without writing an uncertain send marker. */
-  async deliver(id: string, send: (message: FollowUp) => Promise<void>, prepare?: () => Promise<void>) {
+   * When `prepare` is supplied, it runs before marking the item in-flight so destination changes, reconnect waits,
+   * start failures, or a new Stop/failure pause abort without writing an uncertain send marker. */
+  async deliver(id: string, send: (message: FollowUp) => Promise<void>, { prepare, auto = false }: {
+    prepare?: () => Promise<void>;
+    auto?: boolean;
+  } = {}) {
     const item = this.find(id);
     if (this.blocked) throw new Error(this.blocked);
     if (prepare) {
+      const pauseBefore = this.paused;
       this.preparing = true;
-      try { await prepare(); } finally { this.preparing = false; }
+      try {
+        await prepare();
+      } catch (error) {
+        this.preparing = false;
+        if (this.blocked) this.show();
+        else if (!this.paused || this.paused === pauseBefore) {
+          this.pause((error instanceof Error ? error.message : String(error)) || 'Could not send queued message.');
+        }
+        throw error;
+      } finally { this.preparing = false; }
       if (this.blocked) { this.show(); throw new Error(this.blocked); }
+      if (this.paused && (auto || this.paused !== pauseBefore)) { this.show(); throw new Error(this.paused.reason); }
     }
     try {
       this.save(this.items, { sending: id }); this.show();

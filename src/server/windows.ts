@@ -180,10 +180,13 @@ export class Windows {
     await opened.followUps.deliver(id, async message => {
       const answer = await this.dispatch(opened, pi, message, behavior);
       if (answer.disposition === 'handled') throw new Error('Pi did not start a turn.');
-    }, async () => {
-      pi = await this.readyForPrompt(opened);
-      if (!pi.online) throw new Error('Waiting for reconnect.');
-      if (opened.state.completing) throw new Error('This conversation is being handed to the main chat. Send your message once it is.');
+    }, {
+      auto: behavior === 'followUp',
+      prepare: async () => {
+        pi = await this.readyForPrompt(opened);
+        if (!pi.online) { opened.followUps.pauseForReconnect(); throw new Error('Waiting for reconnect.'); }
+        if (opened.state.completing) throw new Error('This conversation is being handed to the main chat. Send your message once it is.');
+      },
     });
     if (opened.settled !== before) this.flush(opened);
   }

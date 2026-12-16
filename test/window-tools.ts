@@ -46,7 +46,7 @@ test('Main opens a conversation, that window opens a sibling, and both ways to C
   assert.ok(second.agent && sibling.includes(second.agent));
   assert.match(JSON.stringify(events), new RegExp(`Opened by connected window ${first.agent} agent, not the user`));
   await t.waitFor(() => assert.equal(second.status, 'idle'));
-  assert.match(await call(first.id, 'complete_window', { id: second.agent }), /No such connected window in scope/);
+  assert.match(await call(first.id, 'complete_window', { id: second.agent }), /can only complete itself/);
   assert.match(await call(first.id, 'complete_window', {}), /Complete queued/);
   await t.waitFor(() => assert.equal(first.completed, true));
   assert.match(await call(main.id, 'complete_window', { id: second.agent }), /Conversation completed/);

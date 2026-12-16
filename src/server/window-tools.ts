@@ -23,7 +23,8 @@ export async function windowTool(windows: Windows, origin: WindowState, record: 
   if (args.action === 'complete') {
     const matches = (w: WindowState) => w.profile === profile && w.role === 'connected' && (w.agent === args.id || w.id === args.id);
     const target = origin.role === 'connected' ? origin : args.id && windows.list().windows.find(matches);
-    if (!target || args.id && !matches(target)) throw new Error('No such connected window in scope.');
+    if (!target) throw new Error('No matching connected window in this profile. Use the current conversation ID.');
+    if (args.id && !matches(target)) throw new Error('A connected window can only complete itself. Omit id.');
     await windows.complete({ window: target.id });
     if (target.completionQueued) return 'Complete queued after this run succeeds. A new message or stop cancels it.';
     if (target.completed) return 'Conversation completed.';

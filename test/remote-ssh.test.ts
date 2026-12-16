@@ -1,0 +1,304 @@
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { connect, createServer } from 'node:net';
+import { join } from 'node:path';
+import { Duplex, duplexPair, PassThrough } from 'node:stream';
+import { text } from 'node:stream/consumers';
+import { setTimeout as wait } from 'node:timers/promises';
+import { test, type TestContext } from 'node:test';
+import { Mux, VERSION } from '../src/server/remote/mux.ts';
+import { Transport } from '../src/server/remote/transport.ts';
+import { temporaryHome } from './support.ts';
+
+const socketName = `daemon-v${VERSION}.sock`;
+const until = async (ready: () => boolean) => {
+  for (let i = 0; i < 500; i++) { if (ready()) return; await wait(10); }
+  assert.fail('Timed out waiting for transport');
+};
+
+/** Fake ssh executes just its final argument (OpenSSH's remote shell command), with an isolated account and fake Pi. */
+function account(t: TestContext, shell = (command: string) => command) {
+  const home = temporaryHome(), root = join(home, '.optchat-remote'), bin = join(home, 'bin'), plugin = join(home, 'π-🌍');
+  mkdirSync(bin);
+  mkdirSync(plugin);
+  symlinkSync(process.execPath, join(bin, 'node'));
+  writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.14.0' }));
+  writeFileSync(join(bin, 'pi'), `#!/bin/sh\nif [ "$1" = list ]; then echo "npm:pi-optchat"; echo "  ${plugin}"; else echo 1.10.0; fi\n`, { mode: 0o700 });
+  const children: ChildProcessWithoutNullStreams[] = [], attempts: string[][] = [];
+  const launch = (args: string[]) => {
+    attempts.push(args);
+    const child = spawn('/bin/sh', ['-c', "printf 'shell startup noise 😃'; " + shell(args.at(-1)!)], { cwd: home, env: {
+      HOME: home, OPTCHAT_HOME: join(home, 'profiles'), OPTCHAT_APP_HOME: join(home, 'app'), PATH: bin,
+      PI_CODING_AGENT_DIR: join(home, 'pi'), OPTCHAT_DAEMON_IDLE_MS: '1500',
+    } });
+    children.push(child);
+    return child;
+  };
+  const machine = (overrides: ConstructorParameters<typeof Transport>[2] = {}, homeId = 'home', node = '') => {
+    const transport = new Transport({ host: 'lab', user: 'alice', port: 2222, node, pi: join(bin, 'pi') }, homeId, { launch, ...overrides });
+    t.after(() => transport.disconnect());
+    return transport;
+  };
+  return { home, root, bin, plugin, children, attempts, machine };
+}
+
+test('first use uploads a private helper; reconnect reuses the artifact and the same daemon', async t => {
+  const { home, root, bin, plugin, attempts, machine } = account(t);
+  const ssh = machine();
+  const [link, same] = await Promise.all([ssh.connect(), ssh.connect()]);
+  assert.equal(link, same);
+  assert.equal(attempts.length, 1);
+  assert.deepEqual(attempts[0].slice(0, -1), ['-T', '-o', 'BatchMode=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
+    '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10',
+    '-l', 'alice', '-p', '2222', '--', 'lab']);
+  assert.doesNotMatch(attempts[0].at(-1)!, /[\n\r]/);
+  const installed = join(root, readdirSync(root).find(s => /^server-[a-f0-9]{64}\.mjs$/.test(s))!);
+  const first = statSync(installed), online = ssh.status;
+  assert.equal(first.mode & 0o777, 0o600);
+  assert.equal(statSync(join(root, 'daemon.log')).mode & 0o777, 0o600);
+  assert.equal(statSync(join(root, socketName)).mode & 0o777, 0o600);
+  const probe = await link.probe();
+  assert.equal(probe.home, home);
+  assert.equal(probe.node.version, process.versions.node);
+  assert.ok(probe.hostname);
+  assert.deepEqual(probe.pi, { path: join(bin, 'pi'), version: '1.10.0' });
+  assert.deepEqual(probe.optchat, { path: plugin, version: '0.14.0' });
+  ssh.disconnect();
+  chmodSync(root, 0o755);
+  assert.equal(await (await ssh.connect()).ping(), 'pong');
+  assert.equal(statSync(root).mode & 0o777, 0o700);
+  assert.deepEqual(ssh.status, online);
+  assert.equal(statSync(installed).ino, first.ino);
+});
+
+test('newest bridge fences only its Home, even during concurrent first installs', async t => {
+  const { machine } = account(t);
+  const old = machine(), other = machine({}, 'other'), fresh = machine();
+  const [, separate] = await Promise.all([old.connect(), other.connect()]);
+  assert.deepEqual(old.status, other.status);
+  const newer = await fresh.connect();
+  await until(() => old.status.status === 'offline');
+  assert.deepEqual(old.status, { status: 'offline', reason: 'Superseded by a newer connection', retry: false });
+  assert.equal(await newer.ping(), 'pong');
+  assert.equal(await separate.ping(), 'pong');
+});
+
+test('a paused stream cannot stall control or another stream; credit resumes without losing bytes', async t => {
+  const { machine } = account(t);
+  const link = await machine().connect();
+  const [a, reader] = duplexPair(), [b, interactive] = duplexPair();
+  link.open(a, 'echo');
+  link.open(b, 'echo');
+  const body = Buffer.alloc(2_000_000, 37);
+  for (let i = 0; i < body.length; i += 6000) body.writeUInt32LE(i, i);
+  let sent = false;
+  for (let i = 0; i < body.length; i += 32_768) reader.write(body.subarray(i, i + 32_768));
+  reader.write(Buffer.from('!'), () => { sent = true; });
+  await once(reader, 'readable');
+  for (let i = 0; i < 4; i++) assert.equal(await link.ping(), 'pong');
+  assert.equal(sent, false);
+  interactive.write('working');
+  assert.equal(String((await once(interactive, 'data'))[0]), 'working');
+  const chunks: Buffer[] = [];
+  let size = 0;
+  reader.on('data', (chunk: Buffer) => { chunks.push(chunk); size += chunk.length; });
+  await until(() => size === body.length + 1);
+  assert.deepEqual(Buffer.concat(chunks), Buffer.concat([body, Buffer.from('!')]));
+});
+
+test('a lost bridge and a half-open one reconnect; heartbeats do not prevent deliberate sleep', async t => {
+  const { children, machine } = account(t);
+  const ssh = machine({ backoffMs: 80, heartbeatMs: 40, timeoutMs: 1000, idleMs: 500 });
+  await ssh.connect();
+  const first = ssh.status;
+  children[0].kill();
+  await until(() => ssh.status.status === 'offline');
+  assert.equal(children.length, 1);
+  await until(() => children.length === 2 && ssh.status.status === 'online');
+  assert.deepEqual(ssh.status, first);
+  const release = (await ssh.connect()).hold(), transient = (await ssh.connect()).hold();
+  transient();
+  transient();
+  children[1].stdout.pause();
+  await until(() => ssh.status.status === 'offline');
+  release();
+  assert.deepEqual(ssh.status, { status: 'offline', reason: 'Remote heartbeat timed out', retry: true });
+  await until(() => ssh.status.status === 'disconnected');
+  assert.equal(children.length, 3);
+  assert.equal(await (await ssh.connect()).ping(), 'pong');
+  assert.equal(children.length, 4);
+});
+
+test('shell startup noise and the exit code cannot prevent retries after going online', async t => {
+  const { children, machine } = account(t, command => `echo 'bash: pyenv: command not found' >&2; (${command}); exit 127`);
+  const ssh = machine({ backoffMs: 10 });
+  await ssh.connect();
+  children[0].stdin.end();
+  await once(children[0], 'close');
+  assert.equal(ssh.status.status, 'offline');
+  assert.equal(ssh.status.retry, true);
+  await until(() => children.length === 2 && ssh.status.status === 'online');
+});
+
+test('SSH and bootstrap failures that require attention stop retries and keep the diagnostic', async t => {
+  const { home, machine } = account(t);
+  for (const message of ['Permission denied (publickey).', 'Host key verification failed.', 'zsh: command not found: node',
+    'fish: Unknown command: node', 'The remote home path is too long', 'Not installed']) {
+    const code = message === 'Not installed' ? 127 : 255;
+    const ssh = machine({ launch: () => spawn('/bin/sh', ['-c', `echo '${message}' >&2; exit ${code}`], { cwd: home }) });
+    await assert.rejects(ssh.connect(), { message });
+    assert.deepEqual(ssh.status, { status: 'offline', reason: message, retry: false });
+  }
+});
+
+test('mux decodes split UTF-8 and rejects oversized unterminated lines', () => {
+  const input = new PassThrough(), frames: unknown[] = [], errors: Error[] = [];
+  new Mux(input, new PassThrough(), frame => frames.push(frame), error => errors.push(error));
+  const frame = { type: 'res', id: 7, value: '🦊' };
+  for (const byte of Buffer.from(JSON.stringify(frame) + '\n')) input.write(Buffer.from([byte]));
+  assert.deepEqual(frames, [frame]);
+  input.write('a'.repeat(150_000));
+  assert.match(errors[0].message, /Oversize/);
+});
+
+test('a daemon reclaims a stale socket and removes its own when empty', async t => {
+  const { home, root, machine } = account(t);
+  mkdirSync(root);
+  const socket = join(root, socketName);
+  const stale = spawn(process.execPath, ['-e', `require('node:net').createServer().listen(process.argv[1], () => process.exit())`, socket],
+    { cwd: home, env: { HOME: home, OPTCHAT_HOME: join(home, 'profiles'), OPTCHAT_APP_HOME: join(home, 'app') } });
+  await once(stale, 'close');
+  assert.ok(existsSync(socket));
+  const ssh = machine();
+  assert.equal(await (await ssh.connect()).ping(), 'pong');
+  ssh.disconnect();
+  await until(() => !existsSync(socket));
+});
+
+test('a control call already waiting on a full wire goes before the next bulk chunk', async () => {
+  const wire = new PassThrough({ highWaterMark: 1 }), source = new PassThrough();
+  const mux = new Mux(new PassThrough(), wire, () => assert.fail(), assert.fail);
+  const next = async (): Promise<unknown> => {
+    if (!wire.readableLength) await once(wire, 'readable');
+    return JSON.parse(wire.read().toString()).type;
+  };
+  mux.open(source, 'echo');
+  source.write(Buffer.alloc(70_000));
+  assert.equal(await next(), 'open');
+  await until(() => wire.readableLength > 0);
+  mux.send({ type: 'req', id: 1, op: 'ping' });
+  assert.equal(await next(), 'data');
+  assert.equal(await next(), 'req');
+  assert.equal(await next(), 'data');
+  mux.close();
+});
+
+function route(source: Duplex, sink: Duplex) {
+  const [wire, peer] = duplexPair();
+  const out = new Mux(wire, wire, () => assert.fail(), assert.fail);
+  const incoming = new Mux(peer, peer, frame => {
+    assert.equal(frame.type, 'open');
+    incoming.attach(frame.ch, sink);
+  }, assert.fail);
+  out.open(source, 'echo');
+}
+
+test('a delayed EOF closes both ends once a paused receiver resumes', async () => {
+  const [source, sender] = duplexPair(), [sink, paused] = duplexPair({ highWaterMark: 1 });
+  sender.resume();
+  route(source, sink);
+  const message = 'x'.repeat(60_000);
+  sender.write(message);
+  await once(paused, 'readable');
+  sender.end();
+  await wait(0);
+  assert.ok(sink.writableEnded);
+  const received = await text(paused);
+  assert.equal(received.length, message.length);
+  assert.equal(received, message);
+  assert.ok(paused.readableEnded);
+});
+
+test('a graceful channel close flushes both chunks even when the second write is queued', async () => {
+  const source = new PassThrough(), received: Buffer[] = [];
+  const sink = new Duplex({
+    read() {},
+    write(chunk: Buffer, _encoding, done) {
+      received.push(chunk);
+      setImmediate(done);
+    },
+  });
+  route(source, sink);
+  const body = Buffer.concat([Buffer.alloc(48 * 1024, 1), Buffer.alloc(48 * 1024, 2)]);
+  source.end(body);
+  await once(sink, 'close');
+  const delivered = Buffer.concat(received);
+  assert.equal(delivered.length, body.length);
+  assert.deepEqual(delivered, body);
+});
+
+test('cancelling a channel does not wait for a paused receiver', async () => {
+  const source = new PassThrough(), [sink, paused] = duplexPair({ highWaterMark: 1 });
+  route(source, sink);
+  source.write('message');
+  await once(paused, 'readable');
+  source.destroy();
+  await once(sink, 'close');
+  assert.equal(sink.writableFinished, false);
+});
+
+test('when the last write fills the wire, drain still sends the pending EOF', async () => {
+  const wire = new PassThrough({ highWaterMark: 1 }), stream = new PassThrough();
+  const mux = new Mux(new PassThrough(), wire, () => assert.fail(), assert.fail);
+  mux.open(stream, 'echo');
+  wire.read(); // open
+  stream.write('data');
+  await once(wire, 'readable');
+  stream.end();
+  await wait(0);
+  assert.equal(JSON.parse(wire.read().toString()).type, 'data');
+  await wait(0);
+  assert.equal(JSON.parse(wire.read()?.toString() ?? '{}').type, 'close');
+});
+
+test('the configured Node also runs Pi, and failed package discovery is not a missing plugin', async t => {
+  const { bin, machine } = account(t);
+  // Replace the symlink, never its target. The login shell has an older Node first on PATH.
+  const pi = join(bin, 'pi');
+  unlinkSync(join(bin, 'node'));
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  writeFileSync(pi, '#!/usr/bin/env node\nif (process.argv[2] === "list") process.exit(1); console.log(process.version);\n');
+  const ssh = machine({}, 'home', process.execPath);
+  const link = await ssh.connect();
+  const probe = await link.probe();
+  assert.deepEqual(probe.pi, { path: pi, version: process.version, error: 'Pi did not list its packages.' });
+});
+
+test('a mismatched hello gets an explicit protocol reply; the client does not retry it', async t => {
+  const { root, machine } = account(t);
+  const ssh = machine();
+  await ssh.connect();
+  const socket = join(root, socketName), raw = connect(socket);
+  t.after(() => { raw.destroy(); });
+  raw.write(JSON.stringify({ type: 'hello', v: VERSION + 1, home: 'other', gen: 1 }) + '\n');
+  const [reply] = await once(raw, 'data');
+  assert.deepEqual(JSON.parse(reply), { type: 'incompatible', version: VERSION });
+  ssh.disconnect();
+  await until(() => !existsSync(socket));
+  const old = createServer(client => client.once('data', () => client.end(reply)));
+  old.listen(socket);
+  await once(old, 'listening');
+  t.after(() => { old.close(); });
+  await assert.rejects(ssh.connect(), /Incompatible remote helper/);
+  assert.deepEqual(ssh.status, { status: 'offline', reason: `Incompatible remote helper (protocol ${VERSION})`, retry: false });
+});
+
+test('a stalled wire cannot accumulate unlimited control responses', () => {
+  const errors: Error[] = [];
+  const mux = new Mux(new PassThrough(), new PassThrough({ highWaterMark: 1 }), () => assert.fail(), error => errors.push(error));
+  for (let id = 0; id < 24; id++) mux.send({ type: 'res', id, value: 'x'.repeat(64 * 1024) });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].message, /queue full/);
+});

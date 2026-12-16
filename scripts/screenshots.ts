@@ -1638,7 +1638,7 @@ async function pictures(browser: Browser, control: Client) {
     }
     fixture.check = { status: 'error', message: 'SSH timed out. Check your connection or edit the host, then try again.' };
     await button('Check Studio Mac').click();
-    await button('Retry').waitFor();
+    await button('Ask my agent').waitFor();
     await shot(first, '347-machines-retry');
     fixture.check = { status: 'ready', message: 'Connected. Pi is ready.' };
     await button('Retry').click();

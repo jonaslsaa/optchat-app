@@ -116,7 +116,7 @@ export function Settings({ state, initial, onClose, onMade }: { state: State; in
     // Read when the tab is first shown, not with the page: most never look at it.
     machines: tab === 'machines' || state.sshHosts ? (
       <Section title="Machines" hint="Run agents and connected windows on other computers over SSH.">
-        <Machines state={state} visible={tab === 'machines'} />
+        <Machines state={state} visible={tab === 'machines'} onOpen={onClose} />
       </Section>
     ) : null,
     profile: profile !== undefined && config && <>

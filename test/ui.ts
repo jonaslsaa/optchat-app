@@ -4341,6 +4341,32 @@ test('a Pi at work on an older pi-optchat has its line only in its own profile: 
   await control.request('restart', { profile: 'back' });
 });
 
+test('Ask my agent quotes a failed SSH check in an unsent local draft without granting access', async t => {
+  const at = join(home, 'machine-check');
+  createProfile(at, 'work');
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, sshConfig: NO_SSH_CONFIG });
+  t.after(() => own.close());
+  const context = await browser.newContext({ viewport: WIDE, permissions: ['clipboard-read', 'clipboard-write'] });
+  await context.addInitScript(saved => localStorage.setItem('optchat-app', saved), JSON.stringify({ tabs: ['work'], profile: 'work', selected: {} }));
+  const page = await context.newPage(), fixture = await machinePage(page);
+  fixture.check = { status: 'error', message: 'API_KEY=private-value\nPermission denied (publickey).', command: 'ssh -l dev -p 2222 -- studio' };
+  await page.goto(own.page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Settings').click();
+  await page.getByRole('tab', { name: 'Machines' }).click();
+  await page.getByRole('textbox', { name: 'SSH host or user@host' }).fill('dev@studio:2222');
+  await button('Check').click();
+  await button('Copy diagnostics').click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  await button('Ask my agent').click();
+  await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+  const chip = page.getByRole('list', { name: 'Cited in the message' }).getByRole('listitem');
+  assert.equal(await chip.getAttribute('title'), copied);
+  assert.ok(copied.includes('dev@studio:2222') && copied.includes('Permission denied (publickey).'));
+  assert.doesNotMatch(copied, /private-value/);
+  assert.deepEqual(fixture.calls.map(call => call.method), ['addMachine', 'checkMachine']);
+});
+
 test('manual sign-in checks only the visible setup step on return and copies a provider command for SSH', async t => {
   const at = join(home, 'manual-login'), sshConfig = join(at, 'ssh-config');
   createProfile(at, 'work');

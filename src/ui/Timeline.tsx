@@ -1,5 +1,5 @@
 import { ChevronDownIcon } from 'lucide-react';
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { CiteSelection, type CiteAnchor, type CiteMessage } from './Cite.tsx';
 import { cite, type Cite, type Place } from './cite.ts';
 import { Find } from './Find.tsx';
@@ -8,6 +8,7 @@ import type { Agent, Handing, WindowState } from '../protocol.ts';
 import { AgentsInChat, Doing, HandoffRow, InLog, NoteRow, ReplyRow, UserRow, WindowRow, type Working } from './Rows.tsx';
 import { ReportRow } from './Reports.tsx';
 import { parts, quoting, thinking, type Item, type Live, type Part, type Report } from './transcript.ts';
+import { useTimelineScroll } from './useTimelineScroll.ts';
 import { Button, cn } from './ui.tsx';
 
 /** Which of the reports that came together (`reports`, drawn as `shown`, each saying which it is) a quote is of: the one that
@@ -18,8 +19,7 @@ function only(reports: readonly Report[], shown: readonly HTMLElement[], quote: 
   return of.size === 1 ? drawn.get([...of][0]) : undefined;
 }
 
-/** How near the end counts as at the end, in pixels. */
-const EDGE = 48, NONE: readonly Agent[] = [], NO_WINDOWS: readonly WindowState[] = [], NO_HANDOFFS: readonly Handing[] = [];
+const NONE: readonly Agent[] = [], NO_WINDOWS: readonly WindowState[] = [], NO_HANDOFFS: readonly Handing[] = [];
 
 /** The chat, oldest at the top. It stays at the end while you are there, and stays where you are while you read back; older
  * pages of the log are read as you reach the top. `running` says the agent is in a run, and `live` what it is doing in it.
@@ -34,17 +34,17 @@ const EDGE = 48, NONE: readonly Agent[] = [], NO_WINDOWS: readonly WindowState[]
  * when its handoff is being written (`handing`). */
 export function Timeline({ items, live, running, starting = false, profile, older, loading, onAgent, onCite, logged, onPlace, onMemory, ref, narrow = false, agents = NONE, windows = NO_WINDOWS, handing = NO_HANDOFFS, onWindow, footer }: { items: Item[]; live: Live; running: boolean; starting?: boolean; profile: string; older?: () => void; loading?: boolean; onAgent?: (agent: string) => void; onCite?: (cite: Cite, anchor?: CiteAnchor) => void; logged?: number; onPlace?: (at: Place) => void; onMemory?: (text: string) => void; ref?: Ref<{ find: () => void }>; narrow?: boolean; agents?: readonly Agent[]; windows?: readonly WindowState[]; handing?: readonly Handing[]; onWindow?: (window: string) => void; footer?: ReactNode }) {
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(true), before = useRef({ first: items[0]?.key, height: 0, top: 0, sent: -1 });
   // Find scrolls the chat to what it found (`found` is where it put it), which is not you reading back to the top: no older
   // page is read for it.
   // Following a citation scrolls it too (`moving`, while the chat goes there).
-  const [away, setAway] = useState(false), [finding, setFinding] = useState(0), found = useRef(NaN), moving = useRef(false);
+  const [finding, setFinding] = useState(0), found = useRef(NaN), moving = useRef(false);
   useImperativeHandle(ref, () => ({ find: () => setFinding(asked => asked + 1) }), []);
   // The parts drawn last time are kept where their items did not change, so their rows are not drawn again.
   const drawn = useRef<Part[]>([]);
   const blocks = useMemo(() => drawn.current = parts(items, drawn.current), [items]);
   // A handoff is said to the main chat: the latest thing said to you is what is above it.
   const last = blocks.at(-1), latest = last?.type === 'handoff' ? blocks.at(-2) : last;
+  const scroll = useTimelineScroll(scroller, content, items[0]?.key, last?.type === 'user' ? last.key : undefined);
   const inChat = useMemo(() => ({ agents, onAgent }), [agents, onAgent]);
   const working = useMemo((): Working => ({ thinking: thinking(live), activity: live.activity, tools: live.tools }), [live]);
   // A message cited whole keeps its place only where the log has it, as a selection does. The rows are drawn again only when
@@ -65,46 +65,20 @@ export function Timeline({ items, live, running, starting = false, profile, olde
     const part = shown.length ? blocks.find(part => part.key === at.id) : undefined;
     const target = part?.type === 'work' && part.reports.length > 1 ? only(part.reports, shown, text) : shown.length === 1 ? shown[0] : undefined;
     if (!target) return onPlace?.(at);
-    jump(target, element, text, { away: () => { atEnd.current = false; }, moving: on => { moving.current = on; } });
+    jump(target, element, text, { away: () => { scroll.following.current = false; }, moving: on => { moving.current = on; } });
   }, []);
   const follow = onPlace && followed;
 
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    // A message of yours went in at the end: you are shown it, wherever you were reading.
-    const sent = last?.type === 'user' ? last.key : before.current.sent;
-    if (sent !== before.current.sent) { atEnd.current = true; setAway(false); }
-    // An older page went in above: stay on the message you were reading.
-    if (before.current.first !== items[0]?.key && !atEnd.current) element.scrollTop += element.scrollHeight - before.current.height;
-    else if (atEnd.current) element.scrollTop = element.scrollHeight;
-    before.current = { first: items[0]?.key, height: element.scrollHeight, top: element.scrollTop, sent };
-  });
-  // What is already there can grow too: an image loads, a tool call is opened.
-  useEffect(() => {
-    const observer = new ResizeObserver(() => {
-      const element = scroller.current;
-      if (!atEnd.current || !element) return;
-      element.scrollTop = element.scrollHeight;
-      before.current.top = element.scrollTop;
-    });
-    if (content.current) observer.observe(content.current);
-    return () => observer.disconnect();
-  }, []);
   const scrolled = () => {
-    const element = scroller.current!, near = element.scrollHeight - element.scrollTop - element.clientHeight <= EDGE;
-    // Only you moving up takes the chat off its end: the chat growing under it leaves it short of the end for a moment too.
-    if (near || element.scrollTop < before.current.top) atEnd.current = near;
-    before.current.top = element.scrollTop;
-    setAway(!atEnd.current);
+    const element = scroller.current!;
+    scroll.scrolled(element);
     if (element.scrollTop < 200 && !loading && !moving.current && element.scrollTop !== found.current) older?.();
     found.current = NaN;
   };
-  const toEnd = () => { atEnd.current = true; setAway(false); scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' }); };
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={scroller} onScroll={scrolled} tabIndex={-1} className={cn('h-full overflow-y-auto overflow-x-hidden overscroll-y-contain px-3 [mask-image:linear-gradient(to_bottom,transparent,black_1.5rem,black_calc(100%-2.5rem),transparent)] [overflow-anchor:none] focus:outline-none', narrow ? 'px-4' : 'sm:px-12')}>
+      <div ref={scroller} onWheel={scroll.wheel} onScroll={scrolled} tabIndex={-1} className={cn('h-full overflow-y-auto overflow-x-hidden overscroll-y-contain px-3 [mask-image:linear-gradient(to_bottom,transparent,black_1.5rem,black_calc(100%-2.5rem),transparent)] [overflow-anchor:none] focus:outline-none', narrow ? 'px-4' : 'sm:px-12')}>
         {/* The chat fades out under the header and above the composer (as T3 Code's does under its top bar), so no line is cut
             through; the room under the last line lets it be read clear of the fade. */}
         <div ref={content} className="relative mx-auto w-full min-w-0 max-w-(--chat-content-max-width) pt-6 pb-10">
@@ -129,9 +103,9 @@ export function Timeline({ items, live, running, starting = false, profile, olde
         </div>
       </div>
       {finding > 0 && <Find asked={finding} content={content} scroller={scroller} onClose={() => setFinding(0)} onMemory={onMemory} onMoved={() => { found.current = scroller.current?.scrollTop ?? NaN; }} />}
-      {away && (
+      {scroll.away && (
         <div className="enter enter-from-below pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center py-1.5">
-          <Button size="xs" variant="glass" className="pointer-events-auto" onClick={toEnd}><ChevronDownIcon className="size-3.5" />Scroll to end</Button>
+          <Button size="xs" variant="glass" className="pointer-events-auto" onClick={scroll.toEnd}><ChevronDownIcon className="size-3.5" />Scroll to end</Button>
         </div>
       )}
     </div>

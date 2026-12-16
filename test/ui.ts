@@ -105,6 +105,7 @@ writeMemory(createProfile(home, 'picking'), 4, i => ['please open @src/ser now',
 // shown cut short, with a word at its end. And one with more messages than the chat reads at first.
 writeMemory(createProfile(home, 'finds'), 40, i => i === 3 ? 'Blåbær and BLÅBÆR' : i === 5 ? `\`\`\`\n${'x'.repeat(400)} farword\n\`\`\`` : i === 20 ? `${Array.from({ length: 40 }, (_, line) => `line ${line}`).join('\n')}\nthe needle` : `message ${i}`);
 writeMemory(createProfile(home, 'paged'), 260);
+writeMemory(createProfile(home, 'scroll'), 32);
 // A chat that names files, and those files in the folder its windows run in.
 seed(createProfile(home, 'files'), 1, Date.now(), NAMED);
 seed(createProfile(home, 'linked'), 1, Date.now(), [[['user', 'Show me.'], ['talk', '[![the preview](/images/linked/0123456789abcdef)](test/pi.test.ts)']]]);
@@ -1750,6 +1751,31 @@ test('a connected window is renamed in place from its row or its title: Enter ke
   await narrow.keyboard.press('Escape');
   assert.equal(await over.count(), 1, 'the windows are still open');
   assert.equal(await narrow.getByRole('navigation', { name: 'Windows' }).getByText('hello there').count(), 1);
+});
+
+test('scrolling up releases the chat from its end as a reply grows, and scrolling back resumes following', async t => {
+  const page = await open('scroll', WIDE, 'no-preference');
+  t.after(() => page.context().close());
+  await page.getByText('message 31', { exact: true }).waitFor();
+  const chat = page.locator('main .overflow-y-auto').first();
+  await chat.hover();
+  // Grow the last reply between wheel events, as when another line of Markdown appears.
+  const grow = () => page.getByText('message 31', { exact: true }).evaluate(async reply => {
+    reply.style.paddingBottom = `${parseFloat(getComputedStyle(reply).paddingBottom) + 32}px`;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const gap = () => chat.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await page.mouse.wheel(0, -24);
+  await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop > 0, await chat.elementHandle());
+  const top = await chat.evaluate(el => el.scrollTop);
+  await grow();
+  assert.equal(await chat.evaluate(el => el.scrollTop), top, 'the first movement was undone');
+  await page.mouse.wheel(0, -640);
+  await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop > 600, await chat.elementHandle());
+  await page.mouse.wheel(0, 1200);
+  await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop < 1, await chat.elementHandle());
+  await grow();
+  assert.ok(await gap() < 1, 'the chat stopped following at the bottom');
 });
 
 test('⌘F finds in the chat: what is typed is marked wherever it is written and followed as the chat grows, Enter goes from one to the next, Esc closes it and the run goes on, and the same text is searched in the memory from there', async () => {

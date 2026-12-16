@@ -34,7 +34,7 @@ export function* recovered(directory: string, home: string) {
 }
 
 /** Pi runs extension commands immediately, even while streaming. A /skill: is part of the prompt instead. */
-export const command = (text: string) => text.startsWith('/') && !text.startsWith('/skill:');
+export const command = (text: string) => text.startsWith('/') && !text.startsWith('/skill:') || text.trim() === '/complete';
 
 /** Messages the app has not yet handed to Pi. An edit holds the queue, not the running agent. All changes of ownership
  * happen synchronously before any RPC. The page sees the text and image counts; only the editor gets image bytes. */
@@ -117,7 +117,7 @@ export class FollowUps {
     if (this.edit?.client !== client || this.edit.id !== id) throw new Error('That edit is no longer open.');
     if (message) {
       if (!message.text.trim() && !message.images?.length) throw new Error('A queued message cannot be empty.');
-      if (command(message.text.trimStart())) throw new Error('Send commands directly instead of queuing them.');
+      if (command(message.text)) throw new Error('Send commands directly instead of queuing them.');
       this.save(this.items.map(item => item.id === id ? { ...message, id } : item));
     }
     this.edit = undefined; this.show();

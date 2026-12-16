@@ -32,6 +32,8 @@ interface Opened {
   followUps: FollowUps;
   native?: boolean;
   failed?: boolean;
+  /** Direct prompts awaiting Pi acceptance, including the one that is starting Pi. Not slash commands or model lookups. */
+  submitting: number;
   settled: number;
   state: WindowState; pi?: PiRpc; starting?: Promise<PiRpc>;
   /** The versions of Pi and pi-optchat its Pi started on: it keeps that code until it stops, whatever is installed since. */
@@ -111,7 +113,7 @@ export class Windows {
   }
   private remember(state: WindowState, saved?: SavedQueue) {
     const followUps = new FollowUps(this.directory, state, () => this.options.push({ push: 'window', window: { ...state } }), saved);
-    const opened: Opened = { state, followUps, settled: 0, records: [], dropped: state.seq, ui: new Map() };
+    const opened: Opened = { state, followUps, submitting: 0, settled: 0, records: [], dropped: state.seq, ui: new Map() };
     this.windows.set(state.id, opened);
     return opened;
   }
@@ -122,7 +124,7 @@ export class Windows {
   activity() {
     const active: WindowState[] = [], owners: string[] = [];
     for (const opened of this.windows.values()) {
-      if (opened.starting || opened.followUps.active || busy(opened.state)) active.push(opened.state);
+      if (opened.starting || opened.submitting || opened.followUps.active || busy(opened.state)) active.push(opened.state);
       if (opened.pi && isMain(opened)) owners.push(opened.state.profile);
     }
     return { active, owners };
@@ -135,18 +137,26 @@ export class Windows {
   async prompt({ window, text, images, whenBusy = 'steer' }: Params<'prompt'>): Promise<Result<'prompt'>> {
     const opened = this.get(window);
     if (opened.closed) throw new Error('This window was closed.');
-    if (whenBusy === 'followUp' && !command(text.trimStart()) && !opened.state.completing && !opened.state.completed &&
-        (opened.state.status === 'running' || opened.followUps.pending)) {
-      opened.followUps.add({ text, images });
+    if (command(text) || opened.state.completing) return this.submit(opened, { text, images }, whenBusy);
+    const { followUps } = opened;
+    if (whenBusy === 'followUp' && (opened.submitting || opened.state.status === 'running' || followUps.pending)) {
+      followUps.add({ text, images });
       return { disposition: 'queued' };
     }
-    const before = opened.settled, resume = opened.followUps.onNewPrompt();
-    const answer = await this.submit(opened, { text, images }, whenBusy);
-    if (answer.disposition === 'started' && !command(text)) {
-      resume();
+    const before = opened.settled, resume = followUps.onNewPrompt();
+    opened.submitting++;
+    try {
+      const answer = await this.submit(opened, { text, images }, whenBusy);
+      if (answer.disposition === 'started') resume();
+      if (answer.disposition === 'handled') followUps.pause('Pi did not accept the message.');
+      return answer;
+    } catch (error) {
+      followUps.pause('Pi did not accept the message.');
+      throw error;
+    } finally {
+      opened.submitting--;
       if (opened.settled !== before) this.flush(opened);
     }
-    return answer;
   }
   private async submit(opened: Opened, { text, images }: FollowUp, whenBusy: 'followUp' | 'steer'): Promise<Result<'prompt'>> {
     await opened.restarting?.catch(() => {}); // For the Pi it is started again as, not the one that is stopping.
@@ -184,7 +194,7 @@ export class Windows {
    * this one as a native follow-up. Even a run which settles before its RPC answer must wake the next item. */
   private flush(opened: Opened) {
     const { state, followUps } = opened;
-    if (this.closing || opened.closed || opened.stopping || state.completing || state.completed || state.status === 'running') return;
+    if (this.closing || opened.closed || opened.stopping || opened.submitting || state.completing || state.completed || state.status === 'running') return;
     if (followUps.next) void this.deliver(opened, followUps.next.id, 'followUp').catch(() => { /* The queue shows why it paused. */ });
   }
   private async deliver(opened: Opened, id: string, behavior: 'steer' | 'followUp') {
@@ -197,7 +207,8 @@ export class Windows {
   }
   private async native(opened: Opened): Promise<Result<'abort'>> {
     // clear_queue also clears extension messages. Leave those alone when Pi has no user input to return.
-    if (!opened.native) return { steering: [], followUp: [] };
+    // A steer can already be in the pipe before its queue_update comes back.
+    if (!opened.native && !opened.submitting && !opened.state.queue?.sending) return { steering: [], followUp: [] };
     return answered('clear_queue', methods.abort.result, await this.running(opened.state.id).request({ type: 'clear_queue' }));
   }
   async dequeue({ window }: Params<'dequeue'>): Promise<Result<'dequeue'>> {

@@ -143,6 +143,21 @@ function held(t: TestContext) {
   return { windows, statuses, looking: () => looking.promise, find: () => found.resolve(fake), again: () => { looking = Promise.withResolvers(); found = Promise.withResolvers(); } };
 }
 
+test('a follow-up entered while Pi is starting stays editable and waits for the first answer', async t => {
+  const { windows, looking, find } = held(t);
+  const { window } = await windows.open({ profile: 'work' });
+  const first = windows.prompt({ window: window.id, text: 'wait' });
+  await looking();
+  const later = windows.prompt({ window: window.id, text: 'later', whenBusy: 'followUp' });
+  const id = window.queue?.items[0]?.id;
+  find();
+  await Promise.all([first, later]);
+  assert.ok(id);
+  assert.equal(window.queue?.items[0].id, id);
+  assert.deepEqual(await windows.dequeue({ window: window.id }), { steering: [], followUp: ['later'] });
+  assert.ok(!windows.records({ window: window.id }).records.some(({ record }) => record.type === 'queue_update'));
+});
+
 test('a main window closed while its start is still finding its Pi starts none, and starts on the next prompt', async t => {
   const { windows, statuses, looking, find } = held(t);
   const { window } = await windows.open({ profile: 'work' });

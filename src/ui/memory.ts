@@ -1,5 +1,5 @@
 import type { Hit, Line, Message, Result, WindowState } from '../protocol.ts';
-import { act, NOTHING_WANTED, reported, wanted, type Names, type Tool, type Wanted } from './transcript.ts';
+import { act, NOTHING_WANTED, reported, updateText, wanted, type Names, type Tool, type Wanted } from './transcript.ts';
 
 /** A search of the memory: the `text` in its box, and the last answer: the text it was asked for (`of`), the messages found
  * so far, newest first, and how many older ones there are to ask for (`more`). While the answer for what was just typed is
@@ -108,14 +108,12 @@ export function spawned({ runs, rest }: NonNullable<ReturnType<typeof started>>,
   const all = [...known, ...counted ? [counted] : []], last = all.pop();
   return `Started ${all.length ? `${all.join(', ')} and ${last}` : last}.${rest && ` ${rest}`}`;
 }
-/** What pi-optchat puts in front of what an agent said while it still works. */
-const RUNNING = 'Message from subagent (still running): ';
 /** The reports of a `work` message as its row says them (several when they arrived together): each one's agent and title, if
  * it is kept as pi-optchat writes it, and what it says. */
 export function reports(text: string): { agent?: string; title?: string; running: boolean; text: string }[] {
   return reported(text).map(({ agent, title, body }) => {
-    const running = body.startsWith(RUNNING);
-    return { ...agent !== undefined && { agent }, ...title !== undefined && { title }, running, text: running ? body.slice(RUNNING.length) : body };
+    const update = updateText(body);
+    return { ...agent !== undefined && { agent }, ...title !== undefined && { title }, running: update !== undefined, text: update ?? body };
   });
 }
 /** A summary in pieces: its words, and the kinds it tags them with (`user:`), where a tag begins it, a line or a sentence, and

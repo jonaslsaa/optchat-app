@@ -203,6 +203,13 @@ test('a connected window you opened is a line of its own, which knows its conver
   assert.equal(parts(logged([entry(0, 'work', 0, '[1a2b3c4d] User started a connected conversation, it says.')]))[0].type, 'work');
 });
 
+test('a subagent update keeps its own words, even when they look like a failure', () => {
+  const text = 'Task error: 503. Checking the logs.', [report] = reported(`[ce3d516d · Check the API] Message from subagent (still running): ${text}`);
+  assert.deepEqual(plainly(report.body), { update: true, text });
+  assert.equal(copied(report.body), text);
+  assert.deepEqual(quoting([report], text), [0]);
+});
+
 test('the reports of one spawn that arrive together are each one report, without the lines for the main agent', () => {
   // As pi-optchat joins them (its `deliver`): a report of a deleted agent has no line under it, and a report may quote one.
   const report = (head: string, body: string, id?: string) => `[${head}] ${body}${id ? `\n\nFull chat: zoom("${id}")` : ''}`;

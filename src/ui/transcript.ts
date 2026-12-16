@@ -397,11 +397,16 @@ export function reported(text: string): Report[] {
   }
   return reports;
 }
+/** pi-optchat marks a message sent before the final report, even when its agent has since finished. */
+const UPDATE = 'Message from subagent (still running): ';
+export const updateText = (body: string) => body.startsWith(UPDATE) ? body.slice(UPDATE.length) : undefined;
 /** How an agent's report ended where it says so itself, and what of it is for you. pi-optchat writes a stopped or deleted
  * agent's report for the main agent ("Stopped by the user. They ended it on purpose, so it did not fail: do not redo…"), which
  * here is a few words (`lead`) and the agent's last message (`text`). A failed one keeps its error, without the word that it
  * failed, which `ended` says. */
-export function plainly(body: string): { ended?: 'failed' | 'stopped'; handoff?: { interrupted?: string }; lead?: string; text: string } {
+export function plainly(body: string): { update?: true; ended?: 'failed' | 'stopped'; handoff?: { interrupted?: string }; lead?: string; text: string } {
+  const update = updateText(body);
+  if (update !== undefined) return { update: true, text: update };
   const handoff = HANDED.exec(body);
   if (handoff) return { handoff: { interrupted: handoff[1] }, text: body.slice(handoff[0].length).replace(HANDOFF_SOURCES, '') };
   for (const [said, lead] of STOPPED) if (body.startsWith(said)) return { ended: 'stopped', lead, text: body.slice(said.length).replace(/^\s*Its last message before the stop:\n/, '').trim() };

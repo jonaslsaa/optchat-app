@@ -149,6 +149,8 @@ export function fuzzMachines({ seed, iterations = 15, steps = 80 }: { seed: numb
       const h = join(root, `home-${i}`);
       const existing = ['work', 'personal', 'sandbox'].slice(0, rng.range(2, 3));
       for (const p of existing) createProfile(h, p);
+      const pushes: Machine[][] = [];
+      const open = () => new Machines(app, h, list => pushes.push(structuredClone(list)));
       return {
         path: h,
         existing,
@@ -156,14 +158,9 @@ export function fuzzMachines({ seed, iterations = 15, steps = 80 }: { seed: numb
         model: new Map<string, Machine>(),
         order: [] as string[],
         homeId: undefined as string | undefined,
-        pushes: [] as Machine[][],
-        store: undefined as unknown as Machines,
+        pushes, open, store: open(),
       };
     });
-    const reopen = (entry: (typeof homes)[number]) => {
-      entry.store = new Machines(app, entry.path, list => entry.pushes.push(structuredClone(list)));
-    };
-    for (const h of homes) reopen(h);
 
     const modelList = (entry: (typeof homes)[number]) => entry.order.map(id => entry.model.get(id)!);
     const randomProfiles = (entry: (typeof homes)[number], validOnly: boolean) => {
@@ -285,7 +282,7 @@ export function fuzzMachines({ seed, iterations = 15, steps = 80 }: { seed: numb
           assert.equal(wk, workspaceKey(id, 'p'.repeat(64)));
         } else if (op === 8) {
           // restart + cross-home isolation check
-          reopen(h);
+          h.store = h.open();
           for (const other of homes) assert.deepEqual(other.store.list().machines, modelList(other));
         } else {
           // corrupt file fault injection: never silently overwrite damaged machines.json

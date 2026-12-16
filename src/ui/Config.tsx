@@ -3,7 +3,7 @@ import type { Config as Kept, ModelChoice, Offered, Params, Setting } from '../p
 import { asked, field, LEVELS, model, named, offered, said, THINKING, typed, unit } from './config.ts';
 import { OpenIn } from './OpenIn.tsx';
 import { app } from './store.ts';
-import { Button, cn, Switch } from './ui.tsx';
+import { Button, cn, Select, Switch } from './ui.tsx';
 
 /** A profile's settings as pi-optchat keeps them, a row for each one it has (`config.ts` has what a field shows and what
  * was typed in it), and the profile's instructions. A change is kept when you leave its field or press Enter, and pi-optchat
@@ -79,7 +79,7 @@ function Compactor({ profile, kept, standard, models }: { profile: string; kept:
     <Row label="Compactor model" description={`Writes summaries, imports and fallback handoffs. Default: ${named(standard)} · ${standard.thinking}.`} applies="Applies to the next summary." outcome={outcome}>
       <Typed key={fresh} label="Compactor model" kept={named(kept)} field={field} list={list} placeholder="provider/model" className="w-60 font-mono text-xs" onSame={() => setOutcome(undefined)} onKeep={text => ask(text, kept.thinking)} />
       <datalist id={list}>{models.map(({ provider, id }) => named({ provider, model: id })).map(name => <option key={name} value={name} />)}</datalist>
-      <select aria-label="Compactor thinking" value={kept.thinking} className={cn(FIELD, 'px-1.5')}
+      <Select aria-label="Compactor thinking" value={kept.thinking} className="h-7 ps-2"
         onChange={event => {
           // With the model as it stands in the field: one that was refused is asked for again with this level. What is no
           // model is not: the saved one is, which the field is then given again.
@@ -88,7 +88,7 @@ function Compactor({ profile, kept, standard, models }: { profile: string; kept:
           else if (thinking) { setFresh(fresh + 1); ask(named(kept), thinking); }
         }}>
         {offered(models, kept).map(level => <option key={level} value={level}>{THINKING[level]}</option>)}
-      </select>
+      </Select>
     </Row>
   );
 }

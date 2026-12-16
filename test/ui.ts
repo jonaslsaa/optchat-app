@@ -9,6 +9,7 @@ import { agents, CHANGES, DELEGATED, FILES, FORMULAS, GONE, grouped, GROUPED, GR
 import type { Launch } from '../src/server/files.ts';
 import { connect } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
+import type { Agent, Method } from '../src/protocol.ts';
 import { startServer } from '../src/server/server.ts';
 import { cite, cited, citing, named } from '../src/ui/cite.ts';
 import { copied } from '../src/ui/transcript.ts';
@@ -28,6 +29,7 @@ mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
 createProfile(home, 'remote-window');
+createProfile(home, 'remote-agent');
 for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'editing', 'paused', 'finish', 'queue-complete', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
   if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'chart', 'arrows', 'unread', 'backlog', 'editing', 'paused', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
@@ -1276,6 +1278,54 @@ test('Esc in the panel beside the chat is the panel\'s: back from an agent to th
   assert.equal(await back(page).count(), 1);
 });
 
+test('an offline agent keeps its draft but takes no actions, and can be resumed after reconnect', async () => {
+  const page = await open('remote-agent'), actions: string[] = [];
+  const run: Agent = { id: 'abcdabcd', machine: 'lab', state: 'running', started: Date.now(), task: 'Check the build', model: 'm', doing: [] };
+  await page.routeWebSocket('**/*', socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(frame => {
+      const { id, method }: { id: number; method: Method } = JSON.parse(String(frame));
+      if (method === 'agents') return socket.send(JSON.stringify({ id, result: { agents: [run], more: 0 } }));
+      if (method === 'tellAgent' || method === 'interruptAgent' || method === 'stopAgent') {
+        actions.push(method);
+        return socket.send(JSON.stringify({ id, result: { resumed: true } }));
+      }
+      server.send(frame);
+    });
+  });
+  await page.clock.install();
+  await page.reload();
+  await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+  await agent(page, run.task).click();
+  const box = panel(page).getByRole('textbox', { name: 'Tell the agent' });
+  await box.fill('Run the tests too');
+  run.offline = true;
+  await page.clock.fastForward(2100);
+  await settles(() => box.isDisabled(), 5000);
+  for (const name of ['Steer the agent', 'Interrupt', 'Stop']) assert.ok(await panel(page).getByRole('button', { name, exact: true }).isDisabled());
+  await page.keyboard.press('Escape');
+  await agent(page, run.task).waitFor();
+  await agent(page, run.task).click();
+  run.offline = false;
+  await page.clock.fastForward(2100);
+  await settles(() => box.isEnabled(), 5000);
+  assert.equal(await box.inputValue(), 'Run the tests too');
+  assert.ok(await panel(page).getByRole('button', { name: 'Interrupt' }).isEnabled());
+  // No working agents remain to keep the list polling. A finished remote chat still needs to see reconnects.
+  run.state = 'completed'; run.ended = Date.now(); run.offline = true;
+  await page.clock.fastForward(2100);
+  const resume = panel(page).getByRole('button', { name: 'Send', exact: true });
+  await resume.waitFor({ timeout: 5000 });
+  assert.ok(await resume.isDisabled());
+  run.offline = false;
+  await page.clock.fastForward(2100);
+  await settles(() => resume.isEnabled(), 5000);
+  assert.deepEqual(actions, []);
+  await resume.click();
+  await settles(async () => await box.inputValue() === '', 3000);
+  assert.deepEqual(actions, ['tellAgent']);
+});
+
 test('Esc in the panel as a sheet goes back from an agent to the list, then closes the sheet, and the run goes on', async () => {
   const page = await open('sheet', NARROW);
   await run(page);
@@ -1686,9 +1736,10 @@ test('the window picker owns Esc; a remote window queues only prompts offline an
   await box.fill('Check the build');
   await box.press('Enter');
   await page.getByText('The build is healthy.', { exact: false }).waitFor();
-  lab.disconnect();
+  lab.disconnect('running');
   await page.getByText('lab is offline').waitFor();
   await sidebar.getByTitle('lab is offline').waitFor();
+  assert.equal(await sidebar.getByRole('button', { name: /Check the Linux build/ }).getByRole('img', { name: 'Working' }).count(), 0);
   assert.ok(await page.getByRole('main').getByRole('button', { name: 'Complete' }).isDisabled());
   assert.ok(await page.getByRole('button', { name: 'Model', exact: true }).isDisabled());
   await box.fill('/complete');

@@ -65,7 +65,7 @@ const drafts = new Map<string, string>(), refusals = new Map<string, { why: stri
  * back to the lists, does not hear it then. `owner`: what the agent that started this one is called, where only that one can
  * resume it and the list knows it. `onDone`: something was asked, so the agent is worth reading again. */
 function Control({ profile, agent, owner, onDone }: { profile: string; agent: Agent; owner?: string; onDone: () => Promise<unknown> }) {
-  const key = `${profile}/${agent.id}`, can = controls(agent), { word, tone } = stood(agent);
+  const key = `${profile}/${agent.id}`, can = controls(agent), { word, tone } = stood(agent), ended = !working(agent);
   const [text, setText] = useState(drafts.get(key) ?? ''), [asking, setAsking] = useState(false);
   const refusal = refusals.get(key), refused = refusal?.state === agent.state ? refusal.why : undefined;
   const stands = useRef(agent.state);
@@ -86,11 +86,11 @@ function Control({ profile, agent, owner, onDone }: { profile: string; agent: Ag
   };
   const interrupt = () => { if (can.interrupt && !asking) void ask('interruptAgent', { profile, id: agent.id }); };
   return (
-    <div className="flex shrink-0 flex-col gap-2 border-border/70 border-t px-3 pt-2.5 pb-3" onKeyDown={event => { if (can.interrupt) escapes(event, interrupt); }}>
+    <fieldset disabled={agent.offline} className="flex min-w-0 shrink-0 flex-col gap-2 border-border/70 border-t px-3 pt-2.5 pb-3" onKeyDown={event => { if (can.interrupt && !agent.offline) escapes(event, interrupt); }}>
       {refused && <p role="alert" className="whitespace-pre-wrap rounded-xl border border-error/24 bg-error-surface px-3 py-2 text-foreground/80 text-xs [overflow-wrap:anywhere]">{refused}</p>}
       {can.message && (
         <div className="relative isolate flex items-end gap-2 rounded-2xl bg-card py-1.5 ps-3.5 pe-1.5 shadow-composer after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-black/8 dark:bg-(--surface-raised) dark:shadow-none dark:after:border-white/8">
-          <textarea value={text} rows={1} readOnly={asking} aria-label="Tell the agent" placeholder={can.message === 'ended' ? 'A message starts this agent again' : agent.state === 'paused' ? 'Tell it how to go on' : 'Tell this agent'}
+          <textarea value={text} rows={1} readOnly={asking} aria-label="Tell the agent" placeholder={agent.offline ? 'Reconnect to message this agent' : can.message === 'ended' ? 'A message starts this agent again' : agent.state === 'paused' ? 'Tell it how to go on' : 'Tell this agent'}
             onChange={event => change(event.target.value)}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }}
             className="field-sizing-content block max-h-40 min-h-[1lh] w-full resize-none self-center overflow-y-auto bg-transparent text-foreground text-sm leading-relaxed placeholder:text-placeholder focus:outline-none" />
@@ -99,12 +99,16 @@ function Control({ profile, agent, owner, onDone }: { profile: string; agent: Ag
       )}
       <div className="flex min-h-6 min-w-0 items-center gap-1 ps-1 text-muted-foreground text-xs">
         {/* How long it has worked is said in its chat while it works, and here once it has ended. */}
-        <p className="min-w-0 flex-1 truncate tabular-nums">{agent.offline && working(agent) ? 'Offline' : <span className={tone && TONES[tone]}>{word}</span>}{!working(agent) && <> · <Took agent={agent} /></>} · {agent.model.split('/').at(-1)}</p>
+        <p className="min-w-0 flex-1 truncate tabular-nums">
+          {agent.offline && 'Offline'}{agent.offline && ended && ' · '}
+          {(!agent.offline || ended) && <span className={tone && TONES[tone]}>{word}</span>}
+          {ended && <> · <Took agent={agent} /></>} · {agent.model.split('/').at(-1)}
+        </p>
         {can.interrupt && <Button variant="ghost-muted" size="xs" disabled={asking} title="Cut what it is doing now: it goes on with your messages, or waits for one (Esc)" onClick={interrupt}>Interrupt</Button>}
         {can.stop && <Button variant="ghost-muted" size="xs" disabled={asking} title="End it, and the agents it started. A message starts it again" onClick={() => void ask('stopAgent', { profile, id: agent.id })}>Stop</Button>}
       </div>
       {can.owner !== undefined && <p className="ps-1 text-muted-foreground text-xs [overflow-wrap:anywhere]">{owner ? `${owner} started this agent, so only it can resume it.` : 'Another agent started this one, so only that agent can resume it.'}</p>}
-    </div>
+    </fieldset>
   );
 }
 /** The agents working for the profile's main chat, or for a connected window (`under` its conversation: its own agents and
@@ -122,7 +126,12 @@ export function Agents({ state, profile, under, agent: id, pulse, outside, onAge
   const read = () => Promise.all([app.readAgents(profile, limit, under), id !== undefined && app.readAgent(profile, id)]);
   // Again once the server is back, too: what was asked while it was away got no answer.
   useEffect(() => { if (state.connection === 'open') void read(); }, [profile, under, id, limit, pulse, state.connection]);
-  useEffect(() => { if (!active) return; const timer = setInterval(read, EVERY); return () => clearInterval(timer); }, [active, profile, under, id, limit]);
+  // Even a finished remote agent needs the machine's current status to enable Resume. Only refresh the list in that case.
+  useEffect(() => {
+    if (!active && !agent?.machine) return;
+    const timer = setInterval(active ? read : () => void app.readAgents(profile, limit, under), EVERY);
+    return () => clearInterval(timer);
+  }, [active, agent?.machine, profile, under, id, limit]);
   const running = agents.filter(agent => working(agent) && !agent.offline).length;
   // What the agent that started one is called: another in the list, or the window's own agent, which only resumes its agents.
   const owner = ({ parent }: Agent) => { const started = agents.find(other => other.id === parent); return started ? `"${named(started)}"` : parent !== undefined && parent === under ? 'This window\'s agent' : undefined; };

@@ -16,6 +16,8 @@ import { localWork } from './lifecycle.ts';
 import { mentions } from './mentions.ts';
 import { reason } from './pi.ts';
 import { profileDirectory, Profiles } from './profiles.ts';
+import { Machines } from './remote/machines.ts';
+import { sshHosts } from './remote/ssh-config.ts';
 import { appHome, isDirectory, readSettings, readThemes, writeSettings } from './settings.ts';
 import { Setup, type Launch, type SetupOptions } from './setup.ts';
 import { usage } from './usage.ts';
@@ -25,6 +27,8 @@ export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'gr
   port?: number;
   /** The app's own folder: its settings, and the Pi it installs. */
   app?: string;
+  /** The file to discover SSH aliases in when asked. Defaults to ~/.ssh/config. */
+  sshConfig?: string;
   /** Where windows run while the settings name no folder, and a Pi that is only asked something (its version, its models).
    * It has no default, so a test cannot forget it and start something in your home folder: the app itself names that. */
   cwd: string;
@@ -76,7 +80,7 @@ const loopback = (url: string) => { try { return LOOPBACK.includes(new URL(url).
 /** Starts the app's server on this machine only: the protocol of `protocol.ts` on a WebSocket at `/ws`, a profile's images at
  * `/images/<profile>/<name>`, a picture on this machine a reply shows at `/file?path=<path>&token=<token>` (`picture`), and the
  * UI's page everywhere else. `close` stops every Pi it started and waits for them. */
-export async function startServer({ port = 0, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), cwd, pi, flags = [], npm, gh, opener, latest, built, launcher, editors = () => installed(), update, changed, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
+export async function startServer({ port = 0, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), sshConfig, cwd, pi, flags = [], npm, gh, opener, latest, built, launcher, editors = () => installed(), update, changed, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
   ui = resolve(ui);
   home = resolve(home); // Pi runs in each window's directory, and has to find the same profiles from there.
   app = resolve(app); // And npm runs in the app's folder, where a path that is not whole would be another folder.
@@ -84,6 +88,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   let closing = false;
   const send = (socket: WebSocket, message: ServerMessage) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
   const push = (push: Push) => { for (const socket of sockets.clients) send(socket, push); };
+  const machines = new Machines(app, home, machines => push({ push: 'machines', machines }));
   let settings = readSettings(app), updating: Updating | undefined;
   const setup = new Setup({ app, cwd, pi, npm, opener, push: setup => push({ push: 'setup', setup }), installed: () => void everywhere(), latest, built });
   // A window runs in the folder the settings name, unless that folder is gone since it was kept.
@@ -150,6 +155,8 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     usage: ({ profile, range }) => usage(profileDirectory(home, profile), range, now()),
     update: () => ({ ...updating && { update: updating } }),
     updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },
+    machines: () => machines.list(), addMachine: params => machines.add(params), updateMachine: params => machines.update(params),
+    removeMachine: params => machines.remove(params), enableMachine: params => machines.enable(params), sshHosts: async () => ({ hosts: await sshHosts(sshConfig) }),
     settings: () => settings,
     setSettings: params => { settings = writeSettings(app, settings, params); push({ push: 'settings', settings }); changed?.(settings); return settings; },
     themes: () => readThemes(app),

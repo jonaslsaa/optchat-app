@@ -126,6 +126,22 @@ const Shown = Type.String({ minLength: 1, maxLength: PROFILE_NAME });
 export const Settings = Type.Object({ cwd: Type.Optional(Type.String()), theme: Theme, palette: Type.Optional(Palette), art: Type.Boolean(), awake: Type.Boolean(), editor: Type.Optional(Type.String()), reports: Reports, names: Type.Optional(Type.Record(Type.String(), Shown)) });
 export type Settings = Static<typeof Settings>;
 
+/** A stable name in spawn and in remote run records, distinct from the SSH alias and optional display name. */
+const MachineId = Type.String({ pattern: /^(?!main$|[0-9]+$)[a-z0-9][a-z0-9._-]*$/.source, maxLength: 64 });
+const RemotePath = Type.String({ minLength: 1, pattern: /^[^\x00-\x1f\x7f]+$/.source });
+const OptIns = Type.Array(Type.String({ minLength: 1, maxLength: PROFILE_NAME }), { uniqueItems: true });
+const destination = {
+  id: MachineId, name: Type.Optional(Type.String({ minLength: 1, maxLength: NAME })),
+  host: Type.String({ pattern: /^(?!-)[a-zA-Z0-9._:%-]+$/.source }),
+  user: Type.Optional(Type.String({ pattern: /^(?!-)[a-zA-Z0-9._-]+$/.source })),
+  port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+  cwd: Type.Optional(RemotePath), node: Type.Optional(RemotePath), pi: Type.Optional(RemotePath),
+};
+/** Only the profiles explicitly named here may use this machine. */
+export const Machine = Type.Object({ ...destination, profiles: OptIns }, { additionalProperties: false });
+export type Machine = Static<typeof Machine>;
+const Machines = Type.Object({ machines: Type.Array(Machine) });
+
 /** One thing the app needs before it can run a chat. `ok`: there and new enough. `missing`: not there. `old`: there, and too
  * old. `unknown`: could not be told (Pi itself is missing, or did not answer). `message` says what is wrong and what to do in
  * the other states, and `command` is the exact line that does it in a terminal; `path` is where it was found. `latest`: a
@@ -448,6 +464,14 @@ export const methods = {
   /** How a profile's import stands, from its files (pi-optchat's `readImport`): no Pi is needed. */
   importStatus: method(Type.Object({ profile: Type.String() }), Status),
 
+  /** Machines set up for this home, including ones no profile uses yet. */
+  machines: method(none, Machines),
+  addMachine: method(Machine, Machines),
+  /** Replace the destination by id. Omitting profiles keeps them only if host, user and port are unchanged. */
+  updateMachine: method(Type.Object({ ...destination, profiles: Type.Optional(OptIns) }, { additionalProperties: false }), Machines),
+  removeMachine: method(Type.Object({ id: MachineId }), Machines),
+  enableMachine: method(Type.Object({ id: MachineId, profile: Type.String(), enabled: Type.Boolean() }), Machines),
+  sshHosts: method(none, Type.Object({ hosts: Type.Array(Type.String()) })),
   /** The app's settings. */
   settings: method(none, Settings),
   /** Changes the settings it names and leaves the others, and answers them all as they are kept. A `cwd` has to be a directory
@@ -491,11 +515,12 @@ export const REFUSED = 4001;
 export type Response<M extends Method = Method> = { id: number; result: Result<M> } | { id: number; error: string };
 
 /** What the server sends unasked, to every client: a window that changed, each record a window's Pi writes, and the settings,
- * the setup and what the updater is doing when they change. */
+ * the machines, the setup and what the updater is doing when they change. */
 export const Push = Type.Union([
   Type.Object({ push: Type.Literal('window'), window: WindowState, error: Type.Optional(Type.String()) }),
   Type.Object({ push: Type.Literal('record'), window: Type.String(), seq: id, record: PiRecord }),
   Type.Object({ push: Type.Literal('settings'), settings: Settings }),
+  Type.Object({ push: Type.Literal('machines'), ...Machines.properties }),
   Type.Object({ push: Type.Literal('setup'), setup: Setup }),
   Type.Object({ push: Type.Literal('update'), update: Updating }),
 ]);

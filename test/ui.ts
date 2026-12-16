@@ -24,7 +24,7 @@ process.env.FAKE_PI_HOME = join(home, 'pi');
 mkdirSync(join(home, 'pi', 'pi-optchat'), { recursive: true });
 writeFileSync(join(home, 'pi', 'pi-optchat', 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.12.2' }));
 writeFileSync(join(home, 'pi', 'state.json'), JSON.stringify({ version: '1.5.2', providers: ['anthropic', 'openai'], packages: { 'npm:pi-optchat': join(home, 'pi', 'pi-optchat') } }));
-for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'editing', 'paused', 'finish', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
+for (const name of ['diagnostics', 'bar', 'cold', 'colder', 'chat', 'beside', 'sheet', 'memory', 'rows', 'menus', 'fields', 'asks', 'windows', 'importing', 'into', 'keys', 'spend', 'chart', 'commands', 'arrows', 'mute', 'said', 'whole', 'images', 'gallery', 'tabs', 'slow', 'inline', 'held', 'unread', 'backlog', 'editing', 'paused', 'finish', 'queue-complete', 'renames', 'queues', 'picker', 'front', 'back', 'agent-finds']) {
   const profile = createProfile(home, name);
   if (['bar', 'cold', 'colder', 'memory', 'windows', 'keys', 'spend', 'chart', 'arrows', 'unread', 'backlog', 'editing', 'paused', 'queues'].includes(name)) { writeMemory(profile, 16); continue; }
   seed(profile, TEAM.length, Date.now(), TEAM);
@@ -1697,6 +1697,34 @@ test('the windows over a narrow chat are open for one pick: a window picked, a n
   assert.equal(await beside.count(), 0, 'a window made narrow has the windows closed');
   await page.setViewportSize(WIDE);
   await beside.waitFor({ timeout: 3000 }).catch(() => assert.fail('The windows did not come back beside the chat in a wide window.'));
+});
+
+test('Complete queues on double-click, the menu cancels, and a deliberate second click interrupts', async () => {
+  const page = await open('queue-complete'), row = page.locator('nav li[data-row]'), main = page.getByRole('main');
+  await page.getByRole('button', { name: 'New window' }).click();
+  await page.getByRole('heading', { name: 'New connected window' }).waitFor();
+  await run(page);
+  await row.hover();
+  await row.getByRole('button', { name: 'Complete', exact: true }).dblclick();
+  const clock = row.getByRole('button', { name: 'Stop and complete now' });
+  await page.mouse.move(0, 0);
+  await clock.waitFor();
+  await main.getByText('Queued', { exact: true }).waitFor();
+  for (const target of [clock, row]) {
+    await target.click({ button: 'right' });
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.menuCompletion), await row.getAttribute('data-row'));
+    assert.ok(await clock.isVisible(), 'opening the context menu must not cancel');
+  }
+  await page.getByRole('button', { name: 'Toggle the sidebar' }).click();
+  await main.getByRole('button', { name: 'Stop and complete now' }).click({ button: 'right' });
+  await page.evaluate(type => dispatchEvent(new CustomEvent(type, { detail: { window: document.documentElement.dataset.menuCompletion, action: 'cancelCompletion' } })), ROW_EVENT);
+  await page.getByRole('button', { name: 'Toggle the sidebar' }).click();
+  await main.getByRole('button', { name: 'Complete', exact: true }).click();
+  await clock.hover();
+  await clock.click();
+  await page.getByRole('button', { name: /^Completed 1$/ }).waitFor();
+  assert.equal(await row.count(), 0, 'the completed row is on the closed shelf');
+  await page.context().close();
 });
 
 test('Complete moves a connected window\'s row to the shelf of those being handed off, and then to the closed shelf of those handed off, and the main chat is shown from the moment it begins', async () => {

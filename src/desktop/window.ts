@@ -51,10 +51,11 @@ export function recovery(most = 3, within = 60_000) {
  * only where it can be done. Electron has no such menu of its own. */
 export function contextMenu(
   { misspelledWord, dictionarySuggestions, linkURL, mediaType, editFlags }: Pick<ContextMenuParams, 'misspelledWord' | 'dictionarySuggestions' | 'linkURL' | 'mediaType' | 'editFlags'>,
-  page: string, does: { replace(word: string): void; copyLink(): void; copyImage(): void; row?: (action: RowAction) => void; regenerate?: 'ready' | 'busy'; tab?: () => void },
+  page: string, does: { replace(word: string): void; copyLink(): void; copyImage(): void; row?: (action: RowAction) => void; regenerate?: 'ready' | 'busy'; cancelCompletion?: () => void; tab?: () => void },
 ): MenuItemConstructorOptions[] {
   const separator: MenuItemConstructorOptions = { type: 'separator' };
   return [
+    ...does.cancelCompletion ? [{ label: 'Cancel queued completion', click: does.cancelCompletion }, separator] : [],
     // On a connected window's row in the sidebar (main.ts).
     ...does.row ? [
       { label: 'Rename', click: () => does.row?.('rename') },

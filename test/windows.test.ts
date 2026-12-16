@@ -366,6 +366,45 @@ test('a delivery interrupted by a Pi crash is retained and does not run the rest
   assert.deepEqual((await queue())?.items.map(item => item.text), ['crash', 'later']);
 });
 
+test('queued completion waits for a successful settlement, even across clients, and does not interrupt a reply', async t => {
+  const { server, request, record, since, pushes } = await setup(t);
+  const { id: window } = (await request('open', { profile: 'work', role: 'connected' })).window;
+  await request('prompt', { window, text: 'wait' });
+  const other = await connect(server.url);
+  await other.request('complete', { window });
+  other.close();
+  await request('complete', { window }); // Another client also clicked once, not a force action.
+  const state = async () => (await request('windows', {})).windows.find(w => w.id === window)!;
+  assert.partialDeepStrictEqual(await state(), { completionQueued: true, status: 'running' });
+  await request('command', { window, command: { type: 'release' } });
+  const settled = await record('agent_settled');
+  assert.equal(settled.record.aborted, false);
+  const handoff = (await since(settled.seq)).window;
+  assert.ok(handoff.completing && !handoff.completionQueued);
+  const finished = await record('agent_settled', settled.seq);
+  assert.equal(finished.record.aborted, false);
+  await since((await record('extension_ui_request', finished.seq)).seq);
+  assert.ok((await state()).completed);
+  assert.equal(pushes.filter(p => p.push === 'record' && p.record.type === 'agent_start').length, 2);
+});
+
+test('Stop and new messages cancel queued completion; a late force click cannot interrupt after cancellation', async t => {
+  const { request, record, since } = await setup(t);
+  const { id: window } = (await request('open', { profile: 'work', role: 'connected' })).window;
+  const state = async () => (await request('windows', {})).windows.find(w => w.id === window)!;
+  await request('prompt', { window, text: 'wait' });
+  await request('complete', { window });
+  await request('prompt', { window, text: 'one more thing' });
+  await request('complete', { window, action: 'force' });
+  assert.equal((await state()).completionQueued, undefined);
+  assert.equal((await state()).status, 'running');
+  await request('complete', { window });
+  await request('abort', { window });
+  await since((await record('agent_settled')).seq);
+  const stopped = await state();
+  assert.ok(canComplete(stopped) && !stopped.completionQueued);
+});
+
 test('a Complete under way is said in the window until its Pi answers, and asked again, by button or typed, it is no error', async t => {
   const { request, server, record } = await setup(t);
   const { window } = await request('open', { profile: 'work', role: 'connected' });

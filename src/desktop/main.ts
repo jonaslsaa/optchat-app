@@ -99,16 +99,17 @@ else {
     window.on('enter-full-screen', mark).on('leave-full-screen', mark);
     webContents.on('will-navigate', (event, url) => { if (destination(url, server.page) !== 'here') { event.preventDefault(); browse(url); } });
     webContents.setWindowOpenHandler(({ url }) => { browse(url); return { action: 'deny' }; });
-    // A right click: Electron has no menu of its own. On a connected window's row it offers Rename, Regenerate title and Remove, and on a
+    // A right click: Electron has no menu of its own. A queued handoff can be cancelled from the row or title bar. On a
     // profile's tab Rename, which only the page can tell (it notes the row or the tab its right click was on, `data-menu-row`
     // and `data-menu-tab`, so no point is mapped through the zoom), and which it does (ROW_EVENT, TAB_EVENT).
     webContents.on('context-menu', (_event, params) => void webContents.executeJavaScript('({ ...document.documentElement.dataset })').catch(() => undefined).then((marked: unknown) => {
-      const { menuRow: id, menuTitle, menuTab: profile } = typeof marked === 'object' && marked !== null ? marked as Record<string, unknown> : {};
+      const { menuRow: id, menuTitle, menuTab: profile, menuCompletion } = typeof marked === 'object' && marked !== null ? marked as Record<string, unknown> : {};
       const say = (event: string, detail: object) => void webContents.executeJavaScript(`dispatchEvent(new CustomEvent('${event}', { detail: ${JSON.stringify(detail)} }))`).catch(() => {});
       const row = typeof id === 'string' ? (action: RowAction) => say(ROW_EVENT, { window: id, action }) : undefined;
       const tab = typeof profile === 'string' ? () => say(TAB_EVENT, { profile }) : undefined;
       Menu.buildFromTemplate(contextMenu(params, server.page, {
         replace: word => webContents.replaceMisspelling(word), copyLink: () => clipboard.writeText(params.linkURL), copyImage: () => webContents.copyImageAt(params.x, params.y), row, tab,
+        cancelCompletion: typeof menuCompletion === 'string' ? () => say(ROW_EVENT, { window: menuCompletion, action: 'cancelCompletion' }) : undefined,
         regenerate: menuTitle === 'ready' || menuTitle === 'busy' ? menuTitle : undefined,
       })).popup({ window });
     }));

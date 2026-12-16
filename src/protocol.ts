@@ -88,7 +88,7 @@ export type Mention = Static<typeof Mention>;
 export const WindowState = Type.Object({
   id: Type.String(), profile: Type.String(), role: Type.Enum(['main', 'connected']), cwd: Type.String(),
   status: Type.Enum(['stopped', 'starting', 'idle', 'running', 'closed']), seq: id,
-  completed: Type.Optional(Type.Boolean()), completing: Type.Optional(Type.Boolean()), since: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
+  completionQueued: Type.Optional(Type.Boolean()), completed: Type.Optional(Type.Boolean()), completing: Type.Optional(Type.Boolean()), since: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
   outside: Type.Optional(Type.Union([Type.Object({ pid: Type.Integer(), host: Type.String(), cwd: Type.String() }), Type.Literal('unknown')])),
   /** Editable follow-ups, not Pi's native steering queue. Only an editor needs the actual image bytes. */
   queue: Type.Optional(Type.Object({
@@ -372,10 +372,11 @@ export const methods = {
   dequeue: method(target, Type.Object({ ...Queue.properties, images: Type.Optional(Type.Array(Image)) })),
   /** Stops the run, returning native pending messages and pausing editable follow-ups. */
   abort: method(target, Queue),
-  /** Ends a connected window's conversation and hands it to the main chat (pi-optchat's `/complete`). Answers once the handoff
+  /** Complete waits for a running agent by default. A queued request answers immediately; only `force` can interrupt it.
+   * Once sent to Pi (`/complete`), answers once the handoff
    * is written, which takes a turn of the window's agent; until then the window takes no prompt, and a Complete asked again (or
    * a `/complete` prompt) answers at once with no error. One the window's close ends answers with none either. */
-  complete: method(target, none),
+  complete: method(Type.Object({ ...target.properties, action: Type.Optional(Type.Enum(['force', 'cancel'])) }), none),
   /** Stops the window's Pi, letting it shut down cleanly. A main window stays in the list and starts again on its next prompt;
    * a connected window leaves it. */
   close: method(target, none),
@@ -492,7 +493,7 @@ export type Response<M extends Method = Method> = { id: number; result: Result<M
 /** What the server sends unasked, to every client: a window that changed, each record a window's Pi writes, and the settings,
  * the setup and what the updater is doing when they change. */
 export const Push = Type.Union([
-  Type.Object({ push: Type.Literal('window'), window: WindowState }),
+  Type.Object({ push: Type.Literal('window'), window: WindowState, error: Type.Optional(Type.String()) }),
   Type.Object({ push: Type.Literal('record'), window: Type.String(), seq: id, record: PiRecord }),
   Type.Object({ push: Type.Literal('settings'), settings: Settings }),
   Type.Object({ push: Type.Literal('setup'), setup: Setup }),

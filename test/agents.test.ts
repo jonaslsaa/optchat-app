@@ -59,6 +59,21 @@ test('a profile\'s agents are read from its files: who works on what now, and wh
   await assert.rejects(client.request('agents', { profile: 'nobody' }), /No profile named nobody\./);
 });
 
+test('closing the local Pi interrupts only local agents and offers only those for Resume', async t => {
+  const home = temporaryHome(), profile = 'mixed', directory = createProfile(home, profile);
+  writeRun(directory, { id: 'local', state: 'running', started: 3000 });
+  writeRun(directory, { id: 'remote', state: 'running', started: 2000, machine: 'lab' });
+  writeRun(directory, { id: 'parent', state: 'waiting', started: 1000, machine: 'lab' });
+  const server = await startServer({ home, cwd: home, pi }), client = await connect(server.url);
+  t.after(async () => { client.close(); await server.close(); });
+
+  const { agents } = await client.request('agents', { profile });
+  assert.deepEqual(agents.map(({ id, state, machine }) => [id, state, machine]), [
+    ['remote', 'running', 'lab'], ['parent', 'waiting', 'lab'], ['local', 'interrupted', undefined],
+  ]);
+  assert.deepEqual(await client.request('cutOff', {}), { profiles: [{ profile, agents: [{ id: 'local', started: 3000 }] }] });
+});
+
 test('a tool result carries references; opening one reads only that picture from the saved session', async t => {
   const directory = createProfile(home, 'pictures'), id = 'abcd1234';
   const first = Buffer.alloc(1024 * 1024, 0xff), second = Buffer.from('second');

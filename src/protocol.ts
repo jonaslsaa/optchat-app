@@ -159,12 +159,12 @@ export type Setup = Static<typeof Setup>;
 
 /** A subagent of a profile's main agent, from the record pi-optchat keeps of it (its `RunInfo`). `state` is pi-optchat's:
  * `running`, `waiting` (for its own agents' reports), `paused`, `stopping`, or ended as `completed`, `failed`, `stopped` or
- * `interrupted`; one saved as working in a profile that no Pi has open is `interrupted`, since its Pi is gone. `started` and
- * `ended` are times in milliseconds, `parent` the agent that started it, when one did. `doing`: the tool calls it is waiting on
- * now. `headline`: the first line of what it reported. */
+ * `interrupted`. A local agent saved as working when no Pi has the profile open is `interrupted`; one on another `machine`
+ * keeps its last reported state. `started` and `ended` are times in milliseconds, `parent` the agent that started it, when one
+ * did. `doing`: the tool calls it is waiting on now. `headline`: the first line of what it reported. */
 export const Agent = Type.Object({
   id: Type.String(), title: Type.Optional(Type.String()), task: Type.String(), model: Type.String(), state: Type.Unsafe<RunState>(Type.String()),
-  started: Type.Number(), ended: Type.Optional(Type.Number()), parent: Type.Optional(Type.String()),
+  started: Type.Number(), ended: Type.Optional(Type.Number()), parent: Type.Optional(Type.String()), machine: Type.Optional(Type.String()),
   doing: Type.Array(Type.Object({ name: Type.String(), args: Type.Record(Type.String(), Type.Unknown()) })), headline: Type.Optional(Type.String()),
 });
 export type Agent = Static<typeof Agent>;
@@ -321,7 +321,7 @@ export const methods = {
   interruptAgent: method(Type.Object({ profile: Type.String(), id: Type.String() }), none),
   /** Ends an agent and the agents it started. The agent that started it gets a report that says you stopped it. */
   stopAgent: method(Type.Object({ profile: Type.String(), id: Type.String() }), none),
-  /** The main chat's own agents that their Pi's close or crash cut off, in every profile that has some, from the records
+  /** The main chat's own local agents that their Pi's close or crash cut off, in every profile that has some, from the records
    * alone: those pi-optchat marked `cutOff`, and, in a profile no Pi has open, those saved as running or waiting for their
    * own agents (pi-optchat marks them once the profile is next opened). `started`: when each last started. */
   cutOff: method(none, Type.Object({ profiles: Type.Array(Type.Object({ profile: Type.String(), agents: Type.Array(Type.Object({ id: Type.String(), started: Type.Number() })) })) })),

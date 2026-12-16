@@ -135,6 +135,22 @@ test('an agent at work keeps its Pi from being started again too, while one on t
   assert.equal(await pid(), before);
 });
 
+test('remote agents and handoffs neither keep this computer awake nor block a local restart', async t => {
+  const profile = 'remote';
+  const { server, directory, pull, request, main, pid, idle } = await setup(t, profile, '0.13.1');
+  writeRun(directory, { id: 'worker', state: 'running', started: 1000, machine: 'lab' });
+  writeRun(directory, { id: 'window', state: 'completed', started: 2000, machine: 'lab', connected: true, handoff: { reason: 'complete' } });
+  await request('prompt', { window: main, text: 'hello' });
+  await idle();
+  const before = await pid();
+  assert.equal((await request('agents', { profile })).handing, undefined);
+  assert.equal(await server.working(), 0);
+  assert.equal(await server.keepAwake(), false);
+  pull('0.14.0');
+  await request('setup', { fresh: true });
+  assert.notEqual(await pid(), before);
+});
+
 test('an idle Main writing a background handoff counts as work and defers a restart until delivery', async t => {
   const { server, directory, pull, request, main, pid, window, idle } = await setup(t, 'handing', '0.12.2');
   const handoff = (delivered: boolean) => writeRun(directory, { id: 'bbbbbbbb', state: 'interrupted', started: 1000, ended: 2000, connected: true, handoff: { reason: 'owner-stopped', delivered } });

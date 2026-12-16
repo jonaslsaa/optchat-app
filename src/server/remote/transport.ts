@@ -133,6 +133,8 @@ class Connection {
     }, this.options.heartbeatMs ?? 15_000);
   }
 
+  get closed() { return !this.done; }
+
   /** Busy links, running windows and transfers hold the connection awake. Dormant channels and heartbeats don't. */
   hold() {
     clearTimeout(this.idle);

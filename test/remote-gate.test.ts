@@ -245,7 +245,14 @@ test('memory follows a ready but idle link; Delete leaves the worker intact and 
   assert.equal(state(), 'deleted');
   work.send('lab');
   await until(() => work.replies.length === 3);
+  // Make the first attempt to clear the marker fail. The retry must still know this is new work.
+  const marker = join(workspace, 'replica-deleted');
+  unlinkSync(marker);
+  mkdirSync(marker);
   work.send('lab', 'busy', true);
+  await until(() => state() === 'failed');
+  rmdirSync(marker);
+  writeFileSync(marker, '');
   await until(() => state() === 'complete');
   assert.equal((await readMemory(dir)).text(1), 'message 1');
 });
@@ -267,6 +274,7 @@ test('a worker answers before sync; reconnect resumes a partial copy, then appen
   assert.equal(state(), 'syncing');
   bridges[0].kill();
   await until(() => !work.links.size);
+  assert.deepEqual(remote.machineMemory(target), { state: 'offline' });
   const offset = memoryManifest(dir).staged?.[image] ?? 0;
   assert.ok(offset >= 1024 * 1024 && offset < payload.length);
   assert.equal(existsSync(join(dir, image)), false);
@@ -328,8 +336,9 @@ test('an idle window retries a failed copy on a later Home edit without reconnec
   await until(() => !!work.machines.length);
   work.send('lab');
   await until(() => remote.machineMemory(target).state === 'complete');
-  await remote.deleteMachineMemory(target);
-  remote.useMemory('work', 'lab');
+  const deleting = remote.deleteMachineMemory(target);
+  remote.useMemory('work', 'lab'); // New window demand while Delete is still in flight.
+  await deleting;
   await until(() => remote.machineMemory(target).state === 'complete');
   const stage = join(dir, 'AGENTS.md.part');
   mkdirSync(stage);

@@ -50,7 +50,7 @@ export class Replica {
   private controller?: AbortController;
   private connection?: Connection;
   private active = false;
-  private used = false;
+  private demand?: 'new' | 'sent';
   private deleting = false;
   status: Status = { state: 'idle' };
   constructor(dir: string, key: string) { this.dir = dir; this.key = key; }
@@ -58,38 +58,42 @@ export class Replica {
   ready(connection: Connection, active: boolean, useMemory = false) {
     this.connection = connection;
     // Busy can also mean Home is only collecting reports. Only a new task can undo Delete.
-    this.used ||= useMemory;
+    if (useMemory) this.demand = 'new';
     this.active = active;
     this.start();
   }
-  use() { this.used = true; this.start(); }
+  use() { this.demand = 'new'; this.start(); }
   private start() {
-    if (!this.connection || this.controller || this.deleting || (!this.used && this.status.state === 'deleted')) return;
+    if (!this.connection || this.controller || this.deleting || (!this.demand && this.status.state === 'deleted')) return;
     this.controller = new AbortController();
     void this.watch(this.connection, this.controller.signal);
   }
   private async watch(link: Connection, signal: AbortSignal) {
-    let last: string | undefined;
+    let last: string | undefined, retry = false;
     while (!signal.aborted) {
       let current: string | undefined;
       try {
         current = revision(this.dir);
-        if (last !== current || (this.status.state === 'failed' && (this.used || this.active))) {
-          const used = this.used;
-          this.used = false;
+        if (last !== current || retry || (this.status.state === 'failed' && this.demand === 'new')) {
+          // Keep permission across a failed attempt or reconnect; Delete always clears it.
+          const used = !!this.demand;
+          if (used) this.demand = 'sent';
           this.status = { state: 'syncing' };
           const status = await copy(this.dir, this.key, link, used, signal);
           if (signal.aborted) return;
-          if (status.state === 'deleted' && this.used) continue; // A window attached during an idle check.
+          if (status.state === 'deleted' && !used && this.demand) continue; // A window attached during an idle check.
+          this.demand = undefined; retry = false;
           this.status = status;
           if (status.state === 'deleted') { this.controller = undefined; return; }
           last = current;
         }
       } catch (error) {
         if (signal.aborted) return;
+        // SSH tears down the mux before the worker socket's close event can stop this loop.
+        if (link.closed) { this.status = { state: 'offline' }; return; }
         this.status = { state: 'failed', error: reason(error) };
-        // A window can still be using an idle worker. Keep checking locally, but don't keep SSH awake
-        // retrying the same failed revision unless there is work in flight or a new request.
+        // One retry for active work; an idle worker only needs another transfer on an edit or new use.
+        retry = this.active && last !== current;
         last = current;
       }
       await wait(2000, undefined, { signal }).catch(() => {});
@@ -99,7 +103,7 @@ export class Replica {
     if (this.deleting) throw new Error('Already deleting this copy.');
     this.deleting = true;
     this.controller?.abort(); this.controller = undefined;
-    this.used = false;
+    this.demand = undefined;
     const wire = new ReplicaWire();
     try {
       const link = await ssh.connect(), release = link.hold();
@@ -113,11 +117,12 @@ export class Replica {
     } finally {
       wire.channel.destroy();
       this.deleting = false;
+      if (this.demand) this.start(); // Explicit use arrived while Delete was waiting for confirmation.
     }
   }
   stop() {
     this.controller?.abort(); this.controller = undefined;
-    this.connection = undefined; this.active = this.used = false;
+    this.connection = undefined; this.active = false;
     if (this.status.state === 'syncing') this.status = { state: 'offline' };
   }
 }

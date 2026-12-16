@@ -42,7 +42,7 @@ esac`);
   const launch = (args: string[]) => spawn(join(bin, 'ssh'), args, { cwd: home, env });
   const remote = new Remote({ home, owned: async () => assert.fail(), warn: assert.fail, transport: { launch } });
   t.after(() => remote.close());
-  return { home, root, bin, env, check: (plan?: string, target = lab, terminal = true) => remote.check(target, terminal, plan) };
+  return { home, root, bin, env, remote, check: (plan?: string, target = lab, terminal = true) => remote.check(target, terminal, plan) };
 }
 
 test('bare machine: consent covers only this destination, private Node and Pi survive reconnect, login stays in Terminal', async t => {
@@ -108,4 +108,14 @@ test('signInMachine opens the saved destination in the local terminal, never a c
   const lines = readFileSync(join(app, 'sign-in-remote-lab-anthropic.command'), 'utf8');
   assert.match(lines, /ssh -t -l alice -p 2222 -- lab-host .*auth login anthropic --no-browser/);
   assert.doesNotMatch(lines, /PI_CODING_AGENT_DIR/);
+});
+
+test('reopening Packages shares a pending read even before a profile is enabled, then refreshes', async t => {
+  const { remote, home, bin } = account(t);
+  symlinkSync(process.execPath, join(bin, 'node'));
+  script(join(bin, 'pi'), `echo list >> "$HOME/actions"; echo 'No packages installed.'`);
+  const read = () => remote.packages(lab, undefined);
+  assert.deepEqual(await Promise.all([read(), read()]), [{ packages: [] }, { packages: [] }]);
+  await read();
+  assert.equal(readFileSync(join(home, 'actions'), 'utf8'), 'list\nlist\n');
 });

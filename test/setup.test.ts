@@ -475,7 +475,9 @@ test('package changes use the configured Pi, leave pinned and required packages 
   const change = (action: 'install' | 'update' | 'remove', source: string) => request('packages', { change: { action, source } });
   await assert.rejects(change('remove', 'npm:pi-optchat'), /Setup/);
   await assert.rejects(change('update', 'npm:tool@1.2.3'), /cannot be changed/);
-  await assert.rejects(change('install', '--local'), /npm package/);
+  for (const invalid of ['--local', 'git:github.com/example/tools@-bad', 'npm:example@-bad']) {
+    await assert.rejects(change('install', invalid), /npm package/);
+  }
   await assert.rejects(change('install', 'https://github.com/example/tools'), /already configured/);
   assert.doesNotMatch(JSON.stringify(await request('packages', {})), /private/);
   const name = 'npm:@scope/example';

@@ -1,7 +1,7 @@
 import { connect, type Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import { profileSocket, REMOTE_PROTOCOL, type Announcement, type CatalogEvent } from 'pi-optchat/files';
-import type { Machine, Params, WindowState } from '../../protocol.ts';
+import type { Machine, Params, Result, WindowState } from '../../protocol.ts';
 import { reason } from '../pi.ts';
 import { profileDirectory } from '../profiles.ts';
 import { workspaceKey } from './machines.ts';
@@ -27,6 +27,7 @@ export class Remote {
   private readonly destinations = new Map<string, Destination>();
   private readonly closing = new AbortController();
   private readonly checking = new Set<string>();
+  private readonly inventories = new Map<string, Promise<Result<'packages'>>>();
   private readonly catalogs = new Map<string, Catalog>();
   constructor(options: Options) { this.options = options; }
   /** Keep a host's RPC and outstanding prompts bound to that account until its window is closed. */
@@ -102,23 +103,30 @@ export class Remote {
     return !destination?.machine.profiles.includes(profile) || destination.ssh.status.status === 'offline';
   }
   /** Setup and user packages belong to the account. Neither grants a profile access. */
-  private async account<T>(machine: Machine, use: (ssh: Transport, active: boolean) => Promise<T>) {
+  private async account<T>(machine: Machine, use: (ssh: Transport, active: boolean) => Promise<T>, readOnly = false) {
     const { id } = machine;
     if (this.checking.has(id)) throw new Error('A check or package operation is already running on this machine.');
-    this.checking.add(id);
+    if (!readOnly) this.checking.add(id);
     const active = this.destinations.get(id)?.ssh;
-    const ssh = active ?? new Transport(machine, `check:${id}`, this.options.transport);
+    const ssh = active ?? new Transport(machine, `${readOnly ? 'list' : 'check'}:${id}`, this.options.transport);
     const stop = () => ssh.disconnect();
     this.closing.signal.addEventListener('abort', stop);
     try { return await use(ssh, !!active); }
     finally {
-      this.checking.delete(id);
+      if (!readOnly) this.checking.delete(id);
       this.closing.signal.removeEventListener('abort', stop);
       if (!active) stop();
     }
   }
   packages(machine: Machine, change: Params<'packages'>['change']) {
-    return this.account(machine, async ssh => (await ssh.connect()).packages(change));
+    const request = async (ssh: Transport) => (await ssh.connect()).packages(change);
+    if (change) return this.account(machine, request);
+    // Reopening Settings while SSH connects should share the in-flight read, not fence its temporary bridge.
+    const key = JSON.stringify(machine), pending = this.inventories.get(key);
+    if (pending) return pending;
+    const result = this.account(machine, request, true).finally(() => this.inventories.delete(key));
+    this.inventories.set(key, result);
+    return result;
   }
   check(machine: Machine, terminal: boolean, plan?: string) {
     return this.account(machine, async (ssh, active) => {

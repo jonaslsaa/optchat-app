@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs';
 import { loadConfig, profileOwner } from 'pi-optchat/files';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
-import { methods, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
+import { methods, type FollowUp, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
 import { busy, canComplete } from '../window.ts';
+import { command, FollowUps, queueDirectory, recovered, type SavedQueue } from './follow-ups.ts';
 import { chosen, offered } from './models.ts';
 import { Pi, type PiRpc, reason } from './pi.ts';
 import { profileDirectory } from './profiles.ts';
@@ -11,6 +12,7 @@ import { MINIMUM_OPTCHAT, older } from './setup.ts';
 
 export interface WindowsOptions {
   home: string;
+  app: string;
   /** Where a window's Pi runs unless `open` names a directory. */
   cwd(): string;
   /** The Pi to run, and arguments to give it before `--optchat-profile <name> --mode rpc`. It fails when there is none. */
@@ -27,6 +29,12 @@ interface Versions { pi?: string; optchat?: string }
 /** What each of `Versions` is called on the page. */
 const PARTS = { pi: 'Pi', optchat: 'pi-optchat' } as const satisfies Record<keyof Versions, string>;
 interface Opened {
+  followUps: FollowUps;
+  native?: boolean;
+  failed?: boolean;
+  /** Direct prompts awaiting Pi acceptance, including the one that is starting Pi. Not slash commands or model lookups. */
+  submitting: number;
+  settled: number;
   state: WindowState; pi?: PiRpc; starting?: Promise<PiRpc>;
   /** The versions of Pi and pi-optchat its Pi started on: it keeps that code until it stops, whatever is installed since. */
   loaded?: Versions;
@@ -89,7 +97,26 @@ export class Windows {
   private connected = 0;
   private closing = false;
   private readonly options: WindowsOptions;
-  constructor(options: WindowsOptions) { this.options = options; }
+  private readonly directory: string;
+  constructor(options: WindowsOptions) {
+    this.options = options;
+    this.directory = queueDirectory(options.app, options.home);
+    for (const saved of recovered(this.directory, options.home)) {
+      const [profile, number] = saved.window.split('/');
+      const main = number === 'main';
+      if (!main) this.connected = Math.max(this.connected, Number(number));
+      // A deleted working folder must not strand the main chat. Keep its messages available for take-back.
+      const cwd = existsSync(saved.cwd) ? saved.cwd : options.cwd();
+      this.remember({ id: saved.window, profile, role: main ? 'main' : 'connected', cwd, status: 'stopped', seq: 0,
+        ...!main && { name: 'Recovered queue' } }, saved);
+    }
+  }
+  private remember(state: WindowState, saved?: SavedQueue) {
+    const followUps = new FollowUps(this.directory, state, () => this.options.push({ push: 'window', window: { ...state } }), saved);
+    const opened: Opened = { state, followUps, submitting: 0, settled: 0, records: [], dropped: state.seq, ui: new Map() };
+    this.windows.set(state.id, opened);
+    return opened;
+  }
 
   list(): Result<'windows'> { return { windows: [...this.windows.values()].map(w => w.state) }; }
   /** A prompt waiting for Pi discovery is already work, even though the window stays stopped until Pi is spawned.
@@ -97,7 +124,7 @@ export class Windows {
   activity() {
     const active: WindowState[] = [], owners: string[] = [];
     for (const opened of this.windows.values()) {
-      if (opened.starting || busy(opened.state)) active.push(opened.state);
+      if (opened.starting || opened.submitting || opened.followUps.active || busy(opened.state)) active.push(opened.state);
       if (opened.pi && isMain(opened)) owners.push(opened.state.profile);
     }
     return { active, owners };
@@ -109,6 +136,29 @@ export class Windows {
   }
   async prompt({ window, text, images, whenBusy = 'steer' }: Params<'prompt'>): Promise<Result<'prompt'>> {
     const opened = this.get(window);
+    if (opened.closed) throw new Error('This window was closed.');
+    if (command(text) || opened.state.completing) return this.submit(opened, { text, images }, whenBusy);
+    const { followUps } = opened;
+    if (whenBusy === 'followUp' && (opened.submitting || opened.state.status === 'running' || followUps.pending)) {
+      followUps.add({ text, images });
+      return { disposition: 'queued' };
+    }
+    const before = opened.settled, resume = followUps.onNewPrompt();
+    opened.submitting++;
+    try {
+      const answer = await this.submit(opened, { text, images }, whenBusy);
+      if (answer.disposition === 'started') resume();
+      if (answer.disposition === 'handled') followUps.pause('Pi did not accept the message.');
+      return answer;
+    } catch (error) {
+      followUps.pause('Pi did not accept the message.');
+      throw error;
+    } finally {
+      opened.submitting--;
+      if (opened.settled !== before) this.flush(opened);
+    }
+  }
+  private async submit(opened: Opened, { text, images }: FollowUp, whenBusy: 'followUp' | 'steer'): Promise<Result<'prompt'>> {
     await opened.restarting?.catch(() => {}); // For the Pi it is started again as, not the one that is stopping.
     const pi = await this.started(opened);
     // It would steer the agent while it writes its handoff, and be part of neither conversation.
@@ -122,11 +172,57 @@ export class Windows {
     // pi-optchat's command, typed as a message, is Complete all the same.
     return answered('prompt', methods.prompt.result, await (text.trim() === '/complete' ? this.handingOff(opened, send, { disposition: 'handled' }) : send()));
   }
+  editQueued({ window, id }: Params<'editQueued'>, client: object) { return this.get(window).followUps.editQueued(id, client); }
+  disconnected(client: object) { for (const opened of this.windows.values()) opened.followUps.disconnected(client); }
+  finishEdit({ window, id, message }: Params<'finishEdit'>, client: object) {
+    const opened = this.get(window);
+    opened.followUps.finishEdit(id, client, message);
+    this.flush(opened);
+    return {};
+  }
+  async queueAction(params: Params<'queueAction'>) {
+    const opened = this.get(params.window);
+    if (params.action === 'send') await this.deliver(opened, params.id, 'steer');
+    else {
+      if (params.action === 'remove') opened.followUps.remove(params.id);
+      else opened.followUps.resume();
+      this.flush(opened);
+    }
+    return {};
+  }
+  /** Start at most one follow-up per successful settlement. A report can start a turn first; in that case Pi owns
+   * this one as a native follow-up. Even a run which settles before its RPC answer must wake the next item. */
+  private flush(opened: Opened) {
+    const { state, followUps } = opened;
+    if (this.closing || opened.closed || opened.stopping || opened.submitting || state.completing || state.completed || state.status === 'running') return;
+    if (followUps.next) void this.deliver(opened, followUps.next.id, 'followUp').catch(() => { /* The queue shows why it paused. */ });
+  }
+  private async deliver(opened: Opened, id: string, behavior: 'steer' | 'followUp') {
+    const before = opened.settled;
+    await opened.followUps.deliver(id, async message => {
+      const answer = await this.submit(opened, message, behavior);
+      if (answer.disposition === 'handled') throw new Error('Pi did not start a turn.');
+    });
+    if (opened.settled !== before) this.flush(opened);
+  }
+  private async native(opened: Opened): Promise<Result<'abort'>> {
+    // clear_queue also clears extension messages. Leave those alone when Pi has no user input to return.
+    // A steer can already be in the pipe before its queue_update comes back.
+    const inFlight = opened.state.status === 'running' && (opened.submitting || opened.state.queue?.sending);
+    if (!opened.native && !inFlight) return { steering: [], followUp: [] };
+    return answered('clear_queue', methods.abort.result, await this.running(opened.state.id).request({ type: 'clear_queue' }));
+  }
   async dequeue({ window }: Params<'dequeue'>): Promise<Result<'dequeue'>> {
-    return answered('clear_queue', methods.dequeue.result, await this.running(window).request({ type: 'clear_queue' }));
+    const opened = this.get(window);
+    const { items, native } = await opened.followUps.takeBack(() => this.native(opened));
+    this.flush(opened);
+    const images = items.flatMap(item => item.images ?? []);
+    return { steering: native.steering, followUp: [...native.followUp, ...items.map(item => item.text)], ...images.length && { images } };
   }
   async abort({ window }: Params<'abort'>): Promise<Result<'abort'>> {
-    const pi = this.running(window), queued = await this.dequeue({ window });
+    const opened = this.get(window), pi = this.running(window);
+    opened.followUps.pause('Stopped.', true);
+    const queued = await this.native(opened);
     await pi.request({ type: 'abort' });
     return queued;
   }
@@ -139,6 +235,7 @@ export class Windows {
   }
   async close({ window }: Params<'close'>): Promise<Result<'close'>> {
     const opened = this.get(window);
+    if (!isMain(opened) && opened.followUps.pending) throw new Error('Send or remove the queued messages before closing this window.');
     if (!isMain(opened)) opened.closed = true;
     // A connected window with no Pi can be forgotten at once, even if its owner never answers the start.
     if (!opened.closed || opened.pi) await this.stop(opened);
@@ -236,6 +333,7 @@ export class Windows {
   /** Sends pi-optchat's `/complete`. Until Pi has answered it, the window takes no other message, and says it is `completing`.
    * One closed while it waited fails for that, which says nothing new: it answers `closed` instead. */
   private async handingOff<T, C>(opened: Opened, send: () => Promise<T>, closed: C) {
+    if (opened.followUps.pending) throw new Error('Send or remove the queued messages before completing this window.');
     opened.state.completing = true; this.changed(opened);
     try { return await send(); } catch (error) { if (opened.closed) return closed; throw error; } finally { delete opened.state.completing; this.changed(opened); }
   }
@@ -247,8 +345,7 @@ export class Windows {
     let opened = this.windows.get(id);
     if (!opened) {
       if (!existsSync(cwd)) throw new Error(`No such directory: ${cwd}`);
-      opened = { state: { id, profile, role, cwd, status: 'stopped', seq: 0 }, records: [], dropped: 0, ui: new Map() };
-      this.windows.set(id, opened);
+      opened = this.remember({ id, profile, role, cwd, status: 'stopped', seq: 0 });
       this.changed(opened);
     }
     return opened;
@@ -349,7 +446,8 @@ export class Windows {
   private exited(opened: Opened, pi: PiRpc, error?: string) {
     if (opened.pi !== pi) return;
     const { state } = opened, why = state.status === 'starting' ? opened.fault ?? error : error;
-    opened.pi = undefined; opened.ui.clear();
+    opened.pi = undefined; opened.ui.clear(); opened.native = false;
+    opened.followUps.pause('Pi stopped.');
     state.status = 'stopped'; delete state.completed; delete state.stale;
     if (why) state.error = why;
     this.changed(opened);
@@ -359,9 +457,15 @@ export class Windows {
     // A run begins at the first agent_start since Pi settled: until agent_settled it may still retry, or go on with queued messages.
     const begins = record.type === 'agent_start' && state.status !== 'running';
     switch (record.type) {
-      case 'agent_start': if (begins) { opened.records = []; opened.dropped = state.seq; } break;
+      case 'queue_update': opened.native = [record.steering, record.followUp].some(list => Array.isArray(list) && list.length > 0); break;
+      case 'agent_start': if (begins) { opened.failed = false; opened.records = []; opened.dropped = state.seq; } break;
       // A finished message or tool call carries all its streaming updates said, so those are no longer kept.
-      case 'message_end': opened.records = opened.records.filter(kept => kept.record.type !== 'message_update'); break;
+      case 'message_end': {
+        const message = record.message;
+        if (message && typeof message === 'object' && 'role' in message && message.role === 'assistant' && 'stopReason' in message)
+          opened.failed = message.stopReason === 'error' || message.stopReason === 'aborted';
+        opened.records = opened.records.filter(kept => kept.record.type !== 'message_update'); break;
+      }
       case 'tool_execution_end': opened.records = opened.records.filter(kept => kept.record.type !== 'tool_execution_update' || kept.record.toolCallId !== record.toolCallId); break;
       case 'extension_error': if (record.event === 'session_start') opened.fault = typeof record.error === 'string' ? record.error : 'pi-optchat could not start.'; break;
       case 'extension_ui_request': this.shown(opened, record); break;
@@ -369,7 +473,13 @@ export class Windows {
     const seq = ++state.seq;
     opened.records.push({ seq, record });
     this.options.push({ push: 'record', window: state.id, seq, record });
-    if (begins || record.type === 'agent_settled' && state.status === 'running') { state.status = begins ? 'running' : 'idle'; this.changed(opened); }
+    if (begins) { state.status = 'running'; this.changed(opened); }
+    if (record.type === 'agent_settled' && state.status === 'running') {
+      opened.settled++;
+      state.status = 'idle'; this.changed(opened);
+      if (record.aborted || opened.failed) opened.followUps.pause(record.aborted ? 'Stopped.' : 'The last run failed.', true);
+      else this.flush(opened);
+    }
   }
   /** Keeps what an extension shows until it replaces or clears it, and a dialog until it is answered. */
   private shown(opened: Opened, record: PiRecord) {

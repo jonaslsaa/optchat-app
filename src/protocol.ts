@@ -89,6 +89,11 @@ export const WindowState = Type.Object({
   status: Type.Enum(['stopped', 'starting', 'idle', 'running', 'closed']), seq: id,
   completed: Type.Optional(Type.Boolean()), completing: Type.Optional(Type.Boolean()), since: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
   outside: Type.Optional(Type.Union([Type.Object({ pid: Type.Integer(), host: Type.String(), cwd: Type.String() }), Type.Literal('unknown')])),
+  /** Editable follow-ups, not Pi's native steering queue. Only an editor needs the actual image bytes. */
+  queue: Type.Optional(Type.Object({
+    items: Type.Array(Type.Object({ id: Type.String(), text: Type.String(), images: id })),
+    editing: Type.Optional(Type.String()), sending: Type.Optional(Type.String()), paused: Type.Optional(Type.String()),
+  })),
   model: Type.Optional(ModelChoice), stale: Type.Optional(Type.String()), name: Type.Optional(Type.String({ maxLength: NAME })), agent: Type.Optional(Type.String()),
 });
 export type WindowState = Static<typeof WindowState>;
@@ -237,6 +242,9 @@ export type { ImportPreview, ImportStatus };
 export const PIECE = 8 << 20;
 
 const Image = Type.Object({ type: Type.Literal('image'), data: Type.String(), mimeType: Type.String() });
+export const FollowUp = Type.Object({ text: Type.String(), images: Type.Optional(Type.Array(Image)) });
+export type FollowUp = Static<typeof FollowUp>;
+const queued = Type.Object({ window: Type.String(), id: Type.String() });
 const target = Type.Object({ window: Type.String() });
 /** A run's messages that wait for the agent: those that steer it, and those for after it. */
 const Queue = Type.Object({ steering: Type.Array(Type.String()), followUp: Type.Array(Type.String()) });
@@ -347,15 +355,20 @@ export const methods = {
    * profile has no owner yet. Opening the main window also looks again at who holds the profile (`outside`). */
   open: method(Type.Object({ profile: Type.String(), role: Type.Optional(Type.Enum(['main', 'connected'])), cwd: Type.Optional(Type.String()) }), Type.Object({ window: WindowState })),
   /** Sends your message, starting the window's Pi first if it has none. In a run it is queued: `steer` (the default) reaches the
-   * agent after its current tool calls, `followUp` once it has stopped. `disposition` is Pi's: `started`, `queued`, or `handled`
+   * agent after its current tool calls, `followUp` once it has stopped. `disposition` is: `started`, `queued`, or `handled`
    * (a command took it and no run started). */
   prompt: method(Type.Object({ window: Type.String(), text: Type.String(), images: Type.Optional(Type.Array(Image)), whenBusy: Type.Optional(Type.Enum(['steer', 'followUp'])) }),
     Type.Object({ disposition: Type.Enum(['started', 'queued', 'handled']) })),
-  /** Takes back your messages the agent has not read yet, as Alt+Up does in the terminal, and the run goes on: what Pi's
-   * `clear_queue` emptied, which is all of them that were still waiting by then. */
-  dequeue: method(target, Queue),
-  /** Stops the run, as Esc does in the terminal: answers once the agent is idle, with the messages that were still queued
-   * (`dequeue`), which would otherwise start the next run. */
+  /** Open a follow-up in this client's composer. Delivery waits for finishEdit (omit message to cancel). */
+  editQueued: method(queued, FollowUp),
+  finishEdit: method(Type.Object({ ...queued.properties, message: Type.Optional(FollowUp) }), none),
+  queueAction: method(Type.Union([
+    Type.Object({ ...queued.properties, action: Type.Enum(['send', 'remove']) }),
+    Type.Object({ window: Type.String(), action: Type.Literal('resume') }),
+  ]), none),
+  /** Takes back all waiting messages. Pi returns text only; app-held follow-ups retain their images. */
+  dequeue: method(target, Type.Object({ ...Queue.properties, images: Type.Optional(Type.Array(Image)) })),
+  /** Stops the run, returning native pending messages and pausing editable follow-ups. */
   abort: method(target, Queue),
   /** Ends a connected window's conversation and hands it to the main chat (pi-optchat's `/complete`). Answers once the handoff
    * is written, which takes a turn of the window's agent; until then the window takes no prompt, and a Complete asked again (or

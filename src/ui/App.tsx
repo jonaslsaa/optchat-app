@@ -6,7 +6,8 @@ import { busy, handingOff, polled } from './agents.ts';
 import { AtWork, useAgents } from './Agents.tsx';
 import type { Cite, Place } from './cite.ts';
 import type { CiteAnchor } from './Cite.tsx';
-import { Composer, Queued } from './Composer.tsx';
+import { Composer } from './Composer.tsx';
+import { Queued } from './Queued.tsx';
 import { CutOff, Stale } from './CutOff.tsx';
 import type { MenuAction } from '../menu.ts';
 import { keysOf, label, NEW_WINDOW_SHORTCUT, useMenu, useOverlay, useShortcuts } from './keys.ts';
@@ -134,7 +135,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
   if (!window) return <p className="m-auto text-muted-foreground text-sm">Opening {profileName(state, profile)}…</p>;
   const more = !own && log && log.entries.length > 0 && log.entries[0].i > 0;
   const queued = [...live.queued.steering, ...live.queued.followUp];
-  const queue = queued.length > 0 && <Queued messages={queued} later={live.queued.followUp.length} editable />;
+  const queue = (queued.length > 0 || !!window.queue?.items.length) && <Queued messages={queued} later={live.queued.followUp.length} window={window} />;
   // Nothing has been said here, as far as is known: a window that may have a conversation waits for it rather than say so.
   const fresh = items.length === 0 && !queue && (own ? window.status === 'stopped' || session !== undefined : log !== undefined);
   // A file the chat names is looked for in the folder this window runs in (the panel and the memory view are the main chat's).
@@ -185,7 +186,7 @@ function Profile({ state, profile, onSettings, onUsage, onNewProfile, onImport, 
             // The line goes when the panel opens: the focus goes first to the panel's button, where closing the panel brings it back.
             <AtWork agents={agents} under={parent} onOpen={() => { panelButton.current?.focus(); setPanel({}); }} />
           )}
-          {importing && !own ? <ImportLine status={importing} onShow={onImport} /> : window.outside ? <Outside window={window} outside={window.outside} models={state.models[window.id]} /> : <Composer ref={composer} state={state} window={window} live={live} chat={items} onSend={toChat} />}
+          {importing && !own ? <ImportLine status={importing} onShow={onImport} /> : window.outside ? <Outside window={window} outside={window.outside} models={state.models[window.id]} /> : <Composer key={state.edits[window.id]?.id} ref={composer} state={state} window={window} live={live} chat={items} onSend={toChat} />}
           {fresh && !memory && <div className="flex-[1.6]" />}
         </KnownSkills>
       </main>

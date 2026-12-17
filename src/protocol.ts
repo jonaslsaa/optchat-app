@@ -158,7 +158,7 @@ const Machines = Type.Object({ machines: Type.Array(Machine) });
 export const MachineVersions = Type.Object({
   pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()), updatable: Type.Optional(Type.Boolean()),
   restart: Type.Optional(Type.Boolean()), busy: Type.Optional(Type.Boolean()), error: Type.Optional(Type.String()),
-  oldHelper: Type.Optional(Type.Boolean()),
+  oldHelper: Type.Optional(Type.Boolean()), helperLegacy: Type.Optional(Type.Boolean()), helperPending: Type.Optional(Type.Boolean()),
 });
 export type MachineVersions = Static<typeof MachineVersions>;
 const Versions = Type.Optional(Type.Record(Type.String(), MachineVersions));
@@ -511,7 +511,7 @@ export const methods = {
   /** Last observed sync state; reading it never wakes SSH. Delete removes just the offline copy until next use. */
   machineMemory: method(MachineProfile, MachineMemory),
   deleteMachineMemory: method(MachineProfile, MachineMemory),
-  upgradeMachine: method(Type.Object({ id: MachineId, what: Type.Enum(['pi', 'optchat', 'all', 'restart']) }), none),
+  upgradeMachine: method(Type.Object({ id: MachineId, what: Type.Enum(['pi', 'optchat', 'all', 'restart', 'helper']) }), none),
   checkMachine: method(Type.Object({ id: MachineId }), MachineCheck),
   installMachine: method(Type.Object({ id: MachineId, plan: Type.String({ minLength: 1 }) }), MachineCheck),
   signInMachine: method(Type.Object({ id: MachineId, provider: Type.Optional(Account) }), none),

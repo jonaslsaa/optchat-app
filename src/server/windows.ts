@@ -725,7 +725,10 @@ export class Windows {
     const { state } = opened, why = state.status === 'starting' ? opened.fault ?? error : error;
     const completed = state.completed === true;
     opened.pi = undefined; opened.ui.clear(); opened.native = false;
-    state.status = 'stopped'; delete state.offline; delete state.completionQueued; delete state.completed; delete state.stale;
+    state.status = 'stopped'; delete state.offline; delete state.completionQueued; delete state.stale;
+    // A completed remote tab can outlive the helper that hosted it. Keep its handoff marker
+    // until the next prompt starts a fresh Pi and its snapshot supplies the new role.
+    if (!state.machine || why) delete state.completed;
     if (why) state.error = why;
     opened.followUps.onExit(completed);
     this.changed(opened);

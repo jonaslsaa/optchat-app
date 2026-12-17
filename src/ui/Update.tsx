@@ -27,6 +27,22 @@ function Act({ line: { action, name }, disabled, does }: { line: Line; disabled:
   const label = action.kind === 'install' ? action.label : action.kind === 'restart' ? 'Restart' : 'Download';
   return <Button variant="outline" size="xs" disabled={disabled} aria-label={`${label} ${name}`} onClick={() => does(() => action.kind === 'install' ? app.install(action.what) : app.update())}>{label}</Button>;
 }
+/** A helper restart affects the whole machine, not just sessions on an outdated Pi. */
+export function RestartHelper({ id, name, disabled, pending }: { id: string; name: string; disabled?: boolean; pending?: boolean }) {
+  const [confirm, ask] = useState(false);
+  if (confirm) return <div className="w-full py-1 text-xs">
+    <p className="font-medium">Restart the helper on {name}?</p>
+    <p className="mt-1 text-muted-foreground">This interrupts running agents and unfinished windows on {name}. OptChat reconnects automatically.</p>
+    <div className="mt-2 flex justify-end gap-2">
+      <Button autoFocus variant="ghost-muted" size="xs" onClick={() => ask(false)}>Cancel</Button>
+      <Button size="xs" disabled={disabled} onClick={() => { ask(false); void app.upgradeMachine({ id, what: 'helper' }); }}>Restart now</Button>
+    </div>
+  </div>;
+  return <div className="ms-auto flex items-center gap-2">
+    {pending && <p className="flex-1 text-muted-foreground">Helper updates after agents and windows finish.</p>}
+    <Button variant={pending ? 'outline' : 'ghost-muted'} size="xs" disabled={disabled} aria-label={`Restart helper on ${name}`} onClick={() => ask(true)}>Restart helper…</Button>
+  </div>;
+}
 /** One remote machine, in the popover and in Settings. Interrupting running sessions always takes
  * separate confirmation, even if Update has just turned into Restart under the pointer. */
 export function MachineUpdates({ group, held = false, card = false }: { group: MachineUpdate; held?: boolean; card?: boolean }) {
@@ -45,7 +61,8 @@ export function MachineUpdates({ group, held = false, card = false }: { group: M
         </div>
         {!manual && !oldHelper && <Button variant="outline" size="xs" disabled={disabled} aria-label={`Update ${pkg} on ${name}`} onClick={() => void app.upgradeMachine({ id, what })}>Update</Button>}
       </div>)}
-      {oldHelper && <p className="text-muted-foreground">Running an older OptChat helper. Finish its agents and close its connected windows, then reconnect once it exits to update.</p>}
+      {oldHelper && <p className="text-muted-foreground">This helper predates remote updates. Finish remote work, close its windows and quit OptChat for about 12 minutes.</p>}
+      {group.helperPending && <RestartHelper key={id} id={id} name={name} pending disabled={disabled} />}
       {restart && !oldHelper && (confirm ? <div>
         <p className="font-medium">Restart Pi on {name}?</p>
         <p className="mt-1 text-muted-foreground">This interrupts agents and connected windows still on the old version. Those windows hand off to the main chat.</p>
@@ -55,7 +72,7 @@ export function MachineUpdates({ group, held = false, card = false }: { group: M
         </div>
       </div> : <div className="flex items-center gap-2">
         <p className="flex-1 text-muted-foreground">Some sessions still use the old version.</p>
-        <Button variant="outline" size="xs" disabled={disabled} aria-label={`Restart Pi on ${name}`} onClick={() => ask(true)}>Restart…</Button>
+        <Button variant="outline" size="xs" disabled={disabled} aria-label={`Restart Pi on ${name}`} onClick={() => ask(true)}>Restart Pi…</Button>
       </div>)}
       {error && <p role="alert" className="text-error-foreground">{error}</p>}
     </>}

@@ -46,7 +46,7 @@ export function remoteHost(remote: Remote, profile: string, machine: string, win
     async prepare(state) {
       const { cwd } = state;
       const openChannel = (link: Connection, wire: Wire) => {
-        link.open(wire, { ...base, action: 'attach', cwd, profile, pi: destination.machine.pi, prompt: PROMPT });
+        link.open(wire, { ...base, action: 'attach', cwd, profile, unused: state.unused, pi: destination.machine.pi, prompt: PROMPT });
         started = true; // Only now could there be a Pi to stop on this host.
       };
       // An explicit close of an unfinished conversation still needs Home for its interrupted handoff.

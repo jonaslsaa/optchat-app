@@ -9,7 +9,7 @@ import { address } from './machines.ts';
 import { ProfileBadge } from './Profiles.tsx';
 import { ConnectedProvider, ProviderLogin } from './ProviderLogin.tsx';
 import { app, byName, profileName, type State } from './store.ts';
-import { MachineUpdates } from './Update.tsx';
+import { MachineUpdates, RestartHelper } from './Update.tsx';
 import { machineUpdate } from './updates.ts';
 import { Button, CopyButton, ROW, Spinner } from './ui.tsx';
 
@@ -85,9 +85,12 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
       !pending && <div className="ps-9 pe-3 empty:hidden">
         {profiles.map(profile => <Memory key={profile} id={id} profile={profile} name={labelOf(state, profile)} visible={visible} choose={show} />)}
         {visible && !setup && (ready || profiles.length > 0) && <div className="mb-2"><ProviderLogin ready machine={machine} onOpen={onOpen} /></div>}
-        {offer && <Button variant="ghost-muted" size="xs" className="-ms-2 mb-2" onClick={() => {
-          show('allow'); if (!ready) void app.checkMachine(id);
-        }}><PlusIcon />{profiles.length ? 'Allow another profile…' : 'Allow a profile…'}</Button>}
+        <div className="mb-2 flex flex-wrap items-center gap-1 empty:hidden">
+          {offer && <Button variant="ghost-muted" size="xs" className="-ms-2" onClick={() => {
+            show('allow'); if (!ready) void app.checkMachine(id);
+          }}><PlusIcon />{profiles.length ? 'Allow another profile…' : 'Allow a profile…'}</Button>}
+          {!setup && state.versions?.[id] && connection !== 'offline' && !state.versions[id].helperLegacy && !update?.helperPending && !update?.oldHelper && <RestartHelper id={id} name={name} disabled={update?.busy} />}
+        </div>
       </div>}
     {update && !pending && !setup && !access && !consent && <MachineUpdates group={update} card />}
   </>;

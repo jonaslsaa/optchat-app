@@ -9,7 +9,7 @@ import { Duplex, duplexPair, PassThrough } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { setTimeout as wait } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
-import { CHUNK, Mux, VERSION, WINDOW } from '../src/server/remote/mux.ts';
+import { CHUNK, Mux, RELEASE, VERSION, WINDOW } from '../src/server/remote/mux.ts';
 import { WindowWire } from '../src/server/remote/window-wire.ts';
 import { trimLog } from '../src/server/remote/helper.ts';
 import { Transfer } from '../src/server/remote/transfer.ts';
@@ -81,6 +81,25 @@ test('first use uploads a private helper; reconnect reuses the artifact and the 
   assert.equal(statSync(root).mode & 0o777, 0o700);
   assert.deepEqual(ssh.status, online);
   assert.equal(statSync(installed).ino, first.ino);
+});
+
+test('an empty helper steps aside at hello, never downgrades or interrupts another Home', async t => {
+  const { machine, attempts } = account(t);
+  const current = machine();
+  await current.connect();
+  const before = current.status;
+  current.disconnect();
+  const next = machine({ release: () => attempts.length === 1 ? '99.0.0' : RELEASE });
+  assert.equal(await (await next.connect()).ping(), 'pong');
+  assert.equal(attempts.length, 3);
+  assert.notDeepEqual(next.status, before);
+  const older = machine({ release: () => '0.0.1' }, 'older');
+  await older.connect();
+  assert.deepEqual(older.status, next.status);
+  const spec = { force: true, keys: [], idle: [] };
+  await assert.rejects(older.replace(spec), /newer/);
+  await assert.rejects(next.replace(spec), /Another OptChat/);
+  assert.equal(await (await older.connect()).ping(), 'pong');
 });
 
 test('a protocol mismatch clears after an in-place upgrade without restarting the daemon', async t => {

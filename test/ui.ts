@@ -4049,6 +4049,32 @@ test('with motion on, what you open comes in, and with less motion it is there a
   }
 });
 
+test('a helper update waits for sessions; only a confirmed restart in Updates or Machines can interrupt them', async () => {
+  const page = await open('chat'), calls = await updatePage(page, 'chat', { helperPending: true, helperLegacy: 'builder' });
+  await page.getByRole('button', { name: 'Updates: 3 available' }).click();
+  const updates = page.getByRole('dialog', { name: 'Updates' });
+  await updates.getByText('Helper updates after agents and windows finish.').waitFor();
+  await updates.getByRole('button', { name: 'Restart helper on studio' }).click();
+  await updates.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(calls, []);
+  await updates.getByRole('button', { name: 'Update all' }).click();
+  await updates.getByRole('button', { name: 'Update all' }).waitFor({ state: 'detached' });
+  assert.deepEqual(calls, [{ id: 'lab', what: 'all' }]);
+  await updates.getByRole('button', { name: 'Restart helper on studio' }).click();
+  await updates.getByRole('button', { name: 'Restart now' }).click();
+  await updates.getByText('studio').waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('tab', { name: 'Machines' }).click();
+  assert.equal(await page.getByRole('button', { name: 'Restart helper on builder' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Restart helper on gpu' }).count(), 0);
+  await page.getByRole('button', { name: 'Restart helper on studio' }).click();
+  assert.deepEqual(calls.slice(1), [{ id: 'studio', what: 'helper' }]);
+  await page.getByRole('button', { name: 'Restart now' }).click();
+  await page.waitForFunction(() => !document.body.innerText.includes('Restart the helper on studio?'));
+  assert.deepEqual(calls.slice(2), [{ id: 'studio', what: 'helper' }]);
+});
+
 test('Update all updates an on-demand machine but never forces a restart; the machine card asks first', async () => {
   const page = await open('chat'), calls = await updatePage(page, 'chat');
   const button = (name: string) => page.getByRole('button', { name, exact: true });

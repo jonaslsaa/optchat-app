@@ -32,6 +32,11 @@ export class Workers {
   private readonly running = new Map<string, { protocol: number; ready: Promise<void> }>();
   constructor(root: string, changed: () => void) { this.root = root; this.changed = changed; }
   get active() { return this.running.size > 0; }
+  get keys() { return [...this.running.keys()]; }
+  async stopAll() {
+    await Promise.allSettled([...this.running.values()].map(worker => worker.ready));
+    await Promise.all([...this.owned.values()].map(worker => worker.stop()));
+  }
   directory(key: string) {
     if (!/^[0-9a-f]{16}$/.test(key)) throw new Error('Invalid worker key');
     return join(this.root, key);

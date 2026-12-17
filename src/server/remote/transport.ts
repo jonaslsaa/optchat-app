@@ -3,7 +3,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { helper, sshArgs, type Target } from './bootstrap.ts';
-import { Mux, VERSION, type Control, type Request, type Restart, type Targets, type WorkerSpec } from './mux.ts';
+import { older } from '../versions.ts';
+import { Mux, RELEASE, VERSION, type Replacement, type Control, type Request, type Restart, type Targets, type WorkerSpec } from './mux.ts';
 import type { Check, Checked, Probe } from './probe.ts';
 
 type State = { status: 'disconnected' | 'connecting' } | { status: 'online'; boot: string }
@@ -11,6 +12,9 @@ type State = { status: 'disconnected' | 'connecting' } | { status: 'online'; boo
 interface Options {
   launch?: (args: string[]) => ChildProcessWithoutNullStreams;
   changed?: (state: State) => void;
+  quiet?: () => void;
+  /** The local release for this bridge (tests can simulate the next app launch). */
+  release?: () => string;
   idleMs?: number;
   heartbeatMs?: number;
   timeoutMs?: number;
@@ -20,6 +24,7 @@ interface Options {
 // A slow earlier ssh must not take the wire back after its replacement has reached the daemon.
 let generation = 0;
 export const missingNode = /needs Node\.js|node: (?:command )?not found|(?:command not found|unknown command):\s*node\b/i;
+const legacy = 'This older OptChat helper cannot restart itself. Finish remote work, close its windows and quit OptChat for about 12 minutes.';
 const attention = /permission denied|host key verification failed|remote host identification has changed|too many authentication failures|home path is too long/i;
 
 /** One connection per machine. Losing a connection rejects its outstanding calls; only a caller knows which are safe to
@@ -29,6 +34,7 @@ export class Transport {
   private readonly home: string;
   private readonly options: Options;
   private current?: Connection;
+  private replacing?: Promise<Connection>;
   private retries = 0;
   private retry?: NodeJS.Timeout;
   private state: State = { status: 'disconnected' };
@@ -53,11 +59,40 @@ export class Transport {
     for (const online of this.listeners) online();
   }
 
-  connect() {
+  get outdated() { return this.current?.outdated ?? false; }
+  get legacyHelper() { return this.state.status === 'online' && !this.current?.replaceable; }
+  /** Queue new demand behind the decision. Never replay a call already sent. */
+  async replace(spec: Replacement) {
+    const link = await this.connect();
+    if (link.closed) throw new Error('SSH disconnected');
+    if (this.replacing || (!spec.force && (!link.outdated || link.held))) return [];
+    let pending: string[] = [];
+    const decision = link.replace(spec).then(result => {
+      if (result !== null) { pending = result; return link; }
+      if (link.closed) throw new Error('SSH disconnected');
+      this.replacing = undefined;
+      link.close();
+      return this.connect();
+    });
+    this.replacing = decision;
+    try { await decision; return pending; }
+    finally { if (this.replacing === decision) this.replacing = undefined; }
+  }
+
+  connect(): Promise<Connection> { return this.dial(false); }
+  private dial(redirected: boolean): Promise<Connection> {
+    if (this.replacing) return this.replacing;
     if (this.current) return this.current.ready.promise;
     clearTimeout(this.retry);
     const link = this.current = new Connection(this.options);
-    void link.start(this.target, this.home, boot => {
+    void link.start(this.target, this.home, (boot, reconnect) => {
+      if (reconnect) {
+        if (redirected) return link.close('Could not start the updated OptChat helper.', false);
+        this.current = undefined;
+        link.ready.resolve(this.dial(true));
+        link.close();
+        return;
+      }
       this.retries = 0;
       this.change({ status: 'online', boot });
     }, (reason, retry) => {
@@ -83,6 +118,7 @@ export class Transport {
 
   disconnect() {
     clearTimeout(this.retry);
+    this.replacing = undefined;
     this.retries = 0;
     if (this.current) this.current.close();
     else this.change({ status: 'disconnected' });
@@ -101,12 +137,17 @@ class Connection {
   private heartbeat?: NodeJS.Timeout;
   private idle?: NodeJS.Timeout;
   private busy = 0;
+  private readonly local: string;
+  private release?: string;
+  get replaceable() { return !!this.release; }
+  get outdated() { return !!this.release && older(this.release, this.local); }
+  get held() { return !!this.busy; }
   private next = 0;
   private readonly pending = new Map<number, PromiseWithResolvers<unknown>>();
 
-  constructor(options: Options) { this.options = options; }
+  constructor(options: Options) { this.options = options; this.local = options.release?.() ?? RELEASE; }
 
-  async start(target: Target, home: string, online: (boot: string) => void, done: NonNullable<Connection['done']>) {
+  async start(target: Target, home: string, online: (boot: string, reconnect?: boolean) => void, done: NonNullable<Connection['done']>) {
     this.done = done;
     this.pi = target.pi;
     const body = await helper();
@@ -132,6 +173,8 @@ class Connection {
       if (connected || frame.type !== 'welcome' || frame.v !== VERSION || frame.gen !== gen) return this.close('Incompatible remote helper', false);
       connected = true;
       clearTimeout(this.timeout);
+      this.release = frame.release;
+      if (frame.reconnect && this.outdated) return online(frame.boot, true);
       this.tick();
       this.sleep();
       this.ready.resolve(this);
@@ -139,7 +182,7 @@ class Connection {
     }, error => this.close(error.message, false), line => {
       if (line === marker + ' upload') ssh.stdin.write(body);
       if (line !== marker + ' ready') return false;
-      mux.send({ type: 'hello', v: VERSION, home, gen });
+      mux.send({ type: 'hello', v: VERSION, home, gen, release: this.local });
       return true;
     });
   }
@@ -147,7 +190,10 @@ class Connection {
   private tick() {
     this.heartbeat = setTimeout(() => {
       this.timeout = setTimeout(() => this.close('Remote heartbeat timed out'), this.options.timeoutMs ?? 15_000);
-      this.request({ op: 'ping' }).then(() => { clearTimeout(this.timeout); if (this.done) this.tick(); }, () => this.close('Remote heartbeat failed'));
+      this.request({ op: 'ping' }).then(() => {
+        clearTimeout(this.timeout);
+        if (this.done) { this.tick(); this.quiet(); }
+      }, () => this.close('Remote heartbeat failed'));
     }, this.options.heartbeatMs ?? 15_000);
   }
 
@@ -161,8 +207,12 @@ class Connection {
     return () => {
       if (!held) return;
       held = false;
-      if (!--this.busy) this.sleep();
+      if (!--this.busy) { this.sleep(); this.quiet(); }
     };
+  }
+  private quiet() {
+    // A finishing transfer can be the last hold. A heartbeat also catches other Homes draining.
+    if (this.done && this.outdated && !this.busy) this.options.quiet?.();
   }
   private sleep() {
     if (this.done) this.idle = setTimeout(() => this.close(), this.options.idleMs ?? 600_000);
@@ -189,8 +239,13 @@ class Connection {
     try { return await this.request(request).finally(this.hold()); }
     catch (error) {
       if (!(error instanceof Error) || error.message !== 'Unknown operation') throw error;
-      throw new Error('This machine is running an older OptChat helper. Finish its agents and remove its connected windows, then quit OptChat for about 12 minutes so the worker and helper can exit.');
+      throw new Error(legacy);
     }
+  }
+  replace(spec: Replacement) {
+    if (!this.release) throw new Error(legacy);
+    if (older(this.local, this.release)) throw new Error('This helper is newer. Update OptChat on this computer first.');
+    return this.request({ op: 'replace', ...spec }) as Promise<string[] | null>;
   }
   upgrade(targets: Targets, protocol: number) { return this.optional({ op: 'upgrade', pi: this.pi, targets, protocol }) as Promise<Checked>; }
   restart(spec: Restart) { return this.optional({ op: 'restart', pi: this.pi, ...spec }) as Promise<{ windows: boolean; workers: string[]; stopped: string[] }>; }

@@ -16,6 +16,7 @@ type Destination = { machine: Machine; identity: string; ssh: Transport; drained
 type Options = {
   home: string;
   owned(profile: string): Promise<void>;
+  unfinished?(machine: string): string[];
   warn(profile: string, message: string): void;
   changed?(): void;
   remember?(machine: Machine, versions: MachineVersions): void;
@@ -32,6 +33,7 @@ export class Remote {
   private readonly known = new Map<string, MachineVersions>();
   private machines: Machine[] = [];
   private readonly checking = new Set<string>();
+  private readonly restarting = new Map<string, number>();
   private readonly inventories = new Map<string, Promise<Result<'packages'>>>();
   private readonly catalogs = new Map<string, Catalog>();
   constructor(options: Options) { this.options = options; }
@@ -99,24 +101,28 @@ export class Remote {
   private async inspect(machine: Machine, link: Connection) {
     const { pi, optchat, updatable, maintenance } = await link.probe();
     if (link.closed || this.checking.has(machine.id) || !pi?.version) return;
-    const versions = { pi: pi?.version, optchat: optchat?.version, updatable };
+    const versions: MachineVersions = { pi: pi?.version, optchat: optchat?.version, updatable, ...(!maintenance && { oldHelper: true }) };
     this.record(machine, versions);
     if (maintenance && versions.pi && versions.optchat) await this.restart(machine, link);
   }
   /** Only already-open connections are reconsidered when a link becomes idle or a window closes. */
   private drained(id: string) {
     const d = this.destinations.get(id);
-    if (d?.ssh.status.status !== 'online' || !this.known.get(id)?.restart) return;
+    if (this.checking.has(id) || d?.ssh.status.status !== 'online' || !this.known.get(id)?.restart) return;
     void d.ssh.connect().then(link => this.restart(d.machine, link)).catch(() => {});
   }
   private async restart(machine: Machine, link: Connection, force = false) {
     const { id } = machine, d = this.destinations.get(id);
     if (!d || !sameRuntime(machine, d.machine)) return;
+    const seq = (this.restarting.get(id) ?? 0) + 1;
+    this.restarting.set(id, seq);
     const workspaces = d.machine.profiles.map(profile => ({ key: workspaceKey(d.identity, profile), link: this.catalogs.get(profile)?.link(id) }));
     const idle = workspaces.filter(w => w.link?.idle).map(w => w.key);
     const { workers, windows, stopped } = await link.restart({ protocol: REMOTE_PROTOCOL, keys: workspaces.map(w => w.key), idle, force });
     if (link.closed) return;
-    this.record(machine, { ...this.known.get(id), restart: windows || !!workers.length });
+    if (this.restarting.get(id) === seq) {
+      this.record(machine, { ...this.known.get(id), restart: windows || !!workers.length });
+    }
     for (const workspace of workspaces) {
       if (stopped.includes(workspace.key)) workspace.link?.request();
       if (!workers.includes(workspace.key)) continue;
@@ -140,13 +146,17 @@ export class Remote {
           if (!wanted.pi && !wanted.optchat) throw new Error('No automatic update available. Check this machine.');
           const { pi, optchat, updatable } = await link.upgrade(wanted, REMOTE_PROTOCOL);
           this.record(machine, { pi, optchat, updatable, busy: true });
+        } else {
+          // Wake Home for any unfinished connected windows before stopping their Pis, so their handoffs are delivered.
+          const profiles = this.options.unfinished?.(id) ?? [];
+          await Promise.all(profiles.map(profile => this.ready(profile, id)));
         }
         await this.restart(machine, link, what === 'restart');
         this.record(machine, { ...this.known.get(id), busy: false });
       } catch (error) {
         // Pi may have updated successfully before the plugin failed. Refresh the snapshot, never retry an install.
         const disk = await link?.probe().catch(() => undefined);
-        const current = disk?.pi?.version && { pi: disk.pi.version, optchat: disk.optchat?.version, updatable: disk.updatable };
+        const current = disk?.pi?.version && { pi: disk.pi.version, optchat: disk.optchat?.version, updatable: disk.updatable, oldHelper: !disk.maintenance || undefined };
         this.record(machine, { ...this.known.get(id), ...current, busy: false, error: reason(error) });
       }
     });
@@ -217,9 +227,12 @@ export class Remote {
         const link = await ssh.connect();
         if (updatable === undefined) {
           const disk = await link.probe().catch(() => undefined);
-          if (disk) this.record(machine, { pi: disk.pi?.version, optchat: disk.optchat?.version, updatable: disk.updatable });
+          if (disk) this.record(machine, { pi: disk.pi?.version, optchat: disk.optchat?.version, updatable: disk.updatable, ...(!disk.maintenance && { oldHelper: true }) });
         } else this.record(machine, { pi, optchat, updatable });
-        if (updatable !== undefined && result.status === 'ready') await this.restart(machine, link);
+        if (updatable !== undefined && result.status === 'ready') {
+          try { await this.restart(machine, link); }
+          catch (error) { this.record(machine, { ...this.known.get(machine.id), error: reason(error) }); }
+        }
       }
       if (active && result.status === 'ready') {
         for (const catalog of this.catalogs.values()) catalog.checked(ssh);

@@ -25,6 +25,7 @@ import { appHome, isDirectory, readSettings, readThemes, writeSettings } from '.
 import { Setup, type Launch, type SetupOptions } from './setup.ts';
 import { usage } from './usage.ts';
 import { MINIMUM_REMOTE, older } from './versions.ts';
+import { disposable } from '../window.ts';
 import { Windows, type WindowsOptions } from './windows.ts';
 
 export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'grace'>> {
@@ -105,6 +106,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   const setup = new Setup({ app, cwd, pi, npm, opener, push: setup => push({ push: 'setup', setup }), installed: () => void everywhere(), latest, built });
   const remote = new Remote({
     home, owned: profile => windows.owned(profile),
+    unfinished: id => [...new Set(windows.list().windows.filter(w => w.machine === id && !disposable(w)).map(w => w.profile))],
     remember: (machine, versions) => machines.remember(machine, versions),
     changed: () => push({ push: 'connections', connections: remote.connections(), versions: remote.versions() }),
     warn(profile, error) {

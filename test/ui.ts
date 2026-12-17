@@ -4069,6 +4069,15 @@ test('Update all updates an on-demand machine but never forces a restart; the ma
   assert.deepEqual(calls[1], { id: 'builder', what: 'restart' });
 });
 
+test('a failing remote machine in Update all does not block the app update', async () => {
+  const page = await open('chat'), calls = await updatePage(page, 'chat', { fail: 'lab', appUpdate: { state: 'ready', version: '1.6.4' } });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Updates: 4 available').click();
+  await button('Update all').click();
+  await page.getByRole('alert').filter({ hasText: 'SSH disconnected' }).waitFor();
+  assert.deepEqual(calls, [{ id: 'lab', what: 'all' }, { app: true }]);
+});
+
 test('the update button is always at the sidebar\'s foot, opens what is out of OptChat, Pi and pi-optchat, and does only what you click', async () => {
   // A server no updater spoke to, as one a browser is opened on: the button is there for Pi and pi-optchat, the app's own
   // update is not, and nothing asks the app's updater.

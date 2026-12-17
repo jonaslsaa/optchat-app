@@ -125,8 +125,10 @@ async function inherited(dir: string) {
   try { versions = JSON.parse(readFileSync(join(dir, 'worker.json'), 'utf8')); } catch { return; }
   return { versions, stop: async () => {
     const { pid } = versions;
-    const args = Number.isSafeInteger(pid) && pid > 1 && process.platform === 'linux'
-      ? readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0') : [];
+    let args: string[] = [];
+    if (Number.isSafeInteger(pid) && pid > 1 && process.platform === 'linux') {
+      try { args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0'); } catch {}
+    }
     const flag = args.indexOf('--optchat-worker');
     if (flag < 0 || args[flag + 1] !== dir) throw new Error('Cannot verify this worker. Finish its work and let the previous helper exit.');
     process.kill(pid, 'SIGTERM');

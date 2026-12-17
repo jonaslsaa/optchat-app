@@ -363,13 +363,14 @@ export class App {
     const result = await this.ask('upgradeMachine', params);
     return !!result && !this.state.versions?.[params.id]?.error;
   }
-  /** Update all: start the requested machines alongside the local installs. Only then, if all succeeded,
-   * ask for the app's own update, which can restart the app. Never force a remote restart here. */
+  /** Update all: start the requested machines alongside the local installs. Only then, if local installs succeeded,
+   * ask for the app's own update, which can restart the app. Remote failures stay on their own rows and never block
+   * the app's update. Never force a remote restart here. */
   async updateAll() {
     const { installs, lines, remote } = updates(this.state);
-    const jobs = remote.flatMap(({ upgrade }) => upgrade ? [this.upgradeMachine(upgrade)] : []);
-    if (installs) jobs.push(this.install('all', true).then(result => !!result?.done));
-    if ((await Promise.all(jobs)).every(Boolean) && lines.some(line => line.action && line.action.kind !== 'install')) await this.update();
+    const local = installs ? this.install('all', true).then(result => !!result?.done) : Promise.resolve(true);
+    const [ok] = await Promise.all([local, ...remote.flatMap(({ upgrade }) => upgrade ? [this.upgradeMachine(upgrade)] : [])]);
+    if (ok && lines.some(line => line.action && line.action.kind !== 'install')) await this.update();
   }
   /** Changes the settings it names; every page gets them all as the server kept them. */
   saveSettings(change: Params<'setSettings'>) { return this.ask('setSettings', change); }

@@ -30,7 +30,7 @@ function Act({ line: { action, name }, disabled, does }: { line: Line; disabled:
 /** One remote machine, in the popover and in Settings. Interrupting running sessions always takes
  * separate confirmation, even if Update has just turned into Restart under the pointer. */
 export function MachineUpdates({ group, held = false, card = false }: { group: MachineUpdate; held?: boolean; card?: boolean }) {
-  const { id, name, items, offline, busy, error, restart } = group;
+  const { id, name, items, offline, oldHelper, busy, error, restart } = group;
   const [confirm, ask] = useState(false);
   const disabled = held || offline;
   return <section aria-label={`Updates on ${name}`} className={cn('space-y-1.5 border-t py-2 text-xs wrap-anywhere', card ? 'rounded-b-lg bg-muted/30 ps-9 pe-3' : 'px-3')}>
@@ -43,9 +43,10 @@ export function MachineUpdates({ group, held = false, card = false }: { group: M
           <p className="flex flex-wrap items-baseline gap-x-2"><span className={cn('font-medium', !card && 'text-sm')}>{pkg}</span><span className="text-muted-foreground tabular-nums">{says}</span></p>
           {manual && <p className="text-muted-foreground">Pinned or local. Update it manually.</p>}
         </div>
-        {!manual && <Button variant="outline" size="xs" disabled={disabled} aria-label={`Update ${pkg} on ${name}`} onClick={() => void app.upgradeMachine({ id, what })}>Update</Button>}
+        {!manual && !oldHelper && <Button variant="outline" size="xs" disabled={disabled} aria-label={`Update ${pkg} on ${name}`} onClick={() => void app.upgradeMachine({ id, what })}>Update</Button>}
       </div>)}
-      {restart && (confirm ? <div>
+      {oldHelper && <p className="text-muted-foreground">Running an older OptChat helper. Finish its agents and close its connected windows, then reconnect once it exits to update.</p>}
+      {restart && !oldHelper && (confirm ? <div>
         <p className="font-medium">Restart Pi on {name}?</p>
         <p className="mt-1 text-muted-foreground">This interrupts agents and connected windows still on the old version. Those windows hand off to the main chat.</p>
         <div className="mt-2 flex justify-end gap-2">

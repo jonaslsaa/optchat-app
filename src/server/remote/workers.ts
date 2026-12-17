@@ -1,12 +1,17 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import type { WorkerSpec } from './mux.ts';
+import { older } from '../versions.ts';
+import type { Targets, WorkerSpec } from './mux.ts';
 import { invalidateProbeCache, packages, workerSocket } from './probe.ts';
+
+export function stale(loaded: Targets, disk: Targets) {
+  return (['pi', 'optchat'] as const).some(what => loaded[what] && disk[what] && older(loaded[what], disk[what]));
+}
 
 async function listening(path: string) {
   const socket = connect(path);
@@ -22,6 +27,8 @@ async function listening(path: string) {
 export class Workers {
   private readonly root: string;
   private readonly changed: () => void;
+  private readonly stopping = new Map<string, Promise<void>>();
+  private readonly owned = new Map<string, { versions: Targets; stop: () => Promise<void> }>();
   private readonly running = new Map<string, { protocol: number; ready: Promise<void> }>();
   constructor(root: string, changed: () => void) { this.root = root; this.changed = changed; }
   get active() { return this.running.size > 0; }
@@ -30,7 +37,22 @@ export class Workers {
     return join(this.root, key);
   }
   connect(key: string) { return connect(join(this.directory(key), 'remote.sock')); }
+  /** Only stop an idle, confirmed link (or a manual restart). Ensure waits for the old Pi
+   * to release its socket: a reconnect during shutdown must not rediscover the dying worker. */
+  async restart(key: string, disk: Targets, allowed: boolean) {
+    const dir = this.directory(key);
+    await this.running.get(key)?.ready;
+    const stop = this.owned.get(key) ?? await inherited(dir);
+    if (!stop || !stale(stop.versions, disk)) return;
+    if (!allowed) return 'pending';
+    if (!this.stopping.has(key)) {
+      this.stopping.set(key, stop.stop().finally(() => this.stopping.delete(key)));
+    }
+    await this.stopping.get(key);
+    return 'stopped';
+  }
   async ensure(spec: WorkerSpec) {
+    if (this.stopping.has(spec.key)) await this.stopping.get(spec.key);
     const { key, protocol } = spec, current = this.running.get(key);
     if (current) {
       if (protocol !== current.protocol) throw new Error(`Worker protocol ${current.protocol} does not match Home (${protocol}).`);
@@ -38,7 +60,7 @@ export class Workers {
     }
     const forget = () => {
       if (this.running.get(key)?.ready !== ready) return;
-      this.running.delete(key); this.changed();
+      this.owned.delete(key); this.running.delete(key); this.changed();
     };
     const ready = this.start(spec, forget).catch(error => { forget(); throw error; });
     this.running.set(key, { protocol, ready });
@@ -71,7 +93,17 @@ export class Workers {
     try {
       for (let attempt = 0; attempt < 600; attempt++) {
         if (failure) throw new Error(failure);
-        if (await listening(socket)) return;
+        if (await listening(socket)) {
+          const versions = { pid: child.pid, pi: pi.version, optchat: optchat.version };
+          writeFileSync(join(dir, 'worker.json'), JSON.stringify(versions), { mode: 0o600 });
+          this.owned.set(key, { versions, stop: async () => {
+            const exited = once(child, 'close');
+            child.stdin.end();
+            const timeout = setTimeout(() => child.kill('SIGKILL'), 10_000);
+            try { await exited; } finally { clearTimeout(timeout); }
+          } });
+          return;
+        }
         await wait(50);
       }
       throw new Error(`Timed out starting the worker in ${directory}. ${stderr}`);
@@ -82,4 +114,26 @@ export class Workers {
       throw error;
     }
   }
+}
+
+/** A worker can outlive its daemon. A pid file on its own is never permission to signal a
+ * process: verify the live command and workspace. Pre-maintenance workers drain naturally. */
+async function inherited(dir: string) {
+  const socket = join(dir, 'remote.sock');
+  if (!await listening(socket)) return;
+  let versions: Targets & { pid: number };
+  try { versions = JSON.parse(readFileSync(join(dir, 'worker.json'), 'utf8')); } catch { return; }
+  return { versions, stop: async () => {
+    const { pid } = versions;
+    const args = Number.isSafeInteger(pid) && pid > 1 && process.platform === 'linux'
+      ? readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0') : [];
+    const flag = args.indexOf('--optchat-worker');
+    if (flag < 0 || args[flag + 1] !== dir) throw new Error('Cannot verify this worker. Finish its work and let the previous helper exit.');
+    process.kill(pid, 'SIGTERM');
+    for (let i = 0; i < 200; i++) {
+      if (!await listening(socket)) return;
+      await wait(50);
+    }
+    throw new Error('The previous Pi worker is still running.');
+  } };
 }

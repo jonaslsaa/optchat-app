@@ -68,7 +68,7 @@ test('bare machine: consent covers only this destination, private Node and Pi su
   assert.match(manual.command ?? '', /--no-session --no-extensions/);
   execFileSync('/bin/sh', ['-c', manual.signIns['github-copilot']], { cwd: home, env });
   assert.equal(readFileSync(join(home, 'signed-in'), 'utf8'), 'auth login github-copilot --no-browser\n');
-  assert.deepEqual(await check(offer.plan), { status: 'ready', message: 'Connected. Pi is ready.', node: process.versions.node, pi: '1.10.0', optchat: '0.14.1' });
+  assert.deepEqual(await check(offer.plan), { status: 'ready', message: 'Connected. Pi is ready.', updatable: true, node: process.versions.node, pi: '1.10.0', optchat: '0.14.1' });
   assert.equal(readFileSync(join(home, 'actions'), 'utf8'), 'npm\ninstall npm:pi-optchat\n');
 });
 

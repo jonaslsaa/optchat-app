@@ -3,17 +3,19 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join, resolve } from 'node:path';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { Machine, type Params } from '../../protocol.ts';
+import { Machine, MachineVersions, type Params } from '../../protocol.ts';
 import { profileDirectory } from '../profiles.ts';
 
 export const sameEndpoint = (a: Machine, b: Params<'updateMachine'>) => a.host === b.host && a.user === b.user && a.port === b.port;
+
+export const sameRuntime = (a: Machine, b: Machine) => sameEndpoint(a, b) && a.pi === b.pi && a.node === b.node;
 
 /** Even a 64-character profile name has to leave room for windows.sock on macOS. */
 export const workspaceKey = (homeId: string, profile: string) => createHash('sha256').update(`${homeId}:${profile}`).digest('hex').slice(0, 16);
 
 /** One app folder can serve several OPTCHAT_HOMEs. A profile named work in one has not consented in another. */
 const Homes = Type.Record(Type.String(), Type.Object({
-  homeId: Type.String({ pattern: '^[0-9a-f]{16}$' }), machines: Type.Array(Machine),
+  homeId: Type.String({ pattern: '^[0-9a-f]{16}$' }), machines: Type.Array(Machine), versions: Type.Optional(Type.Record(Type.String(), MachineVersions)),
 }));
 const newHome = () => ({ homeId: randomBytes(8).toString('hex'), machines: [] });
 
@@ -55,10 +57,27 @@ export class Machines {
   }
   list() { return { machines: this.read()[this.home]?.machines ?? [] }; }
 
+  get versions() { return this.read()[this.home]?.versions ?? {}; }
+  /** A probe can finish after a change of account. Never assign its results to a different Pi. */
+  remember(machine: Machine, { pi, optchat, updatable, restart }: MachineVersions) {
+    const homes = this.read(), home = homes[this.home];
+    if (!home?.machines.some(m => m.id === machine.id && sameRuntime(machine, m))) return;
+    const versions = home.versions ??= {};
+    const old = versions[machine.id];
+    if (old && old.pi === pi && old.optchat === optchat && old.updatable === updatable && !!old.restart === !!restart) return;
+    versions[machine.id] = { pi, optchat, updatable, restart };
+    this.save(homes);
+  }
+
   private edit(change: (machines: Machine[]) => void) {
     const homes = this.read();
     const { machines } = homes[this.home] ??= newHome();
+    const before = [...machines];
     change(machines);
+    const versions = homes[this.home].versions;
+    if (versions) for (const old of before) {
+      if (!machines.some(m => m.id === old.id && sameRuntime(old, m))) delete versions[old.id];
+    }
     this.check?.(machines);
     this.save(homes);
     this.changed(machines);

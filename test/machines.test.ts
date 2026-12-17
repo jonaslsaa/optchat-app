@@ -29,6 +29,20 @@ test('home identity survives removing the last machine but never crosses app or 
   assert.equal(workspaceKey(open().homeId, long), key);
 });
 
+test('last-known versions survive restart and rename, but never a change of Pi or account', () => {
+  const home = temporaryHome(), app = join(home, 'app');
+  createProfile(home, 'work');
+  const open = () => new Machines(app, home, () => {});
+  const versions = { pi: '1.7.0', optchat: '0.15.2', updatable: false };
+  open().add(lab);
+  open().remember(lab, versions);
+  open().update({ ...lab, name: 'Renamed' });
+  assert.deepEqual(open().versions[lab.id], versions);
+  open().update({ ...lab, pi: '/other/pi' });
+  open().remember(lab, versions); // Late probe for the old Pi.
+  assert.deepEqual(open().versions, {});
+});
+
 test('writes replace machines.json atomically; a damaged file never silently loses its workspace', () => {
   const home = temporaryHome(), app = join(home, 'app'), file = join(app, 'machines.json'), old = join(app, 'old');
   createProfile(home, 'work');

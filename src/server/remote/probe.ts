@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
-import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { hostname, homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import { MINIMUM_REMOTE, older } from '../versions.ts';
+import type { Targets } from './mux.ts';
 
 const run = promisify(execFile);
 async function ask(command: string, args: string[]) {
@@ -108,12 +109,12 @@ async function systemd() {
 
 export async function probe(piPath?: string) {
   const [installed, linux] = await Promise.all([packages(piPath, true), systemd()]);
-  return { home: homedir(), hostname: hostname(), node: { path: process.execPath, version: process.versions.node }, ...installed, systemd: linux };
+  return { maintenance: true, home: homedir(), hostname: hostname(), node: { path: process.execPath, version: process.versions.node }, ...installed, systemd: linux };
 }
 export type Probe = Awaited<ReturnType<typeof probe>>;
 
 export type Check = { protocol: number; cwd?: string; pi?: string; install?: 'all' | 'plugin' | 'update' };
-export type Checked = { node: string; pi?: string; optchat?: string; need?: Check['install']; login?: boolean };
+export type Checked = { node: string; pi?: string; optchat?: string; updatable?: boolean; need?: Check['install']; login?: boolean };
 
 async function install(command: string, args: string[]) {
   const job = run(command, args, { timeout: 180_000 });
@@ -123,7 +124,46 @@ async function install(command: string, args: string[]) {
     const { killed, code } = error as { killed?: boolean; code?: string };
     if (code === 'ENOENT') throw new Error(`${command} was not found. Install it alongside Node.js and check again.`);
     throw new Error(`${command} ${args[0]} ${killed ? 'timed out' : 'failed'}. Check the connection to npm and permissions on this account, then try again.`);
+  } finally { invalidateProbeCache(); }
+}
+
+const prefix = () => join(homedir(), '.optchat-remote/pi');
+const installPi = () => install('npm', ['install', '--prefix', prefix(), '--ignore-scripts', '--no-audit', '--no-fund', '@earendil-works/pi-coding-agent@latest']);
+function managed(path: string) {
+  try { return realpathSync(path) === realpathSync(join(prefix(), 'node_modules/.bin/pi')); }
+  catch { return false; }
+}
+
+async function compatible(optchat: { path: string; version: string }, protocol: number) {
+  if (older(optchat.version, MINIMUM_REMOTE)) throw new Error(`Remote work requires pi-optchat ${MINIMUM_REMOTE} or newer.`);
+  await workerSocket(optchat, homedir(), protocol);
+}
+
+/** Targets are minimum versions, never package specs. Re-read after each step: Pi can move, and an update can
+ * return success without changing anything. Never turn an update into an install or replace a pinned package. */
+export async function upgrade({ pi: command, protocol, targets }: { pi?: string; protocol: number; targets: Targets }): Promise<Checked> {
+  async function inspect() {
+    const { pi, optchat, updatable } = await packages(command, true);
+    if (pi && 'error' in pi) throw new Error(pi.error);
+    if (!pi?.version || !optchat) throw new Error('Install Pi and pi-optchat on this machine first.');
+    if (targets.optchat && older(optchat.version, targets.optchat) && !updatable) throw new Error(`Update your pinned or local pi-optchat ${optchat.version} on the machine.`);
+    return { pi: { ...pi, version: pi.version }, optchat, updatable };
   }
+  invalidateProbeCache();
+  let current = await inspect();
+  if (targets.pi && older(current.pi.version, targets.pi)) {
+    if (managed(current.pi.path)) await installPi();
+    else await install(current.pi.path, ['update', 'self']);
+    current = await inspect();
+    if (older(current.pi.version, targets.pi)) throw new Error(`Pi is at ${current.pi.version}, not ${targets.pi}.`);
+  }
+  if (targets.optchat && older(current.optchat.version, targets.optchat)) {
+    await install(current.pi.path, ['update', 'npm:pi-optchat']);
+    current = await inspect();
+    if (older(current.optchat.version, targets.optchat)) throw new Error(`pi-optchat is at ${current.optchat.version}, not ${targets.optchat}.`);
+  }
+  await compatible(current.optchat, protocol);
+  return { node: process.versions.node, pi: current.pi.version, optchat: current.optchat.version, updatable: current.updatable };
 }
 
 /** Run in the daemon: check the same package, protocol and account as a worker. Pi alone reads its credentials.
@@ -131,7 +171,7 @@ async function install(command: string, args: string[]) {
 export async function check(spec: Check): Promise<Checked> {
   invalidateProbeCache();
   const { pi, optchat, updatable } = await packages(spec.pi, true);
-  const versions = { node: process.versions.node, pi: pi?.version, optchat: optchat?.version };
+  const versions = { node: process.versions.node, pi: pi?.version, optchat: optchat?.version, updatable };
   if (spec.cwd) {
     const path = resolve(homedir(), spec.cwd === '~' ? '' : spec.cwd.replace(/^~\//, ''));
     if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`The folder ${path} does not exist. Choose another folder.`);
@@ -140,7 +180,7 @@ export async function check(spec: Check): Promise<Checked> {
   if (!pi) {
     if (spec.pi) throw new Error(`Pi not found at ${spec.pi}. Check the Pi path or leave it blank to install Pi.`);
     if (spec.install !== 'all') return { ...versions, need: 'all' };
-    await install('npm', ['install', '--prefix', join(homedir(), '.optchat-remote/pi'), '--ignore-scripts', '--no-audit', '--no-fund', '@earendil-works/pi-coding-agent@latest']);
+    await installPi();
     return check({ ...spec, install: 'plugin' });
   }
   if (!optchat) {
@@ -149,8 +189,7 @@ export async function check(spec: Check): Promise<Checked> {
     return check({ ...spec, install: undefined });
   }
   try {
-    if (older(optchat.version, MINIMUM_REMOTE)) throw new Error(`Remote work requires pi-optchat ${MINIMUM_REMOTE} or newer.`);
-    await workerSocket(optchat, homedir(), spec.protocol);
+    await compatible(optchat, spec.protocol);
   } catch (error) {
     if (!updatable) throw new Error(`Update your pinned or local pi-optchat ${optchat.version} on the machine. ${String(error)}`);
     if (spec.install !== 'update') return { ...versions, need: 'update' };

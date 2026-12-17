@@ -65,7 +65,9 @@ function accountFor(t: TestContext, home: string, idleMs = 300) {
   writeFileSync(pi, `#!${process.execPath}
     const fs = require('node:fs'), path = require('node:path');
     if (process.argv[2] === '--offline') return console.log('provider model context');
-    if (process.argv[2] === '--version') return console.log('1.6.0');
+    const version = path.join(process.env.HOME, 'version');
+    if (process.argv[2] === '--version') return console.log(fs.existsSync(version) ? fs.readFileSync(version, 'utf8') : '1.6.0');
+    if (process.argv[2] === 'update' && process.argv[3] === 'self') return fs.writeFileSync(version, '1.7.0');
     if (process.argv[2] === 'list') return console.log(path.dirname(${JSON.stringify(plugin)}));
     if (process.argv.includes('--optchat-worker-window') || process.argv.includes('--no-extensions')) {
       const session = process.argv[process.argv.indexOf('--session') + 1];
@@ -107,7 +109,7 @@ function accountFor(t: TestContext, home: string, idleMs = 300) {
     require('node:assert/strict').deepEqual(process.argv.slice(2,6), ['--mode','rpc','--no-session','--optchat-worker']);
     const dir = process.argv[6];
     setInterval(() => { if (!fs.existsSync(dir)) process.exit(); }, 250);
-    process.stdin.on('end', () => process.exit()).resume();
+    process.stdin.on('end', () => { fs.rmSync(path.join(dir, 'remote.sock'), { force: true }); process.exit(); }).resume();
     require('node:net').createServer(socket => {
       require('node:readline').createInterface({input: socket}).on('line', line => {
         if (fs.existsSync(path.join(process.env.HOME, 'refuse'))) return socket.destroy();
@@ -427,6 +429,44 @@ function startWindows(home: string, remote: Remote, lab: ReturnType<typeof accou
   windows.restoreRemote();
   return windows;
 }
+
+test('an update replaces only idle workers; a busy worker catches up as soon as Home reports idle', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work'), personal = await owner(t, home, 'personal', undefined, 'idle');
+  const { remote, lab, bridges } = accountFor(t, home, 15_000);
+  remote.configure('home', [lab]);
+  await until(() => !!work.machines.length && !!personal.machines.length);
+  work.send('lab'); personal.send('lab');
+  await until(() => !!work.replies.length && !!personal.replies.length && !!remote.versions()?.lab?.pi);
+  assert.equal(remote.versions()?.lab.pi, '1.6.0');
+  await remote.upgrade(lab, 'pi', { pi: '1.7.0' });
+  assert.partialDeepStrictEqual(remote.versions()?.lab, { pi: '1.7.0', restart: true });
+  await until(() => personal.replies.length === 2);
+  assert.notEqual(personal.replies[1].pid, personal.replies[0].pid);
+  assert.equal(work.replies.length, 1);
+  work.send('lab', 'idle');
+  await until(() => work.replies.length === 2 && !remote.versions()?.lab.restart);
+  assert.notEqual(work.replies[1].pid, work.replies[0].pid);
+  assert.equal(bridges.length, 1);
+});
+
+test('an idle unfinished remote window waits for explicit restart, even when its worker was replaced', async t => {
+  const home = temporaryHome();
+  await owner(t, home, 'work', undefined, 'idle');
+  const { remote, lab } = accountFor(t, home, 15_000);
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: state } = await windows.open({ profile: 'work', role: 'connected', machine: lab.id });
+  const window = state.id;
+  await windows.prompt({ window, text: 'first' });
+  const messages = async () => (await windows.command({ window, command: { type: 'get_messages' } })).data;
+  const before = await messages();
+  await remote.upgrade(lab, 'pi', { pi: '1.7.0' });
+  assert.equal(remote.versions()?.lab.restart, true);
+  assert.deepEqual(await messages(), before);
+  await remote.upgrade(lab, 'restart', {});
+  assert.equal(remote.versions()?.lab.restart, false);
+  assert.equal(state.status, 'stopped');
+});
 
 test('an open remote window waits for a fresh Home seed on profile edits, not ordinary memory appends', async t => {
   const home = temporaryHome(), work = await owner(t, home, 'work', 'seed');

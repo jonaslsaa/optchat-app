@@ -1,11 +1,11 @@
-import { DownloadIcon, RefreshCwIcon, RotateCwIcon } from 'lucide-react';
+import { DownloadIcon, RefreshCwIcon, RotateCwIcon, ServerIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Diagnostics } from './Diagnostics.tsx';
 import { setupDiagnostic } from './diagnostics.ts';
 import { useOverlay } from './keys.ts';
 import { app, type State } from './store.ts';
 import { Button, cn, Spinner } from './ui.tsx';
-import { summary, updates, type Line } from './updates.ts';
+import { summary, updates, type Line, type MachineUpdate } from './updates.ts';
 
 // The ring a download fills, around the button: a circle whose line is as long as the part that is there.
 const RADIUS = 14, AROUND = 2 * Math.PI * RADIUS;
@@ -26,6 +26,39 @@ function Act({ line: { action, name }, disabled, does }: { line: Line; disabled:
   if (!action) return null;
   const label = action.kind === 'install' ? action.label : action.kind === 'restart' ? 'Restart' : 'Download';
   return <Button variant="outline" size="xs" disabled={disabled} aria-label={`${label} ${name}`} onClick={() => does(() => action.kind === 'install' ? app.install(action.what) : app.update())}>{label}</Button>;
+}
+/** One remote machine, in the popover and in Settings. Interrupting running sessions always takes
+ * separate confirmation, even if Update has just turned into Restart under the pointer. */
+export function MachineUpdates({ group, held = false, card = false }: { group: MachineUpdate; held?: boolean; card?: boolean }) {
+  const { id, name, items, offline, busy, error, restart } = group;
+  const [confirm, ask] = useState(false);
+  const disabled = held || offline;
+  return <section aria-label={`Updates on ${name}`} className={cn('space-y-1.5 border-t py-2 text-xs wrap-anywhere', card ? 'rounded-b-lg bg-muted/30 ps-9 pe-3' : 'px-3')}>
+    {!card && <p className="flex items-center gap-1.5 font-medium text-muted-foreground">
+      <ServerIcon className="size-3.5 shrink-0" /><span className="truncate" title={name}>{name}</span>{offline && <span className="ms-auto">Offline</span>}
+    </p>}
+    {busy ? <p role="status" className="flex items-center gap-2 text-muted-foreground"><Spinner />Updating…</p> : <>
+      {items.map(({ what, name: pkg, says, manual }) => <div key={what} className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-baseline gap-x-2"><span className={cn('font-medium', !card && 'text-sm')}>{pkg}</span><span className="text-muted-foreground tabular-nums">{says}</span></p>
+          {manual && <p className="text-muted-foreground">Pinned or local. Update it manually.</p>}
+        </div>
+        {!manual && <Button variant="outline" size="xs" disabled={disabled} aria-label={`Update ${pkg} on ${name}`} onClick={() => void app.upgradeMachine({ id, what })}>Update</Button>}
+      </div>)}
+      {restart && (confirm ? <div>
+        <p className="font-medium">Restart Pi on {name}?</p>
+        <p className="mt-1 text-muted-foreground">This interrupts agents and connected windows still on the old version. Those windows hand off to the main chat.</p>
+        <div className="mt-2 flex justify-end gap-2">
+          <Button autoFocus variant="ghost-muted" size="xs" onClick={() => ask(false)}>Cancel</Button>
+          <Button size="xs" disabled={disabled} onClick={() => { ask(false); void app.upgradeMachine({ id, what: 'restart' }); }}>Restart now</Button>
+        </div>
+      </div> : <div className="flex items-center gap-2">
+        <p className="flex-1 text-muted-foreground">Some sessions still use the old version.</p>
+        <Button variant="outline" size="xs" disabled={disabled} aria-label={`Restart Pi on ${name}`} onClick={() => ask(true)}>Restart…</Button>
+      </div>)}
+      {error && <p role="alert" className="text-error-foreground">{error}</p>}
+    </>}
+  </section>;
 }
 /** The gap the popover keeps from the window's edges. */
 const EDGE = 8;
@@ -78,23 +111,26 @@ export function UpdateButton({ state, below = false, className, onOpen }: { stat
       </Button>
       {open && (
         <div ref={popover} role="dialog" aria-label="Updates" tabIndex={-1} style={{ left: shift }}
-          className={cn('enter enter-grow absolute z-50 w-[min(19rem,calc(100vw-1.5rem))] rounded-lg border bg-popover text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]',
+          className={cn('enter enter-grow absolute z-50 flex max-h-[calc(100dvh-5rem)] w-[min(19rem,calc(100vw-1.5rem))] flex-col rounded-lg border bg-popover text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]',
             below ? 'top-full mt-2 origin-top-left' : 'bottom-full mb-2 origin-bottom-left')}>
           <p className="px-3 pt-2.5 pb-1 font-medium text-sm">Updates</p>
-          <ul className="px-1.5">
-            {all.lines.map(line => (
-              <li key={line.name} className="flex items-start gap-2 rounded-md px-1.5 py-2">
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-baseline gap-2 text-sm"><span className="font-medium">{line.name}</span><span className="min-w-0 truncate text-muted-foreground text-xs tabular-nums">{line.says}</span></p>
-                  {line.percent !== undefined && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-foreground/60 transition-[width] duration-300" style={{ width: `${line.percent}%` }} /></span>}
-                  {line.note && <p className={cn('mt-0.5 line-clamp-3 break-words text-xs', line.failed ? 'text-error-foreground' : 'text-muted-foreground')}>{line.note}</p>}
-                  {line.job && state.setup && <Diagnostics snapshot={setupDiagnostic(state.setup, line.job)} onOpen={() => { setOpen(false); onOpen?.(); }} />}
-                </div>
-                {line.busy ? <Spinner className="mt-0.5 text-muted-foreground" /> : <Act line={line} disabled={held} does={does} />}
-              </li>
-            ))}
-            {!all.lines.length && <li className="px-1.5 py-2 text-muted-foreground text-xs">Not known yet.</li>}
-          </ul>
+          <div className="min-h-0 overflow-y-auto overscroll-contain">
+            <ul className="px-1.5">
+              {all.lines.map(line => (
+                <li key={line.name} className="flex items-start gap-2 rounded-md px-1.5 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-baseline gap-2 text-sm"><span className="font-medium">{line.name}</span><span className="min-w-0 truncate text-muted-foreground text-xs tabular-nums">{line.says}</span></p>
+                    {line.percent !== undefined && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-foreground/60 transition-[width] duration-300" style={{ width: `${line.percent}%` }} /></span>}
+                    {line.note && <p className={cn('mt-0.5 line-clamp-3 break-words text-xs', line.failed ? 'text-error-foreground' : 'text-muted-foreground')}>{line.note}</p>}
+                    {line.job && state.setup && <Diagnostics snapshot={setupDiagnostic(state.setup, line.job)} onOpen={() => { setOpen(false); onOpen?.(); }} />}
+                  </div>
+                  {line.busy ? <Spinner className="mt-0.5 text-muted-foreground" /> : <Act line={line} disabled={held} does={does} />}
+                </li>
+              ))}
+              {!all.lines.length && !all.remote.length && <li className="px-1.5 py-2 text-muted-foreground text-xs">Not known yet.</li>}
+            </ul>
+            {all.remote.map(group => <MachineUpdates key={group.id} group={group} held={held} />)}
+          </div>
           <div className="mt-1 flex items-center gap-2 border-t px-1.5 py-1.5">
             <Button variant="ghost-muted" size="xs" disabled={looking} onClick={check}>{checking ? <Spinner className="size-3" /> : <RefreshCwIcon />}Check for updates</Button>
             <span className="flex-1" />

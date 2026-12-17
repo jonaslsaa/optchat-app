@@ -1,4 +1,4 @@
-import type { PackageChange } from '../../protocol.ts';
+import type { PackageChange, Setup } from '../../protocol.ts';
 import type { Check } from './probe.ts';
 import type { Duplex, Readable, Writable } from 'node:stream';
 import type { FileChannel } from './files.ts';
@@ -6,11 +6,15 @@ import type { AgentChannel } from './agent.ts';
 import type { WindowChannel } from './window-wire.ts';
 
 export const VERSION = 14;
+export type Targets = NonNullable<Setup['targets']>;
+export type Restart = { protocol: number; keys: string[]; idle: string[]; force: boolean };
 export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
 export type ReplicaChannel = { kind: 'replica'; key: string } & ({ action: 'delete' } | { action: 'sync'; generation: string; used: boolean });
 export type WorkerChannel = { kind: 'worker'; key: string };
 export type HistoryChannel = { kind: 'history'; action: 'scan' | 'read' };
 export type Request = { op: 'history' } | { op: 'ping' | 'probe'; pi?: string } | { op: 'worker'; worker: WorkerSpec } | { op: 'check'; check: Check }
+  | { op: 'upgrade'; pi?: string; targets: Targets; protocol: number }
+  | ({ op: 'restart'; pi?: string } & Restart)
   | { op: 'packages'; pi?: string; change?: PackageChange };
 export type Control =
   | { type: 'hello'; v: number; home: string; gen: number; win?: number }

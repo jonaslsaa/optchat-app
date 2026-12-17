@@ -61,6 +61,7 @@ export class Pi {
       child.once('exit', (code, signal) => done(code === 0 || this.stopping ? undefined : `Pi exited (${signal ?? `code ${code}`}). ${this.stderr.trim()}`.trim()));
     });
   }
+  get pid() { return this.child.pid; }
   private stopping = false;
   /** Sends a command and resolves with its response's `data`, or rejects with its error. */
   request(command: PiRecord) {

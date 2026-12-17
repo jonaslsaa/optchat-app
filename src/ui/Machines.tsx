@@ -9,6 +9,8 @@ import { address } from './machines.ts';
 import { ProfileBadge } from './Profiles.tsx';
 import { ConnectedProvider, ProviderLogin } from './ProviderLogin.tsx';
 import { app, byName, profileName, type State } from './store.ts';
+import { MachineUpdates } from './Update.tsx';
+import { machineUpdate } from './updates.ts';
 import { Button, CopyButton, ROW, Spinner } from './ui.tsx';
 
 /** Machines are saved without access. Only Allow, after a successful check, can turn a profile on. */
@@ -56,7 +58,9 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
   const setup = check && !pending && !ready && panel !== 'closed' && !access;
   const consent = ready && choices.length > 0 && (panel === 'allow' || (!panel && !profiles.length));
   const offer = !setup && choices.length > 0 && (ready || profiles.length > 0);
-  const description = checked && ready ? [check.message, check.node && `Node ${check.node}`, check.pi && `Pi ${check.pi}`, check.optchat && `pi-optchat ${check.optchat}`].filter(Boolean).join(' · ') : '';
+  const update = machineUpdate(state, machine);
+  const { pi, optchat } = state.versions?.[id] ?? (ready ? check : {});
+  const description = checked && ready ? [check.message, check.node && `Node ${check.node}`, pi && `Pi ${pi}`, optchat && `pi-optchat ${optchat}`].filter(Boolean).join(' · ') : '';
   const details = [address(machine) !== name && address(machine), machine.cwd].filter(Boolean).join(' · ');
   return <>
     <div className="flex items-center gap-2 px-3 py-2.5">
@@ -66,8 +70,8 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
         {connection === 'offline' ? <WifiOffIcon className="size-3.5 text-warning-foreground" /> : checked && <CheckIcon className="size-3.5 text-success-foreground" />}{status}
       </span>}
       <div className="ms-auto flex shrink-0">
-        {!pending && !setup && !consent && !access && <Button autoFocus={visible && fromOffline} variant="ghost-muted" size="xs" aria-label={`Check ${name}`} onClick={() => start()}>{checked ? <RefreshCwIcon /> : 'Check'}</Button>}
-        <Button variant="ghost-muted" size="xs" disabled={pending} aria-label={`Edit ${name}`} onClick={edit}>Edit</Button>
+        {!pending && !setup && !consent && !access && <Button autoFocus={visible && fromOffline} variant="ghost-muted" size="xs" disabled={update?.busy} aria-label={`Check ${name}`} onClick={() => start()}>{checked ? <RefreshCwIcon /> : 'Check'}</Button>}
+        <Button variant="ghost-muted" size="xs" disabled={pending || update?.busy} aria-label={`Edit ${name}`} onClick={edit}>Edit</Button>
       </div>
     </div>
     {state.connectedProvider?.machine === id && <div className="mb-2 px-9"><ConnectedProvider state={state} machine={id} /></div>}
@@ -85,6 +89,7 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
           show('allow'); if (!ready) void app.checkMachine(id);
         }}><PlusIcon />{profiles.length ? 'Allow another profile…' : 'Allow a profile…'}</Button>}
       </div>}
+    {update && !pending && !setup && !access && !consent && <MachineUpdates group={update} card />}
   </>;
 }
 

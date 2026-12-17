@@ -367,6 +367,7 @@ test('a pi-optchat from npm that is behind has Update, a checkout of yours or a 
   // Asked to wait, it answers once both are done, with whether all went well.
   assert.deepEqual(await request('install', { what: 'all', wait: true }), { done: true });
   const done = await heard(({ job }) => job?.what === 'optchat' && job.state !== 'running');
+  assert.deepEqual(done.targets, { pi: '1.6.0', optchat: '0.12.8' }); // Still visible to remote machines, even though this one caught up.
   assert.partialDeepStrictEqual(done, { pi: { version: '1.6.0' }, optchat: { state: 'ok', version: '0.12.8' }, job: { state: 'done' } });
   assert.equal(done.pi.installable ?? done.optchat.installable, undefined);
   const ran = pushed.slice(from).map(({ job }) => job?.state === 'running' && job.line.startsWith('Running:') ? job.line.split(' ').slice(-2).join(' ') : undefined).filter(Boolean);

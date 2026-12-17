@@ -188,7 +188,7 @@ export class Setup {
   async state({ fresh = false, providers }: Params<'setup'> = {}): Promise<State> {
     if (fresh) await Promise.all([this.learn(), this.look(true)]);
     else if (providers) await this.look(true);
-    const { state } = await this.current();
+    const state = { ...(await this.current()).state, targets: this.targets() };
     if (!this.job) return state;
     // A terminal might have fixed a failed install. Judge it by the version asked for, not the newest one today.
     const { target, ...job } = this.job;
@@ -333,6 +333,7 @@ export class Setup {
 
   /** The newest Pi or pi-optchat the app knows is out: what its feed last said, and for pi-optchat never less than the one the
    * app is built with, which is no answer from npm (`checked` is only said of what a feed answered). */
+  targets() { return { pi: this.out('pi'), optchat: this.out('optchat') }; }
   private out(what: What) {
     const heard = this.newest[what], floor = what === 'optchat' ? this.options.built : undefined;
     return heard && floor ? older(heard, floor) ? floor : heard : heard ?? floor;

@@ -60,6 +60,7 @@ export class Transport {
   }
 
   get outdated() { return this.current?.outdated ?? false; }
+  get legacyHelper() { return this.state.status === 'online' && !this.current?.replaceable; }
   /** Queue new demand behind the decision. Never replay a call already sent. */
   async replace(spec: Replacement) {
     const link = await this.connect();
@@ -138,6 +139,7 @@ class Connection {
   private busy = 0;
   private readonly local: string;
   private release?: string;
+  get replaceable() { return !!this.release; }
   get outdated() { return !!this.release && older(this.release, this.local); }
   get held() { return !!this.busy; }
   private next = 0;

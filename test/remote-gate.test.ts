@@ -574,12 +574,44 @@ test('an older v14 helper is marked oldHelper, skips restart, and records a clea
   remote.configure('home', [old]);
   const checked = await remote.check(old, false);
   assert.equal(checked.status, 'ready');
-  assert.partialDeepStrictEqual(remote.versions()?.old, { pi: '1.6.0', optchat: '0.15.2', updatable: true, oldHelper: true });
+  assert.partialDeepStrictEqual(remote.versions()?.old, { pi: '1.6.0', optchat: '0.15.2', updatable: true, oldHelper: true, helperLegacy: true });
   assert.ok(!ops.includes('restart'));
   await remote.upgrade(old, 'pi', { pi: '1.7.0' });
   assert.match(remote.versions()?.old.error ?? '', /older OptChat helper/);
   assert.equal(remote.versions()?.old.oldHelper, true);
   assert.ok(!ops.includes('restart'));
+});
+
+test('a v14 helper without a release in welcome is marked helperLegacy without blocking package updates', async t => {
+  const home = temporaryHome();
+  const daemon164 = `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    const marker = process.argv[1];
+    process.stdout.write(marker + ' ready\\n');
+    rl.on('line', line => {
+      const f = JSON.parse(line);
+      if (f.type === 'hello') return process.stdout.write(JSON.stringify({ type: 'welcome', v: f.v, boot: 'old164', gen: f.gen }) + '\\n');
+      if (f.type !== 'req') return;
+      if (f.op === 'probe') return process.stdout.write(JSON.stringify({ type: 'res', id: f.id, value: { home: '/tmp', hostname: 'h', node: { path: 'node', version: '22.0.0' }, pi: { path: 'pi', version: '1.6.0' }, optchat: { path: '/p', version: '0.15.2' }, updatable: true, maintenance: true } }) + '\\n');
+      if (f.op === 'check') return process.stdout.write(JSON.stringify({ type: 'res', id: f.id, value: { node: '22.0.0', pi: '1.6.0', optchat: '0.15.2', updatable: true } }) + '\\n');
+      if (f.op === 'restart') return process.stdout.write(JSON.stringify({ type: 'res', id: f.id, value: { windows: false, workers: [], stopped: [] } }) + '\\n');
+      process.stdout.write(JSON.stringify({ type: 'res', id: f.id, error: 'Unknown operation' }) + '\\n');
+    });
+  `;
+  const remote = new Remote({ home, owned: async () => {}, warn() {}, transport: {
+    idleMs: 15_000, backoffMs: 10, launch(args) {
+      const marker = /OPTCHAT-[0-9a-f-]+/.exec(args.at(-1)!)![0];
+      return spawn(process.execPath, ['-e', daemon164, marker]);
+    },
+  } });
+  t.after(() => remote.close());
+  const old = { id: 'old164', host: 'old164', profiles: [] };
+  remote.configure('home', [old]);
+  const checked = await remote.check(old, false);
+  assert.equal(checked.status, 'ready');
+  assert.equal(remote.versions()?.old164.oldHelper, undefined);
+  assert.equal(remote.versions()?.old164.helperLegacy, true);
+  assert.equal(remote.versions()?.old164.helperPending, undefined);
 });
 
 test('an open remote window waits for a fresh Home seed on profile edits, not ordinary memory appends', async t => {

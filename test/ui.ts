@@ -4050,8 +4050,8 @@ test('with motion on, what you open comes in, and with less motion it is there a
 });
 
 test('a helper update waits for sessions; only a confirmed restart in Updates or Machines can interrupt them', async () => {
-  const page = await open('chat'), calls = await updatePage(page, 'chat', { helperPending: true });
-  await page.getByRole('button', { name: 'Updates: 4 available' }).click();
+  const page = await open('chat'), calls = await updatePage(page, 'chat', { helperPending: true, helperLegacy: 'builder' });
+  await page.getByRole('button', { name: 'Updates: 3 available' }).click();
   const updates = page.getByRole('dialog', { name: 'Updates' });
   await updates.getByText('Helper updates after agents and windows finish.').waitFor();
   await updates.getByRole('button', { name: 'Restart helper on studio' }).click();
@@ -4066,6 +4066,8 @@ test('a helper update waits for sessions; only a confirmed restart in Updates or
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('tab', { name: 'Machines' }).click();
+  assert.equal(await page.getByRole('button', { name: 'Restart helper on builder' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Restart helper on gpu' }).count(), 0);
   await page.getByRole('button', { name: 'Restart helper on studio' }).click();
   assert.deepEqual(calls.slice(1), [{ id: 'studio', what: 'helper' }]);
   await page.getByRole('button', { name: 'Restart now' }).click();

@@ -57,14 +57,16 @@ test('the app\'s own update is a line where the app updates itself, which Update
 test('the release feed, not the local install, decides remote offers; only actionable ones light the badge', () => {
   const targets = { pi: '1.10.0', optchat: '0.15.3' }, behind = { pi: '1.9.1', optchat: '0.15.2', updatable: true };
   const versions = { lab: behind, offline: behind, checkout: { ...behind, updatable: false }, legacy: { ...behind, oldHelper: true }, current: targets,
-    running: { ...targets, restart: true }, broken: { ...targets, error: 'Pi failed' } };
+    draining: { ...targets, helperPending: true }, running: { ...targets, restart: true }, broken: { ...targets, error: 'Pi failed' } };
   const machines = Object.keys(versions).map(id => ({ id, host: id, profiles: [] }));
   const { available, all, failed, remote } = updates({ setup: { pi: fine, optchat: fine, login, targets }, machines, versions,
-    connections: { lab: 'online', offline: 'offline', checkout: 'disconnected', legacy: 'online' } });
-  assert.deepEqual(remote.map(group => group.id), ['lab', 'offline', 'checkout', 'legacy', 'running', 'broken']);
+    connections: { lab: 'online', offline: 'offline', checkout: 'disconnected', legacy: 'online', draining: 'online' } });
+  assert.deepEqual(remote.map(group => group.id), ['lab', 'offline', 'checkout', 'legacy', 'draining', 'running', 'broken']);
   assert.deepEqual(remote.flatMap(group => group.upgrade ?? []), [{ id: 'lab', what: 'all' }, { id: 'checkout', what: 'pi' }]);
   assert.equal(remote[2].items.find(item => item.what === 'optchat')?.manual, true);
   assert.equal(remote[3].oldHelper, true);
   assert.equal(remote[3].available, 0);
+  assert.equal(remote[4].helperPending, true);
+  assert.equal(remote[4].available, 0);
   assert.deepEqual({ available, all, failed }, { available: 4, all: 3, failed: true });
 });

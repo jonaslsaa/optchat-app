@@ -158,7 +158,7 @@ const Machines = Type.Object({ machines: Type.Array(Machine) });
 export const MachineVersions = Type.Object({
   pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()), updatable: Type.Optional(Type.Boolean()),
   restart: Type.Optional(Type.Boolean()), busy: Type.Optional(Type.Boolean()), error: Type.Optional(Type.String()),
-  oldHelper: Type.Optional(Type.Boolean()), helperPending: Type.Optional(Type.Boolean()),
+  oldHelper: Type.Optional(Type.Boolean()), helperLegacy: Type.Optional(Type.Boolean()), helperPending: Type.Optional(Type.Boolean()),
 });
 export type MachineVersions = Static<typeof MachineVersions>;
 const Versions = Type.Optional(Type.Record(Type.String(), MachineVersions));

@@ -72,7 +72,7 @@ export function machineUpdate({ setup, versions, connections }: Sources, { id, n
   const upgrade: Params<'upgradeMachine'> | undefined = packages.length && !busy
     ? { id, what: packages.length > 1 ? 'all' : packages[0].what } : undefined;
   return { id, name: name ?? host, items, offline, oldHelper: !!oldHelper, helperPending, busy, restart, error, upgrade,
-    count: packages.length, available: busy ? 0 : packages.length + ((restart || helperPending) && !offline && !oldHelper ? 1 : 0) };
+    count: packages.length, available: busy ? 0 : packages.length + (restart && !offline && !oldHelper ? 1 : 0) };
 }
 export type MachineUpdate = NonNullable<ReturnType<typeof machineUpdate>>;
 

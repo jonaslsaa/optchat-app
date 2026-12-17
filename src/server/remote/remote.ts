@@ -95,6 +95,7 @@ export class Remote {
     const versions = Object.fromEntries(this.known);
     for (const [id, { ssh }] of this.destinations) {
       if (ssh.outdated) versions[id] = { ...versions[id], helperPending: true };
+      else if (ssh.legacyHelper) versions[id] = { ...versions[id], helperLegacy: true };
     }
     return Object.keys(versions).length ? versions : undefined;
   }
@@ -107,7 +108,7 @@ export class Remote {
   private async inspect(machine: Machine, link: Connection) {
     const { pi, optchat, updatable, maintenance } = await link.probe();
     if (link.closed || this.checking.has(machine.id) || !pi?.version) return;
-    const versions: MachineVersions = { pi: pi?.version, optchat: optchat?.version, updatable, ...(!maintenance && { oldHelper: true }) };
+    const versions: MachineVersions = { pi: pi?.version, optchat: optchat?.version, updatable, ...(!maintenance && { oldHelper: true }), ...(!link.replaceable && { helperLegacy: true }) };
     this.record(machine, versions);
     if (maintenance && versions.pi && versions.optchat) await this.restart(machine, link);
   }
@@ -254,8 +255,8 @@ export class Remote {
         const link = await ssh.connect();
         if (updatable === undefined) {
           const disk = await link.probe().catch(() => undefined);
-          if (disk) this.record(machine, { pi: disk.pi?.version, optchat: disk.optchat?.version, updatable: disk.updatable, ...(!disk.maintenance && { oldHelper: true }) });
-        } else this.record(machine, { pi, optchat, updatable });
+          if (disk) this.record(machine, { pi: disk.pi?.version, optchat: disk.optchat?.version, updatable: disk.updatable, ...(!disk.maintenance && { oldHelper: true }), ...(!link.replaceable && { helperLegacy: true }) });
+        } else this.record(machine, { pi, optchat, updatable, ...(!link.replaceable && { helperLegacy: true }) });
         if (updatable !== undefined && result.status === 'ready') {
           try { await this.restart(machine, link); }
           catch (error) { this.record(machine, { ...this.known.get(machine.id), error: reason(error) }); }

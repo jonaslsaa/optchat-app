@@ -89,7 +89,7 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
           {offer && <Button variant="ghost-muted" size="xs" className="-ms-2" onClick={() => {
             show('allow'); if (!ready) void app.checkMachine(id);
           }}><PlusIcon />{profiles.length ? 'Allow another profile…' : 'Allow a profile…'}</Button>}
-          {!setup && !update?.helperPending && !update?.oldHelper && <RestartHelper id={id} name={name} disabled={update?.busy} />}
+          {!setup && state.versions?.[id] && connection !== 'offline' && !state.versions[id].helperLegacy && !update?.helperPending && !update?.oldHelper && <RestartHelper id={id} name={name} disabled={update?.busy} />}
         </div>
       </div>}
     {update && !pending && !setup && !access && !consent && <MachineUpdates group={update} card />}

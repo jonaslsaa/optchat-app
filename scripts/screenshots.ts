@@ -253,9 +253,12 @@ async function pictures(browser: Browser, control: Client) {
   // Last-known remote versions in the update menu and the same actions on machine cards.
   for (const dark of [false, true]) {
     const page = await open(['work'], { width: 1000, height: 840, dark: dark || allDark }), suffix = dark ? '-dark' : '';
-    await updatePage(page, 'work');
-    await page.getByRole('button', { name: 'Updates: 3 available' }).click();
+    await updatePage(page, 'work', { helperPending: true });
+    await page.getByRole('button', { name: 'Updates: 4 available' }).click();
     await shot(page, `379-remote-updates${suffix}`);
+    await page.getByRole('button', { name: 'Restart helper on studio' }).click();
+    await shot(page, `382-restart-helper${suffix}`);
+    await page.getByRole('button', { name: 'Cancel' }).click();
     await page.getByRole('button', { name: 'Restart Pi on builder' }).click();
     await shot(page, `380-remote-restart${suffix}`);
     await page.keyboard.press('Escape');
@@ -264,6 +267,8 @@ async function pictures(browser: Browser, control: Client) {
     await page.setViewportSize({ width: 1000, height: 1050 });
     await page.getByRole('button', { name: 'Update pi-optchat on lab' }).waitFor();
     await shot(page, `381-machine-updates${suffix}`);
+    await page.getByRole('button', { name: 'Restart helper on lab' }).click();
+    await shot(page, `383-machine-restart-helper${suffix}`);
     await page.context().close();
   }
 

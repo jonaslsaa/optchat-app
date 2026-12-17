@@ -10,6 +10,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { describeOwner, loadConfig, lockProfile, memoryDirectory, memoryManifest, profileOwner, profileSocket, readMemory, saveInstructions, updateConfig } from 'pi-optchat/files';
 import { Machines, workspaceKey } from '../src/server/remote/machines.ts';
+import { RELEASE } from '../src/server/remote/mux.ts';
 import { Remote } from '../src/server/remote/remote.ts';
 import { queueDirectory } from '../src/server/follow-ups.ts';
 import { savedWindows, saveWindow } from '../src/server/remote/window-files.ts';
@@ -58,7 +59,7 @@ async function owner(t: TestContext, home: string, name: string, mode?: 'retry' 
   } };
 }
 
-function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: { owned?: (profile: string) => Promise<void>; unfinished?: (machine: string) => string[] }) {
+function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: { upgrade?: boolean; owned?: (profile: string) => Promise<void>; unfinished?: (machine: string) => string[] }) {
   const account = temporaryHome(), pi = join(account, 'pi');
   const plugin = fileURLToPath(import.meta.resolve('pi-optchat/package.json'));
   mkdirSync(join(account, 'project'));
@@ -119,6 +120,9 @@ function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: { owned?
   `, { mode: 0o700 });
   const bridges: ChildProcess[] = [], errors: string[] = [];
   const remote = new Remote({ home, owned: hooks?.owned ?? (async () => {}), unfinished: hooks?.unfinished, warn: (_, message) => errors.push(message), transport: {
+    // On the second bridge, act as the next app release. Its replacement daemon and
+    // subsequent bridges again agree on the same bundled release.
+    release: () => hooks?.upgrade && bridges.length === 1 ? '99.0.0' : RELEASE,
     idleMs, backoffMs: 10, launch(args) {
       const command = existsSync(join(account, 'offline')) ? 'exit 255' : existsSync(join(account, 'deny')) ? 'echo Permission denied >&2; exit 255' : args.at(-1)!;
       const child = spawn('/bin/sh', ['-c', command], { cwd: account, env: { HOME: account, PATH: '/usr/bin:/bin',
@@ -429,6 +433,56 @@ function startWindows(home: string, remote: Remote, lab: ReturnType<typeof accou
   windows.restoreRemote();
   return windows;
 }
+
+test('a new helper waits for Home to drain all profiles and a completed window no longer pins it', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work', undefined, 'idle'), personal = await owner(t, home, 'personal');
+  const { remote, lab, bridges, errors } = accountFor(t, home, 15_000, { upgrade: true });
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  remote.configure('home', [lab]);
+  const { window: state } = await windows.open({ profile: 'work', role: 'connected', machine: lab.id });
+  const window = state.id, ssh = remote.destination('work', lab.id).ssh;
+  await windows.prompt({ window, text: 'first' });
+  const before = ssh.status;
+  await until(() => !!personal.machines.length);
+  personal.send('lab');
+  await until(() => !!personal.replies.length);
+  ssh.disconnect();
+  await ssh.connect();
+  await until(() => !state.offline && work.replies.length === 2 && !!remote.versions()?.lab?.helperPending);
+  assert.deepEqual(ssh.status, before);
+  await windows.prompt({ window, text: '/complete' });
+  await until(() => personal.replies.length === 2);
+  assert.equal(personal.replies[0].pid, personal.replies[1].pid);
+  assert.deepEqual(ssh.status, before);
+  personal.send('lab', 'idle');
+  await until(() => ssh.status.status === 'online' && bridges.length === 3);
+  assert.notDeepEqual(ssh.status, before);
+  assert.ok(!remote.versions()?.lab?.helperPending);
+  assert.equal(state.completed, true);
+  assert.deepEqual(errors, []);
+  work.send('lab');
+  await until(() => work.replies.length === 3);
+  assert.notEqual(work.replies[2].pid, work.replies[0].pid);
+});
+
+test('force restarting a current helper wakes Home, stops unfinished windows and replaces the daemon', async t => {
+  const home = temporaryHome(), woken: string[] = [];
+  await owner(t, home, 'work');
+  const { remote, lab } = accountFor(t, home, 15_000, { owned: async name => { woken.push(name); }, unfinished: () => ['work'] });
+  const windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: state } = await windows.open({ profile: 'work', role: 'connected', machine: lab.id });
+  await windows.prompt({ window: state.id, text: 'hold' });
+  const ssh = remote.destination('work', lab.id).ssh, before = ssh.status;
+  woken.length = 0;
+  await remote.upgrade(lab, 'helper', {});
+  assert.equal(remote.versions()?.lab?.error, undefined);
+  assert.deepEqual(woken, ['work']);
+  assert.equal(state.status, 'stopped');
+  assert.notDeepEqual(ssh.status, before);
+  assert.equal(await (await ssh.connect()).ping(), 'pong');
+});
 
 test('an update replaces only idle workers; a busy worker catches up as soon as Home reports idle', async t => {
   const home = temporaryHome(), work = await owner(t, home, 'work'), personal = await owner(t, home, 'personal', undefined, 'idle');

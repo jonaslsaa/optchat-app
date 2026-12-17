@@ -11,7 +11,8 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { packages } from '../packages.ts';
 import { serveHistory } from './history.ts';
 import { serveFiles } from './files.ts';
-import { Mux, VERSION, type Control } from './mux.ts';
+import { older } from '../versions.ts';
+import { Mux, RELEASE, VERSION, type Control, type Replacement } from './mux.ts';
 import { replicaChannel } from './replica-store.ts';
 import { agentStream } from './agent.ts';
 import { Workers } from './workers.ts';
@@ -122,10 +123,10 @@ async function daemon() {
     return ok;
   }) as typeof process.stderr.write;
   const boot = randomUUID(), homes = new Map<string, { gen: number; supersede: () => void }>();
-  let bridges = 0, idle: NodeJS.Timeout;
+  let retiring = false, bridges = 0, idle: NodeJS.Timeout;
   const sleep = () => {
     clearTimeout(idle);
-    if (!bridges && !workers.active && !windows.active) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
+    if (!retiring && !bridges && !workers.active && !windows.active) idle = setTimeout(() => server.close(), Number(process.env.OPTCHAT_DAEMON_IDLE_MS) || 120_000);
   };
   const windows = new WindowService();
   const workers = new Workers(root, sleep);
@@ -138,10 +139,28 @@ async function daemon() {
     const states = await Promise.all(keys.map(key => workers.restart(key, versions, force || idle.includes(key))));
     return { windows: pending, workers: keys.filter((_, i) => states[i] === 'pending'), stopped: keys.filter((_, i) => states[i] === 'stopped') };
   }
+  // Only the daemon knows every process sharing this account. A disconnected Home can
+  // still have active work here. Never let another Home's restart interrupt it.
+  async function replace({ keys, idle, force }: Replacement) {
+    if (homes.size > 1 || [...workers.keys, ...windows.keys].some(key => !keys.includes(key))) {
+      if (force) throw new Error('Another OptChat connection is using this helper. Close it first.');
+      return [];
+    }
+    const pending = workers.keys.filter(key => !idle.includes(key));
+    if (!force && (pending.length || windows.unfinished)) return pending;
+    retiring = true;
+    // Keep the socket bound until the last child exits. Windows need their worker to hand off.
+    try {
+      await windows.stopAll();
+      await workers.stopAll();
+    } finally { server.close(); }
+    return null;
+  }
   const server = createServer(client => {
+    if (retiring) return client.destroy();
     clearTimeout(idle);
     bridges++;
-    let home: string | undefined;
+    let home: string | undefined, release: string | undefined;
     client.setTimeout(15_000, () => client.destroy());
     client.on('error', () => client.destroy());
     client.once('close', () => {
@@ -159,6 +178,7 @@ async function daemon() {
     };
     const supersede = () => finish({ type: 'superseded' });
     const mux = new Mux(client, client, frame => {
+      if (retiring && !(frame.type === 'req' && frame.op === 'ping')) return;
       if (!home) {
         if (frame.type !== 'hello') throw new Error('Expected hello');
         if (frame.v !== VERSION) return finish({ type: 'incompatible', version: VERSION });
@@ -169,7 +189,11 @@ async function daemon() {
         old?.supersede();
         homes.set(home, { gen: frame.gen, supersede });
         client.setTimeout(0);
-        mux.send({ type: 'welcome', v: VERSION, boot, gen: frame.gen });
+        release = frame.release;
+        // A completely empty daemon can step aside before the first RPC or stream.
+        const reconnect = !!release && older(RELEASE, release) && homes.size === 1 && !workers.active && !windows.active;
+        if (reconnect) { retiring = true; server.close(); }
+        mux.send({ type: 'welcome', v: VERSION, boot, gen: frame.gen, release: RELEASE, reconnect });
       } else {
         if (frame.type === 'open' && frame.kind === 'echo') mux.attach(frame.ch, new PassThrough());
         else if (frame.type === 'open' && frame.kind === 'files') mux.attach(frame.ch, serveFiles(frame.request));
@@ -184,6 +208,7 @@ async function daemon() {
           else {
             const result = op === 'check' ? check(frame.check)
               : op === 'upgrade' ? upgrade(frame)
+              : op === 'replace' && release && !older(release, RELEASE) ? replace(frame)
               : op === 'restart' ? restart(frame)
               : op === 'packages' ? accountPackages(frame)
               : op === 'worker' ? workers.ensure(frame.worker)

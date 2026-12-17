@@ -60,19 +60,19 @@ type Sources = Pick<State, 'setup' | 'update' | 'machines' | 'connections' | 've
 export function machineUpdate({ setup, versions, connections }: Sources, { id, name, host }: Machine) {
   const version = versions?.[id];
   if (!version) return;
-  const { busy, restart, error, oldHelper } = version, offline = connections?.[id] === 'offline';
+  const { busy, restart, error, oldHelper, helperPending } = version, offline = connections?.[id] === 'offline';
   const items = (['pi', 'optchat'] as const).flatMap(what => {
     const current = version[what], target = setup?.targets?.[what];
     if (!current || !target || !older(current, target)) return [];
     return [{ what, name: what === 'pi' ? 'Pi' : 'pi-optchat', says: `${current} → ${target}`, manual: what === 'optchat' && !version.updatable }];
   });
-  if (!items.length && !restart && !busy && !error) return;
+  if (!items.length && !restart && !helperPending && !busy && !error) return;
   const packages = offline || oldHelper ? [] : items.filter(item => !item.manual);
   // A restart can interrupt work. It is offered individually but never as part of Update all.
   const upgrade: Params<'upgradeMachine'> | undefined = packages.length && !busy
     ? { id, what: packages.length > 1 ? 'all' : packages[0].what } : undefined;
-  return { id, name: name ?? host, items, offline, oldHelper: !!oldHelper, busy, restart, error, upgrade,
-    count: packages.length, available: busy ? 0 : packages.length + (restart && !offline && !oldHelper ? 1 : 0) };
+  return { id, name: name ?? host, items, offline, oldHelper: !!oldHelper, helperPending, busy, restart, error, upgrade,
+    count: packages.length, available: busy ? 0 : packages.length + ((restart || helperPending) && !offline && !oldHelper ? 1 : 0) };
 }
 export type MachineUpdate = NonNullable<ReturnType<typeof machineUpdate>>;
 

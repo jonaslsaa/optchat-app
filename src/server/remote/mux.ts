@@ -1,3 +1,4 @@
+import app from '../../../package.json' with { type: 'json' };
 import type { PackageChange, Setup } from '../../protocol.ts';
 import type { Check } from './probe.ts';
 import type { Duplex, Readable, Writable } from 'node:stream';
@@ -6,19 +7,23 @@ import type { AgentChannel } from './agent.ts';
 import type { WindowChannel } from './window-wire.ts';
 
 export const VERSION = 14;
+// Ordered independently of the wire protocol: an older app must never evict a newer daemon.
+export const RELEASE = app.version;
+export type Replacement = { keys: string[]; idle: string[]; force: boolean };
 export type Targets = NonNullable<Setup['targets']>;
-export type Restart = { protocol: number; keys: string[]; idle: string[]; force: boolean };
+export type Restart = Replacement & { protocol: number };
 export type WorkerSpec = { key: string; protocol: number; cwd?: string; pi?: string };
 export type ReplicaChannel = { kind: 'replica'; key: string } & ({ action: 'delete' } | { action: 'sync'; generation: string; used: boolean });
 export type WorkerChannel = { kind: 'worker'; key: string };
 export type HistoryChannel = { kind: 'history'; action: 'scan' | 'read' };
 export type Request = { op: 'history' } | { op: 'ping' | 'probe'; pi?: string } | { op: 'worker'; worker: WorkerSpec } | { op: 'check'; check: Check }
   | { op: 'upgrade'; pi?: string; targets: Targets; protocol: number }
+  | ({ op: 'replace' } & Replacement)
   | ({ op: 'restart'; pi?: string } & Restart)
   | { op: 'packages'; pi?: string; change?: PackageChange };
 export type Control =
-  | { type: 'hello'; v: number; home: string; gen: number; win?: number }
-  | { type: 'welcome'; v: number; boot: string; gen: number; win?: number }
+  | { type: 'hello'; v: number; home: string; gen: number; win?: number; release?: string }
+  | { type: 'welcome'; v: number; boot: string; gen: number; win?: number; release?: string; reconnect?: boolean }
   | { type: 'incompatible'; version: number }
   | { type: 'superseded' }
   | ({ type: 'req'; id: number } & Request)

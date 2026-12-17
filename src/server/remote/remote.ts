@@ -64,7 +64,7 @@ export class Remote {
       if (!machine.profiles.length || this.destinations.has(id)) continue;
       // Two SSH aliases can reach the same account. Fence and namespace both the transport and its workers by id.
       const identity = `${homeId}:${id}`;
-      const ssh = new Transport(machine, identity, { ...this.options.transport, changed: state => {
+      const ssh = new Transport(machine, identity, { ...this.options.transport, quiet: () => setImmediate(() => this.stepAside(id)), changed: state => {
         this.options.changed?.();
         if (state.status === 'online') {
           for (const catalog of this.catalogs.values()) catalog.online(ssh);
@@ -91,7 +91,13 @@ export class Remote {
     }
     this.options.changed?.();
   }
-  versions() { return this.known.size ? Object.fromEntries(this.known) : undefined; }
+  versions() {
+    const versions = Object.fromEntries(this.known);
+    for (const [id, { ssh }] of this.destinations) {
+      if (ssh.outdated) versions[id] = { ...versions[id], helperPending: true };
+    }
+    return Object.keys(versions).length ? versions : undefined;
+  }
   private record(machine: Machine, versions: MachineVersions) {
     if (!this.machines.some(m => m.id === machine.id && sameRuntime(machine, m))) return;
     this.known.set(machine.id, versions);
@@ -111,12 +117,26 @@ export class Remote {
     if (this.checking.has(id) || d?.ssh.status.status !== 'online' || !this.known.get(id)?.restart) return;
     void d.ssh.connect().then(link => this.restart(d.machine, link)).catch(() => {});
   }
+  private workspaces(id: string) {
+    const d = this.destinations.get(id);
+    return d?.machine.profiles.map(profile => ({ key: workspaceKey(d.identity, profile), link: this.catalogs.get(profile)?.link(id) })) ?? [];
+  }
+  private stepAside(id: string) {
+    const ssh = this.destinations.get(id)?.ssh;
+    if (!ssh?.outdated || this.checking.has(id) || this.options.unfinished?.(id).length) return;
+    const spaces = this.workspaces(id);
+    // Ask Home only about workers the daemon actually owns. No SSH or idle worker is
+    // started to check a dormant profile. Its first confirmed idle retries the swap.
+    void ssh.replace({ keys: spaces.map(w => w.key), idle: spaces.filter(w => w.link?.idle).map(w => w.key), force: false })
+      .then(pending => { for (const w of spaces) if (pending.includes(w.key)) w.link?.confirm(); })
+      .catch(() => {}); // The transport owns reconnects. Never repeat a forced stop.
+  }
   private async restart(machine: Machine, link: Connection, force = false) {
     const { id } = machine, d = this.destinations.get(id);
     if (!d || !sameRuntime(machine, d.machine)) return;
     const seq = (this.restarting.get(id) ?? 0) + 1;
     this.restarting.set(id, seq);
-    const workspaces = d.machine.profiles.map(profile => ({ key: workspaceKey(d.identity, profile), link: this.catalogs.get(profile)?.link(id) }));
+    const workspaces = this.workspaces(id);
     const idle = workspaces.filter(w => w.link?.idle).map(w => w.key);
     const { workers, windows, stopped } = await link.restart({ protocol: REMOTE_PROTOCOL, keys: workspaces.map(w => w.key), idle, force });
     if (link.closed) return;
@@ -135,14 +155,14 @@ export class Remote {
   upgrade(machine: Machine, what: Params<'upgradeMachine'>['what'], targets: Targets) {
     return this.account(machine, async ssh => {
       const { id } = machine, known = this.known.get(id);
-      if (!known) throw new Error('Check this machine before updating it.');
+      if (!known && what !== 'helper') throw new Error('Check this machine before updating it.');
       this.record(machine, { ...known, busy: true, error: undefined });
       let link: Connection | undefined;
       try {
         link = await ssh.connect();
-        if (what !== 'restart') {
+        if (what !== 'restart' && what !== 'helper') {
           const wanted = { pi: what !== 'optchat' ? targets.pi : undefined,
-            optchat: what !== 'pi' && known.updatable ? targets.optchat : undefined };
+            optchat: what !== 'pi' && known?.updatable ? targets.optchat : undefined };
           if (!wanted.pi && !wanted.optchat) throw new Error('No automatic update available. Check this machine.');
           const { pi, optchat, updatable } = await link.upgrade(wanted, REMOTE_PROTOCOL);
           this.record(machine, { pi, optchat, updatable, busy: true });
@@ -150,6 +170,13 @@ export class Remote {
           // Wake Home for any unfinished connected windows before stopping their Pis, so their handoffs are delivered.
           const profiles = this.options.unfinished?.(id) ?? [];
           await Promise.all(profiles.map(profile => this.ready(profile, id)));
+          if (what === 'helper') {
+            await ssh.replace({ keys: this.workspaces(id).map(w => w.key), idle: [], force: true });
+            link = await ssh.connect();
+            const { pi, optchat, updatable } = await link.probe();
+            this.record(machine, { pi: pi?.version, optchat: optchat?.version, updatable });
+            return;
+          }
         }
         await this.restart(machine, link, what === 'restart');
         this.record(machine, { ...this.known.get(id), busy: false });
@@ -201,7 +228,7 @@ export class Remote {
     if (!active) signal?.addEventListener('abort', stop);
     try { return await use(ssh, !!active); }
     finally {
-      if (!readOnly) this.checking.delete(id);
+      if (!readOnly) { this.checking.delete(id); this.stepAside(id); }
       this.closing.signal.removeEventListener('abort', stop);
       signal?.removeEventListener('abort', stop);
       if (!active) stop();

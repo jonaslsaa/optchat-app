@@ -1,3 +1,4 @@
+import { disposable } from '../../window.ts';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { generateWindowTitle } from 'pi-optchat/files';
@@ -19,6 +20,9 @@ const command = (pi?: string) => pi?.includes('/') ? path(pi) : pi || 'pi';
 export class WindowService {
   private readonly sessions = new Map<string, Hosted>();
   get active() { return this.sessions.size > 0; }
+  get keys() { return [...this.sessions.keys()].map(id => id.split('/')[0]); }
+  get unfinished() { return [...this.sessions.values()].some(session => !session.disposable); }
+  async stopAll() { await Promise.all([...this.sessions.values()].map(session => session.pi.stop(10_000))); }
   /** An idle conversation is not disposable. Stopping its Pi can trigger a handoff;
    * only an explicit Restart now may do that. Sessions live exactly as long as this daemon. */
   async restart(keys: string[], disk: Targets, force: boolean) {
@@ -62,8 +66,8 @@ class Hosted {
   private modelKnown = false;
   private readonly view: Projection;
   private readonly deadlines = new Map<string, number>();
-  constructor(dir: string, { window, cwd, profile, pi, prompt }: Extract<WindowChannel, { action: 'attach' }>, exited: () => void) {
-    this.view = { state: { id: window, role: 'connected', profile, cwd: path(cwd), seq: 0, status: 'idle' }, ui: new Map(), records: [], dropped: 0 };
+  constructor(dir: string, { window, cwd, profile, pi, prompt, unused }: Extract<WindowChannel, { action: 'attach' }>, exited: () => void) {
+    this.view = { state: { id: window, role: 'connected', profile, unused, cwd: path(cwd), seq: 0, status: 'idle' }, ui: new Map(), records: [], dropped: 0 };
     const args = ['--append-system-prompt', prompt, '--optchat-profile', profile, '--optchat-worker-window', dir, '--session', join(dir, `${window}.jsonl`)];
     this.pi = new Pi({ command: command(pi), cwd: path(cwd), args, env: process.env }, record => this.record(record), error => {
       this.wire?.send({ exited: true, error: this.view.fault ?? error }); exited();
@@ -81,6 +85,7 @@ class Hosted {
       }
     }, () => void this.pi.stop(2000));
   }
+  get disposable() { return this.ready && disposable(this.view.state); }
   private applyState(state: unknown) {
     const model = chosenFrom(state);
     if (model) this.view.state.model = model; else delete this.view.state.model;
@@ -120,6 +125,7 @@ class Hosted {
       this.pi.send(command);
       return;
     }
+    if (command.type === 'prompt') delete this.view.state.unused;
     const complete = command.type === 'prompt' && typeof command.message === 'string' && command.message.trim() === '/complete';
     if (complete) this.view.state.completing = true;
     if (typeof command.type === 'string' && MODEL_COMMANDS.has(command.type)) {

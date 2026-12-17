@@ -25,6 +25,7 @@ import { appHome, isDirectory, readSettings, readThemes, writeSettings } from '.
 import { Setup, type Launch, type SetupOptions } from './setup.ts';
 import { usage } from './usage.ts';
 import { MINIMUM_REMOTE, older } from './versions.ts';
+import { disposable } from '../window.ts';
 import { Windows, type WindowsOptions } from './windows.ts';
 
 export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'grace'>> {
@@ -93,7 +94,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   const send = (socket: WebSocket, message: ServerMessage) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
   const push = (push: Push) => { for (const socket of sockets.clients) send(socket, push); };
   const machines = new Machines(app, home, list => {
-    remote.configure(machines.homeId, list);
+    remote.configure(machines.homeId, list, machines.versions);
     push({ push: 'machines', machines: list });
   }, list => remote.checkWindows(list, windows.list().windows));
   function machine(id: string) {
@@ -105,7 +106,9 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   const setup = new Setup({ app, cwd, pi, npm, opener, push: setup => push({ push: 'setup', setup }), installed: () => void everywhere(), latest, built });
   const remote = new Remote({
     home, owned: profile => windows.owned(profile),
-    changed: () => push({ push: 'connections', connections: remote.connections() }),
+    unfinished: id => [...new Set(windows.list().windows.filter(w => w.machine === id && !disposable(w)).map(w => w.profile))],
+    remember: (machine, versions) => machines.remember(machine, versions),
+    changed: () => push({ push: 'connections', connections: remote.connections(), versions: remote.versions() }),
     warn(profile, error) {
       const window = windows.list().windows.find(w => w.profile === profile && w.role === 'main');
       if (window) push({ push: 'window', window, error });
@@ -185,13 +188,14 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
     updateNow: params => { if (!update || !updating) throw new Error('This app does not update itself.'); update(params); return {}; },
     machineMemory: params => remote.machineMemory(params), deleteMachineMemory: params => remote.deleteMachineMemory(params),
     packages: ({ machine: id, change }) => id ? remote.packages(machine(id), change) : setup.packages(change),
+    upgradeMachine: async ({ id, what }) => { await remote.upgrade(machine(id), what, setup.targets()); return {}; },
     checkMachine: ({ id }) => checkMachine(id),
     installMachine: ({ id, plan }) => checkMachine(id, plan),
     signInMachine: async ({ id, provider }) => {
       await setup.openTerminal(`remote-${id}-${provider ?? 'pi'}`, signInCommand(machine(id), provider));
       return {};
     },
-    machines: () => ({ ...machines.list(), connections: remote.connections() }),
+    machines: () => ({ ...machines.list(), connections: remote.connections(), versions: remote.versions() }),
     addMachine: params => machines.add(params), sshHosts: async () => ({ hosts: await sshHosts(sshConfig) }),
     updateMachine: async params => {
       const old = machine(params.id);
@@ -331,7 +335,7 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
   // A bad machines file should not prevent a local chat (machines.list reports the error on the settings page).
   try {
     const list = machines.list().machines;
-    if (list.length) remote.configure(machines.homeId, list);
+    if (list.length) remote.configure(machines.homeId, list, machines.versions);
     windows.restoreRemote();
   } catch (error) { console.warn('Remote machines:', error); }
   const address = server.address() as AddressInfo;

@@ -5,6 +5,9 @@ import type { PiRecord } from '../../protocol.ts';
 import { catalog, chosenFrom } from '../models.ts';
 import { Pi, reason } from '../pi.ts';
 import { opens, project, type Projection } from '../window-records.ts';
+import { packages } from './probe.ts';
+import type { Targets } from './mux.ts';
+import { stale } from './workers.ts';
 import { WindowWire, type FromPi, type ToPi, type WindowChannel } from './window-wire.ts';
 
 type Wire = WindowWire<ToPi, FromPi>;
@@ -16,6 +19,16 @@ const command = (pi?: string) => pi?.includes('/') ? path(pi) : pi || 'pi';
 export class WindowService {
   private readonly sessions = new Map<string, Hosted>();
   get active() { return this.sessions.size > 0; }
+  /** An idle conversation is not disposable. Stopping its Pi can trigger a handoff;
+   * only an explicit Restart now may do that. Sessions live exactly as long as this daemon. */
+  async restart(keys: string[], disk: Targets, force: boolean) {
+    for (const [id, session] of this.sessions) {
+      if (!keys.includes(id.split('/')[0]) || !stale(await session.loaded, disk)) continue;
+      if (!force) return true;
+      await session.pi.stop(10_000);
+    }
+    return false;
+  }
   open(root: string, spec: WindowChannel, changed: () => void) {
     const { window, key } = spec, id = `${key}/${window}`, dir = join(root, key);
     if (!/^[0-9a-f]{16}$/.test(key) || !/^w-[a-f0-9-]{36}$/.test(window)) throw new Error('Invalid remote window');
@@ -43,6 +56,7 @@ export class WindowService {
 
 class Hosted {
   readonly pi: Pi;
+  readonly loaded: Promise<Targets & { pid?: number }>;
   private wire?: Wire;
   private ready = false;
   private modelKnown = false;
@@ -54,6 +68,7 @@ class Hosted {
     this.pi = new Pi({ command: command(pi), cwd: path(cwd), args, env: process.env }, record => this.record(record), error => {
       this.wire?.send({ exited: true, error: this.view.fault ?? error }); exited();
     });
+    this.loaded = packages(pi).then(({ pi, optchat }) => ({ pid: this.pi.pid, pi: pi?.version, optchat: optchat?.version }));
     // A Pi that couldn't join must not sit accepting prompts without a profile.
     void this.pi.request({ type: 'get_state' }).then(state => {
       if (!opens(this.view)) {

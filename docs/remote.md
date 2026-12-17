@@ -36,7 +36,13 @@ Once the worker is listening the app opens a second Home socket, writes the `lin
 
 A worker receives the frozen view and instructions with a launch. Copying a full memory replica and opening remote windows are separate steps, not part of this link.
 
-For upgrades, the protocol check uses the app’s bundled pi-optchat, not the version running in Home. An already-running worker also keeps its loaded pi-optchat after a remote upgrade. Replacing that Pi automatically should wait until Home confirms the worker is idle.
+### Updates
+
+Setup exposes the feed targets even when the local Pi and pi-optchat are current. `check` and an opportunistic `probe` on an already opened work connection supply the other half of the comparison. `machines.json` keeps installed versions, whether pi-optchat is updatable and whether a restart is pending, by home and machine. Editing the SSH destination, Node or Pi path clears them. No timer calls a machine. A still-running older v14 helper can report versions but refuses the new requests until it drains; the app never starts a competing daemon.
+
+The `upgrade` request rechecks the source before changing anything. Update private Pi with the same npm command as setup, PATH Pi with `pi update self`, then an unpinned npm package with `pi update npm:pi-optchat`. Check the result of each command and the worker protocol against the app’s bundled pi-optchat, not the version running in Home. No automatic retry.
+
+`restart` compares the installed pair to each process’s launch versions. The daemon keeps worker handles and writes `worker.json` beside the worker socket; a pid alone never authorizes a signal. The daemon owns the window sessions and their launch versions in memory. A worker waits for Home’s confirmed idle, then closes stdin; `ensure` waits for exit and opens a new link. Only stale processes are affected. A window never stops automatically, even if idle. Explicit **Restart now** can interrupt busy workers and stops stale windows first so they can hand off. Closing a window or an idle notification refreshes pending restarts without waking SSH.
 
 ## Offline memory
 

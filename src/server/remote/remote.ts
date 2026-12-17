@@ -2,20 +2,24 @@ import { randomUUID } from 'node:crypto';
 import { connect, type Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import { profileSocket, REMOTE_PROTOCOL, type Announcement, type CatalogEvent } from 'pi-optchat/files';
-import type { Machine, Params, Result, WindowState } from '../../protocol.ts';
+import type { Machine, MachineVersions, Params, Result, WindowState } from '../../protocol.ts';
 import { reason } from '../pi.ts';
 import { profileDirectory } from '../profiles.ts';
-import { sameEndpoint, workspaceKey } from './machines.ts';
+import type { Targets } from './mux.ts';
+import { sameEndpoint, sameRuntime, workspaceKey } from './machines.ts';
 import { Replica } from './replica.ts';
 import { checkMachine } from './onboarding.ts';
 import { Transport } from './transport.ts';
 
-type Destination = { machine: Machine; identity: string; ssh: Transport };
+type Connection = Awaited<ReturnType<Transport['connect']>>;
+type Destination = { machine: Machine; identity: string; ssh: Transport; drained: () => void };
 type Options = {
   home: string;
   owned(profile: string): Promise<void>;
+  unfinished?(machine: string): string[];
   warn(profile: string, message: string): void;
   changed?(): void;
+  remember?(machine: Machine, versions: MachineVersions): void;
   transport?: ConstructorParameters<typeof Transport>[2];
 };
 const announce = (socket: Socket, frame: Announcement, done?: () => void) => socket.write(JSON.stringify(frame) + '\n', done);
@@ -26,7 +30,10 @@ export class Remote {
   private readonly options: Options;
   private readonly destinations = new Map<string, Destination>();
   private readonly closing = new AbortController();
+  private readonly known = new Map<string, MachineVersions>();
+  private machines: Machine[] = [];
   private readonly checking = new Set<string>();
+  private readonly restarting = new Map<string, number>();
   private readonly inventories = new Map<string, Promise<Result<'packages'>>>();
   private readonly catalogs = new Map<string, Catalog>();
   constructor(options: Options) { this.options = options; }
@@ -40,7 +47,10 @@ export class Remote {
       }
     }
   }
-  configure(homeId: string, machines: Machine[]) {
+  configure(homeId: string, machines: Machine[], saved: Record<string, MachineVersions> = {}) {
+    this.machines = machines;
+    for (const id of this.known.keys()) if (!Object.hasOwn(saved, id)) this.known.delete(id);
+    for (const [id, versions] of Object.entries(saved)) if (!this.known.has(id)) this.known.set(id, versions);
     const profiles = new Set(machines.flatMap(machine => machine.profiles));
     for (const [id, old] of this.destinations) {
       const next = machines.find(m => m.id === id), m = old.machine;
@@ -56,9 +66,12 @@ export class Remote {
       const identity = `${homeId}:${id}`;
       const ssh = new Transport(machine, identity, { ...this.options.transport, changed: state => {
         this.options.changed?.();
-        if (state.status === 'online') for (const catalog of this.catalogs.values()) catalog.online(ssh);
+        if (state.status === 'online') {
+          for (const catalog of this.catalogs.values()) catalog.online(ssh);
+          if (!this.checking.has(id)) void ssh.connect().then(link => this.inspect(this.destinations.get(id)?.machine ?? machine, link)).catch(() => {});
+        }
       } });
-      this.destinations.set(id, { machine, identity, ssh });
+      this.destinations.set(id, { machine, identity, ssh, drained: () => this.drained(id) });
     }
     for (const [profile, catalog] of this.catalogs) if (!profiles.has(profile)) {
       catalog.close(); this.catalogs.delete(profile);
@@ -76,6 +89,77 @@ export class Remote {
       }
       catalog.update([...this.destinations.values()].filter(d => d.machine.profiles.includes(profile)));
     }
+    this.options.changed?.();
+  }
+  versions() { return this.known.size ? Object.fromEntries(this.known) : undefined; }
+  private record(machine: Machine, versions: MachineVersions) {
+    if (!this.machines.some(m => m.id === machine.id && sameRuntime(machine, m))) return;
+    this.known.set(machine.id, versions);
+    if (!versions.busy) this.options.remember?.(machine, versions);
+    this.options.changed?.();
+  }
+  private async inspect(machine: Machine, link: Connection) {
+    const { pi, optchat, updatable, maintenance } = await link.probe();
+    if (link.closed || this.checking.has(machine.id) || !pi?.version) return;
+    const versions: MachineVersions = { pi: pi?.version, optchat: optchat?.version, updatable, ...(!maintenance && { oldHelper: true }) };
+    this.record(machine, versions);
+    if (maintenance && versions.pi && versions.optchat) await this.restart(machine, link);
+  }
+  /** Only already-open connections are reconsidered when a link becomes idle or a window closes. */
+  private drained(id: string) {
+    const d = this.destinations.get(id);
+    if (this.checking.has(id) || d?.ssh.status.status !== 'online' || !this.known.get(id)?.restart) return;
+    void d.ssh.connect().then(link => this.restart(d.machine, link)).catch(() => {});
+  }
+  private async restart(machine: Machine, link: Connection, force = false) {
+    const { id } = machine, d = this.destinations.get(id);
+    if (!d || !sameRuntime(machine, d.machine)) return;
+    const seq = (this.restarting.get(id) ?? 0) + 1;
+    this.restarting.set(id, seq);
+    const workspaces = d.machine.profiles.map(profile => ({ key: workspaceKey(d.identity, profile), link: this.catalogs.get(profile)?.link(id) }));
+    const idle = workspaces.filter(w => w.link?.idle).map(w => w.key);
+    const { workers, windows, stopped } = await link.restart({ protocol: REMOTE_PROTOCOL, keys: workspaces.map(w => w.key), idle, force });
+    if (link.closed) return;
+    if (this.restarting.get(id) === seq) {
+      this.record(machine, { ...this.known.get(id), restart: windows || !!workers.length });
+    }
+    for (const workspace of workspaces) {
+      if (stopped.includes(workspace.key)) workspace.link?.request();
+      if (!workers.includes(workspace.key)) continue;
+      // An idle event may have arrived in flight. A sleeping link needs Home's first
+      // busy/idle before it is safe to restart a worker that may have worked overnight.
+      if (workspace.link?.idle) { this.drained(id); continue; }
+      workspace.link?.confirm();
+    }
+  }
+  upgrade(machine: Machine, what: Params<'upgradeMachine'>['what'], targets: Targets) {
+    return this.account(machine, async ssh => {
+      const { id } = machine, known = this.known.get(id);
+      if (!known) throw new Error('Check this machine before updating it.');
+      this.record(machine, { ...known, busy: true, error: undefined });
+      let link: Connection | undefined;
+      try {
+        link = await ssh.connect();
+        if (what !== 'restart') {
+          const wanted = { pi: what !== 'optchat' ? targets.pi : undefined,
+            optchat: what !== 'pi' && known.updatable ? targets.optchat : undefined };
+          if (!wanted.pi && !wanted.optchat) throw new Error('No automatic update available. Check this machine.');
+          const { pi, optchat, updatable } = await link.upgrade(wanted, REMOTE_PROTOCOL);
+          this.record(machine, { pi, optchat, updatable, busy: true });
+        } else {
+          // Wake Home for any unfinished connected windows before stopping their Pis, so their handoffs are delivered.
+          const profiles = this.options.unfinished?.(id) ?? [];
+          await Promise.all(profiles.map(profile => this.ready(profile, id)));
+        }
+        await this.restart(machine, link, what === 'restart');
+        this.record(machine, { ...this.known.get(id), busy: false });
+      } catch (error) {
+        // Pi may have updated successfully before the plugin failed. Refresh the snapshot, never retry an install.
+        const disk = await link?.probe().catch(() => undefined);
+        const current = disk?.pi?.version && { pi: disk.pi.version, optchat: disk.optchat?.version, updatable: disk.updatable, oldHelper: !disk.maintenance || undefined };
+        this.record(machine, { ...this.known.get(id), ...current, busy: false, error: reason(error) });
+      }
+    });
   }
   /** Snapshot of the existing SSH transports. Never connect to draw Settings. */
   connections() {
@@ -137,6 +221,19 @@ export class Remote {
   check(machine: Machine, terminal: boolean, plan?: string) {
     return this.account(machine, async (ssh, active) => {
       const result = await checkMachine(machine, ssh, terminal, this.closing.signal, plan, this.options.transport?.launch);
+      if (ssh.status.status === 'online') {
+        const { pi, optchat, updatable } = result;
+        // Older v14 helpers expose package provenance only in probe, not check.
+        const link = await ssh.connect();
+        if (updatable === undefined) {
+          const disk = await link.probe().catch(() => undefined);
+          if (disk) this.record(machine, { pi: disk.pi?.version, optchat: disk.optchat?.version, updatable: disk.updatable, ...(!disk.maintenance && { oldHelper: true }) });
+        } else this.record(machine, { pi, optchat, updatable });
+        if (updatable !== undefined && result.status === 'ready') {
+          try { await this.restart(machine, link); }
+          catch (error) { this.record(machine, { ...this.known.get(machine.id), error: reason(error) }); }
+        }
+      }
       if (active && result.status === 'ready') {
         for (const catalog of this.catalogs.values()) catalog.checked(ssh);
         // A repaired Pi doesn't cause another SSH transition when the transport was healthy all along.
@@ -290,6 +387,8 @@ class Link {
     }
     return this.waiting.promise;
   }
+  get idle() { return this.confirmed && !!this.socket && !this.socket.destroyed && !this.release; }
+  confirm() { if (!this.socket && !this.opening) this.request(); }
   busy(active: boolean, useMemory?: boolean) {
     // The first busy/idle confirms that the worker accepted Home's hello. Opening the mux stream does not.
     if (!this.socket || this.socket.destroyed) return;
@@ -297,7 +396,7 @@ class Link {
     this.confirmed = true; this.failure = undefined; this.delay = 1000; this.wanted = false;
     if (this.connection) this.replica.ready(this.connection, active, useMemory);
     if (active) this.release ??= this.connection?.hold();
-    else { this.release?.(); this.release = undefined; }
+    else { this.release?.(); this.release = undefined; this.destination.drained(); }
   }
   request() { this.wanted = true; this.online(); }
   clearCooldown() {

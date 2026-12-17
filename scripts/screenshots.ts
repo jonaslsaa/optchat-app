@@ -1,5 +1,5 @@
 import { importPage } from '../test/import-page.ts';
-import { machinePage } from '../test/machine-page.ts';
+import { machinePage, updatePage } from '../test/machine-page.ts';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -249,6 +249,23 @@ async function pictures(browser: Browser, control: Client) {
   // and then for what moves (a row that opens, 200 ms) to have come to rest.
   const shot = async (page: Page, name: string, hovered?: Locator) => { await (hovered ? hovered.hover() : page.mouse.move(0, 0)); await page.waitForLoadState('networkidle'); await page.waitForFunction(() => !document.querySelector('[aria-busy=true]')); await page.waitForTimeout(300); await page.screenshot({ path: join(out, `${name}.png`) }); console.log(join(out, `${name}.png`)); };
   const say = async (page: Page, text: string, key = 'Enter') => { await page.getByRole('textbox', { name: 'Message' }).fill(text); await page.keyboard.press(key); };
+
+  // Last-known remote versions in the update menu and the same actions on machine cards.
+  for (const dark of [false, true]) {
+    const page = await open(['work'], { width: 1000, height: 840, dark: dark || allDark }), suffix = dark ? '-dark' : '';
+    await updatePage(page, 'work');
+    await page.getByRole('button', { name: 'Updates: 3 available' }).click();
+    await shot(page, `379-remote-updates${suffix}`);
+    await page.getByRole('button', { name: 'Restart Pi on builder' }).click();
+    await shot(page, `380-remote-restart${suffix}`);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('tab', { name: 'Machines' }).click();
+    await page.setViewportSize({ width: 1000, height: 1050 });
+    await page.getByRole('button', { name: 'Update pi-optchat on lab' }).waitFor();
+    await shot(page, `381-machine-updates${suffix}`);
+    await page.context().close();
+  }
 
   // A profile without remote access can still bring history home from a configured SSH account.
   {

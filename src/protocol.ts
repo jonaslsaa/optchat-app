@@ -155,13 +155,20 @@ export type PackageChange = Static<typeof PackageChange>;
 const MachineProfile = Type.Object({ id: MachineId, profile: Type.String() });
 const MachineMemory = Type.Object({ state: Type.Enum(['idle', 'syncing', 'complete', 'offline', 'failed', 'deleted']), error: Type.Optional(Type.String()) });
 const Machines = Type.Object({ machines: Type.Array(Machine) });
+export const MachineVersions = Type.Object({
+  pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()), updatable: Type.Optional(Type.Boolean()),
+  restart: Type.Optional(Type.Boolean()), busy: Type.Optional(Type.Boolean()), error: Type.Optional(Type.String()),
+  oldHelper: Type.Optional(Type.Boolean()),
+});
+export type MachineVersions = Static<typeof MachineVersions>;
+const Versions = Type.Optional(Type.Record(Type.String(), MachineVersions));
 const Connections = Type.Record(Type.String(), Type.Enum(['disconnected', 'connecting', 'online', 'offline']));
 /** The providers the app starts a sign-in for, by Pi's name for them: the ones Pi signs in to with an account, in the browser.
  * A sign-in is only ever started for one of these. */
 const Account = Type.Enum(['anthropic', 'openai-codex', 'github-copilot']);
 /** A setup check is a snapshot, not a connection indicator. Only an explicit install may echo the plan. */
 const MachineCheck = Type.Object({
-  status: Type.Enum(['ready', 'install', 'login', 'error']), message: Type.String(), plan: Type.Optional(Type.String()),
+  updatable: Type.Optional(Type.Boolean()), status: Type.Enum(['ready', 'install', 'login', 'error']), message: Type.String(), plan: Type.Optional(Type.String()),
   command: Type.Optional(Type.String()), terminal: Type.Optional(Type.Boolean()), signIns: Type.Optional(Type.Record(Account, Type.String())),
   node: Type.Optional(Type.String()), pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()),
 });
@@ -185,6 +192,7 @@ const Installed = Type.Enum(['pi', 'optchat']);
  * (`providers`: those that are; `terminal`: the app can open a terminal here for Pi's sign-in, `signIn`). `job` is an install in progress or its result (a failure goes away once the requested version is installed). `line` is the latest line it
  * printed, `command` the command that failed (if one ran), and `output` the end of what it printed. */
 export const Setup = Type.Object({
+  targets: Type.Optional(Type.Object({ pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()) })),
   pi: Type.Intersect([Need, Type.Object({ shell: Type.Optional(Type.String()) })]),
   optchat: Need,
   login: Type.Intersect([Need, Type.Object({ providers: Type.Array(Type.String()), terminal: Type.Optional(Type.Boolean()) })]),
@@ -497,12 +505,13 @@ export const methods = {
   importStatus: method(Type.Object({ profile: Type.String() }), Status),
 
   /** Machines set up for this home, including ones no profile uses yet. */
-  machines: method(none, Type.Object({ ...Machines.properties, connections: Connections })),
+  machines: method(none, Type.Object({ ...Machines.properties, connections: Connections, versions: Versions })),
   /** User packages of this Pi or a saved machine's. With a change, return the new inventory. */
   packages: method(Type.Object({ machine: Type.Optional(MachineId), change: Type.Optional(PackageChange) }), Type.Object({ packages: Type.Array(PiPackage) })),
   /** Last observed sync state; reading it never wakes SSH. Delete removes just the offline copy until next use. */
   machineMemory: method(MachineProfile, MachineMemory),
   deleteMachineMemory: method(MachineProfile, MachineMemory),
+  upgradeMachine: method(Type.Object({ id: MachineId, what: Type.Enum(['pi', 'optchat', 'all', 'restart']) }), none),
   checkMachine: method(Type.Object({ id: MachineId }), MachineCheck),
   installMachine: method(Type.Object({ id: MachineId, plan: Type.String({ minLength: 1 }) }), MachineCheck),
   signInMachine: method(Type.Object({ id: MachineId, provider: Type.Optional(Account) }), none),
@@ -567,7 +576,7 @@ export const Push = Type.Union([
   Type.Object({ push: Type.Literal('record'), window: Type.String(), seq: id, record: PiRecord }),
   Type.Object({ push: Type.Literal('settings'), settings: Settings }),
   Type.Object({ push: Type.Literal('machines'), ...Machines.properties }),
-  Type.Object({ push: Type.Literal('connections'), connections: Connections }),
+  Type.Object({ push: Type.Literal('connections'), connections: Connections, versions: Versions }),
   Type.Object({ push: Type.Literal('setup'), setup: Setup }),
   Type.Object({ push: Type.Literal('update'), update: Updating }),
 ]);

@@ -1,5 +1,5 @@
 import type { Page } from 'playwright-core';
-import type { MachineCheck, PiPackage, Result, Setup } from '../src/protocol.ts';
+import type { MachineCheck, Params, PiPackage, Result, Setup } from '../src/protocol.ts';
 import { missingLogin } from '../src/server/setup.ts';
 import { machineLogin, signInCommand } from '../src/server/remote/onboarding.ts';
 
@@ -75,4 +75,42 @@ export async function machinePage(page: Page, manual = false) {
     });
   });
   return fixture;
+}
+
+/** Last-known versions on four remote accounts, without ever opening SSH. */
+export async function updatePage(page: Page, profile: string, options?: { fail?: string; appUpdate?: { state: 'ready'; version: string } }) {
+  const targets = { pi: '1.10.0', optchat: '0.15.3' };
+  const setup: Setup = {
+    pi: { state: 'ok', version: targets.pi, checked: true }, optchat: { state: 'ok', version: targets.optchat, checked: true },
+    login: { state: 'ok', providers: ['anthropic'] }, targets,
+  };
+  const { machines, connections, versions }: Result<'machines'> = {
+    machines: ['studio', 'lab', 'builder', 'gpu'].map(id => ({ id, host: id, profiles: [profile] })),
+    connections: { studio: 'online', lab: 'disconnected', builder: 'online', gpu: 'offline' },
+    versions: { studio: targets, lab: { pi: '1.9.1', optchat: '0.15.2', updatable: true }, builder: { ...targets, restart: true }, gpu: { optchat: '0.15.1', updatable: true } },
+  };
+  const calls: (Params<'upgradeMachine'> | { app: true })[] = [];
+  await page.routeWebSocket('**/*', socket => {
+    const server = socket.connectToServer();
+    server.onMessage(data => { if (JSON.parse(String(data)).push !== 'setup') socket.send(data); });
+    socket.onMessage(data => {
+      const { id, method, params } = JSON.parse(String(data));
+      const send = (result: unknown) => socket.send(JSON.stringify({ id, result }));
+      switch (method) {
+        case 'setup': return send(setup);
+        case 'update': return send({ update: options?.appUpdate ?? { state: 'idle', looked: true } });
+        case 'updateNow': calls.push({ app: true }); return send({});
+        case 'machines': return send({ machines, connections, versions });
+        case 'machineMemory': return send({ state: params.id === 'gpu' ? 'offline' : 'complete' });
+        case 'upgradeMachine':
+          calls.push(params);
+          versions[params.id] = options?.fail === params.id ? { ...versions[params.id], error: 'SSH disconnected' } : targets;
+          socket.send(JSON.stringify({ push: 'connections', connections, versions }));
+          return send({});
+        default: server.send(data);
+      }
+    });
+  });
+  await page.reload();
+  return calls;
 }

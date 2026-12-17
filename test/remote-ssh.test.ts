@@ -550,6 +550,7 @@ test('a helper from before Packages keeps its sessions and still answers other r
   await once(old, 'listening');
   const ssh = machine(), link = await ssh.connect();
   await assert.rejects(link.packages(), /older OptChat helper/);
+  await assert.rejects(link.upgrade({ pi: '1.7.0' }, 1), /older OptChat helper/);
   await assert.rejects(scanHistory(ssh), /older OptChat helper/);
   assert.equal(await link.ping(), 'pong');
 });

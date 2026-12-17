@@ -1,5 +1,5 @@
 import { importPage } from './import-page.ts';
-import { machinePage } from './machine-page.ts';
+import { machinePage, updatePage } from './machine-page.ts';
 import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -4047,6 +4047,35 @@ test('with motion on, what you open comes in, and with less motion it is there a
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[class~="enter"]')].filter(entering => getComputedStyle(entering).opacity !== '1').map(entering => entering.outerHTML.slice(0, 80))), []);
     await page.context().close();
   }
+});
+
+test('Update all updates an on-demand machine but never forces a restart; the machine card asks first', async () => {
+  const page = await open('chat'), calls = await updatePage(page, 'chat');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Updates: 3 available').click();
+  assert.ok(await button('Update pi-optchat on gpu').isDisabled());
+  await button('Update all').click();
+  await button('Updates: 1 available').waitFor();
+  assert.deepEqual(calls, [{ id: 'lab', what: 'all' }]);
+  await page.keyboard.press('Escape');
+  await button('Settings').click();
+  await page.getByRole('tab', { name: 'Machines' }).click();
+  assert.equal(await button('Update pi-optchat on lab').count(), 0);
+  await button('Restart Pi on builder').click();
+  await page.getByText(/interrupts agents and connected windows/).waitFor();
+  assert.equal(calls.length, 1);
+  await button('Restart now').click();
+  await page.getByRole('region', { name: 'Updates on builder' }).waitFor({ state: 'detached' });
+  assert.deepEqual(calls[1], { id: 'builder', what: 'restart' });
+});
+
+test('a failing remote machine in Update all does not block the app update', async () => {
+  const page = await open('chat'), calls = await updatePage(page, 'chat', { fail: 'lab', appUpdate: { state: 'ready', version: '1.6.4' } });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Updates: 4 available').click();
+  await button('Update all').click();
+  await page.getByRole('alert').filter({ hasText: 'SSH disconnected' }).waitFor();
+  assert.deepEqual(calls, [{ id: 'lab', what: 'all' }, { app: true }]);
 });
 
 test('the update button is always at the sidebar\'s foot, opens what is out of OptChat, Pi and pi-optchat, and does only what you click', async () => {

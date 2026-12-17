@@ -72,6 +72,7 @@ export interface State {
   /** The machines set up for this home and the aliases your SSH config names, the latter only once Settings has read them. */
   machines?: Machine[];
   connections?: Result<'machines'>['connections'];
+  versions?: Result<'machines'>['versions'];
   sshHosts?: string[];
   /** Checking and installing continue even when Settings is closed. No check ever grants access. */
   machineChecks?: Record<string, MachineCheck | 'checking' | 'installing'>;
@@ -304,7 +305,7 @@ export class App {
     this.set({ connection: 'open', profiles: names, tabs, profile, selected, shelves, sidebar, sidebarWidth, windows: ordered(windows.windows),
       live: kept(this.state.live), sessions, models: kept(this.state.models), commands: kept(this.state.commands), attached: typed(this.state.attached), error: undefined });
     // None is waited for: looking for Pi takes a moment, and the chat does not need it to show.
-    void this.ask('machines', {}).then(result => result && this.set({ ...result, history: undefined }));
+    void this.ask('machines', {}).then(result => result && this.set({ ...result, versions: result.versions, history: undefined }));
     void this.ask('settings', {}).then(settings => settings && this.set({ settings }));
     void this.readThemes();
     void this.ask('update', {}).then(said => said && this.set({ update: said.update }));
@@ -358,13 +359,18 @@ export class App {
   /** Check for updates: what Pi and pi-optchat are out (the setup, looked at again), and, where the app updates itself, a look
    * for its own, which says what it found in the update button alone. */
   checkUpdates() { return Promise.all([this.checkSetup(true), this.state.update && this.ask('updateNow', { look: true })]); }
-  /** Update all: Pi and pi-optchat, one after the other, and then, once both went well, the app's own update, which asks
-   * before it restarts (it stops every chat), as its Restart and Download do. The server answers once its installs have
-   * ended, with whether they worked; a connection that closes meanwhile is no answer, and the app's update is not asked. */
+  async upgradeMachine(params: Params<'upgradeMachine'>) {
+    const result = await this.ask('upgradeMachine', params);
+    return !!result && !this.state.versions?.[params.id]?.error;
+  }
+  /** Update all: start the requested machines alongside the local installs. Only then, if local installs succeeded,
+   * ask for the app's own update, which can restart the app. Remote failures stay on their own rows and never block
+   * the app's update. Never force a remote restart here. */
   async updateAll() {
-    const { installs, lines } = updates(this.state), app = lines.some(line => line.action && line.action.kind !== 'install');
-    if (installs && !(await this.install('all', true))?.done) return;
-    if (app) await this.update();
+    const { installs, lines, remote } = updates(this.state);
+    const local = installs ? this.install('all', true).then(result => !!result?.done) : Promise.resolve(true);
+    const [ok] = await Promise.all([local, ...remote.flatMap(({ upgrade }) => upgrade ? [this.upgradeMachine(upgrade)] : [])]);
+    if (ok && lines.some(line => line.action && line.action.kind !== 'install')) await this.update();
   }
   /** Changes the settings it names; every page gets them all as the server kept them. */
   saveSettings(change: Params<'setSettings'>) { return this.ask('setSettings', change); }
@@ -377,18 +383,19 @@ export class App {
   openThemes() { return this.ask('openThemes', {}); }
   /** The machines, and the aliases of your SSH config to start a new one from, as they are now. */
   async readMachines() {
-    const [machines, ssh] = await Promise.all([this.ask('machines', {}), this.ask('sshHosts', {})]);
-    if (machines) this.machinesChanged(machines.machines);
-    if (ssh) this.set({ sshHosts: ssh.hosts });
+    await Promise.all([
+      this.ask('machines', {}).then(snapshot => snapshot && this.machinesChanged(snapshot.machines, snapshot)),
+      this.ask('sshHosts', {}).then(ssh => ssh && this.set({ sshHosts: ssh.hosts })),
+    ]);
   }
-  private machinesChanged(machines: Machine[]) {
+  private machinesChanged(machines: Machine[], { connections, versions }: Pick<State, 'connections' | 'versions'> = this.state) {
     // Don't show an old install offer or readiness result after the destination has changed in another page.
     const machineChecks = { ...this.state.machineChecks }, history = { ...this.state.history };
     for (const old of this.state.machines ?? []) {
       const next = machines.find(machine => machine.id === old.id);
       if (!next || needsCheck(old, next)) { delete machineChecks[old.id]; delete history[old.id]; }
     }
-    this.set({ machines, machineChecks, history });
+    this.set({ machines, machineChecks, history, connections, versions });
   }
   async packages(machine?: Machine, change?: Params<'packages'>['change']) {
     if (machine) {
@@ -625,7 +632,7 @@ export class App {
     if (push.push === 'challenge') { if (this.login?.attempt === push.attempt) this.login.show(push); return; }
     if (push.push === 'settings') { this.set({ settings: push.settings }); return; }
     if (push.push === 'setup') { this.set({ setup: push.setup }); return; }
-    if (push.push === 'connections') { this.set({ connections: push.connections }); return; }
+    if (push.push === 'connections') { this.set({ connections: push.connections, versions: push.versions }); return; }
     if (push.push === 'machines') { this.machinesChanged(push.machines); return; }
     if (push.push === 'update') { this.set({ update: push.update }); return; }
     if (push.push === 'window') {

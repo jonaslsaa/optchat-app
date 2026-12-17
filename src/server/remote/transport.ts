@@ -3,7 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { helper, sshArgs, type Target } from './bootstrap.ts';
-import { Mux, VERSION, type Control, type Request, type WorkerSpec } from './mux.ts';
+import { Mux, VERSION, type Control, type Request, type Restart, type Targets, type WorkerSpec } from './mux.ts';
 import type { Check, Checked, Probe } from './probe.ts';
 
 type State = { status: 'disconnected' | 'connecting' } | { status: 'online'; boot: string }
@@ -189,9 +189,11 @@ class Connection {
     try { return await this.request(request).finally(this.hold()); }
     catch (error) {
       if (!(error instanceof Error) || error.message !== 'Unknown operation') throw error;
-      throw new Error('This machine is running an older OptChat helper. Finish its agents and remove its connected windows, then quit OptChat for a few minutes so the helper can exit.');
+      throw new Error('This machine is running an older OptChat helper. Finish its agents and remove its connected windows, then quit OptChat for about 12 minutes so the worker and helper can exit.');
     }
   }
+  upgrade(targets: Targets, protocol: number) { return this.optional({ op: 'upgrade', pi: this.pi, targets, protocol }) as Promise<Checked>; }
+  restart(spec: Restart) { return this.optional({ op: 'restart', pi: this.pi, ...spec }) as Promise<{ windows: boolean; workers: string[]; stopped: string[] }>; }
   probe() { return this.request({ op: 'probe', pi: this.pi }).finally(this.hold()) as Promise<Probe>; }
   ensure(worker: WorkerSpec) { return this.request({ op: 'worker', worker: { ...worker, pi: this.pi } }).finally(this.hold()); }
   open(stream: Duplex, kind: Parameters<Mux['open']>[1]) {

@@ -58,14 +58,16 @@ async function owner(t: TestContext, home: string, name: string, mode?: 'retry' 
   } };
 }
 
-function accountFor(t: TestContext, home: string, idleMs = 300) {
+function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: { owned?: (profile: string) => Promise<void>; unfinished?: (machine: string) => string[] }) {
   const account = temporaryHome(), pi = join(account, 'pi');
   const plugin = fileURLToPath(import.meta.resolve('pi-optchat/package.json'));
   mkdirSync(join(account, 'project'));
   writeFileSync(pi, `#!${process.execPath}
     const fs = require('node:fs'), path = require('node:path');
     if (process.argv[2] === '--offline') return console.log('provider model context');
-    if (process.argv[2] === '--version') return console.log('1.6.0');
+    const version = path.join(process.env.HOME, 'version');
+    if (process.argv[2] === '--version') return console.log(fs.existsSync(version) ? fs.readFileSync(version, 'utf8') : '1.6.0');
+    if (process.argv[2] === 'update' && process.argv[3] === 'self') return fs.writeFileSync(version, '1.7.0');
     if (process.argv[2] === 'list') return console.log(path.dirname(${JSON.stringify(plugin)}));
     if (process.argv.includes('--optchat-worker-window') || process.argv.includes('--no-extensions')) {
       const session = process.argv[process.argv.indexOf('--session') + 1];
@@ -107,7 +109,7 @@ function accountFor(t: TestContext, home: string, idleMs = 300) {
     require('node:assert/strict').deepEqual(process.argv.slice(2,6), ['--mode','rpc','--no-session','--optchat-worker']);
     const dir = process.argv[6];
     setInterval(() => { if (!fs.existsSync(dir)) process.exit(); }, 250);
-    process.stdin.on('end', () => process.exit()).resume();
+    process.stdin.on('end', () => { fs.rmSync(path.join(dir, 'remote.sock'), { force: true }); process.exit(); }).resume();
     require('node:net').createServer(socket => {
       require('node:readline').createInterface({input: socket}).on('line', line => {
         if (fs.existsSync(path.join(process.env.HOME, 'refuse'))) return socket.destroy();
@@ -116,7 +118,7 @@ function accountFor(t: TestContext, home: string, idleMs = 300) {
     }).listen(path.join(dir,'remote.sock'));
   `, { mode: 0o700 });
   const bridges: ChildProcess[] = [], errors: string[] = [];
-  const remote = new Remote({ home, owned: async () => {}, warn: (_, message) => errors.push(message), transport: {
+  const remote = new Remote({ home, owned: hooks?.owned ?? (async () => {}), unfinished: hooks?.unfinished, warn: (_, message) => errors.push(message), transport: {
     idleMs, backoffMs: 10, launch(args) {
       const command = existsSync(join(account, 'offline')) ? 'exit 255' : existsSync(join(account, 'deny')) ? 'echo Permission denied >&2; exit 255' : args.at(-1)!;
       const child = spawn('/bin/sh', ['-c', command], { cwd: account, env: { HOME: account, PATH: '/usr/bin:/bin',
@@ -427,6 +429,104 @@ function startWindows(home: string, remote: Remote, lab: ReturnType<typeof accou
   windows.restoreRemote();
   return windows;
 }
+
+test('an update replaces only idle workers; a busy worker catches up as soon as Home reports idle', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work'), personal = await owner(t, home, 'personal', undefined, 'idle');
+  const { remote, lab, bridges } = accountFor(t, home, 15_000);
+  remote.configure('home', [lab]);
+  await until(() => !!work.machines.length && !!personal.machines.length);
+  work.send('lab'); personal.send('lab');
+  await until(() => !!work.replies.length && !!personal.replies.length && !!remote.versions()?.lab?.pi);
+  assert.equal(remote.versions()?.lab.pi, '1.6.0');
+  await remote.upgrade(lab, 'pi', { pi: '1.7.0' });
+  assert.partialDeepStrictEqual(remote.versions()?.lab, { pi: '1.7.0', restart: true });
+  await until(() => personal.replies.length === 2);
+  assert.notEqual(personal.replies[1].pid, personal.replies[0].pid);
+  assert.equal(work.replies.length, 1);
+  work.send('lab', 'idle');
+  await until(() => work.replies.length === 2 && !remote.versions()?.lab.restart);
+  assert.notEqual(work.replies[1].pid, work.replies[0].pid);
+  assert.equal(bridges.length, 1);
+});
+
+test('explicit Restart now replaces a busy worker', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { remote, lab } = accountFor(t, home, 15_000);
+  remote.configure('home', [lab]);
+  await until(() => !!work.machines.length);
+  work.send('lab');
+  await until(() => !!work.replies.length && !!remote.versions()?.lab?.pi);
+  await remote.upgrade(lab, 'pi', { pi: '1.7.0' });
+  assert.equal(remote.versions()?.lab.restart, true);
+  assert.equal(work.replies.length, 1);
+  await remote.upgrade(lab, 'restart', {});
+  await until(() => work.replies.length === 2 && !remote.versions()?.lab.restart);
+  assert.notEqual(work.replies[1].pid, work.replies[0].pid);
+});
+
+test('an idle unfinished remote window waits for explicit restart and wakes Home before stopping', async t => {
+  const home = temporaryHome(), woken: string[] = [];
+  await owner(t, home, 'work', undefined, 'idle');
+  let windows: Windows;
+  const { remote, lab } = accountFor(t, home, 15_000, {
+    owned: async profile => { woken.push(profile); },
+    unfinished: id => windows.list().windows.filter(w => w.machine === id && !w.completed && w.status !== 'stopped').map(w => w.profile),
+  });
+  windows = startWindows(home, remote, lab);
+  t.after(() => windows.shutdown());
+  const { window: state } = await windows.open({ profile: 'work', role: 'connected', machine: lab.id });
+  const window = state.id;
+  await windows.prompt({ window, text: 'first' });
+  const messages = async () => (await windows.command({ window, command: { type: 'get_messages' } })).data;
+  const before = await messages();
+  await remote.upgrade(lab, 'pi', { pi: '1.7.0' });
+  assert.equal(remote.versions()?.lab.restart, true);
+  assert.deepEqual(await messages(), before);
+  woken.length = 0;
+  await remote.upgrade(lab, 'restart', {});
+  assert.deepEqual(woken, ['work']);
+  assert.equal(remote.versions()?.lab.restart, false);
+  assert.equal(state.status, 'stopped');
+});
+
+test('an older v14 helper is marked oldHelper, skips restart, and records a clear error on upgrade', async t => {
+  const home = temporaryHome(), ops: string[] = [];
+  const legacyDaemon = `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    const marker = process.argv[1];
+    process.stdout.write(marker + ' ready\\n');
+    rl.on('line', line => {
+      const f = JSON.parse(line);
+      if (f.type === 'hello') return process.stdout.write(JSON.stringify({ type: 'welcome', v: f.v, boot: 'old', gen: f.gen }) + '\\n');
+      if (f.type !== 'req') return;
+      process.stderr.write('OP:' + f.op + '\\n');
+      if (f.op === 'probe') return process.stdout.write(JSON.stringify({ type: 'res', id: f.id, value: { home: '/tmp', hostname: 'old', node: { path: 'node', version: '22.0.0' }, pi: { path: 'pi', version: '1.6.0' }, optchat: { path: '/p', version: '0.15.2' }, updatable: true } }) + '\\n');
+      if (f.op === 'check') return process.stdout.write(JSON.stringify({ type: 'res', id: f.id, value: { node: '22.0.0', pi: '1.6.0', optchat: '0.15.2' } }) + '\\n');
+      process.stdout.write(JSON.stringify({ type: 'res', id: f.id, error: 'Unknown operation' }) + '\\n');
+    });
+  `;
+  const remote = new Remote({ home, owned: async () => {}, warn() {}, transport: {
+    idleMs: 15_000, backoffMs: 10, launch(args) {
+      const marker = /OPTCHAT-[0-9a-f-]+/.exec(args.at(-1)!)![0];
+      const child = spawn(process.execPath, ['-e', legacyDaemon, marker]);
+      child.stderr.setEncoding('utf8').on('data', chunk => {
+        for (const match of chunk.matchAll(/OP:(\w+)/g)) ops.push(match[1]);
+      });
+      return child;
+    },
+  } });
+  t.after(() => remote.close());
+  const old = { id: 'old', host: 'old', profiles: [] };
+  remote.configure('home', [old]);
+  const checked = await remote.check(old, false);
+  assert.equal(checked.status, 'ready');
+  assert.partialDeepStrictEqual(remote.versions()?.old, { pi: '1.6.0', optchat: '0.15.2', updatable: true, oldHelper: true });
+  assert.ok(!ops.includes('restart'));
+  await remote.upgrade(old, 'pi', { pi: '1.7.0' });
+  assert.match(remote.versions()?.old.error ?? '', /older OptChat helper/);
+  assert.equal(remote.versions()?.old.oldHelper, true);
+  assert.ok(!ops.includes('restart'));
+});
 
 test('an open remote window waits for a fresh Home seed on profile edits, not ordinary memory appends', async t => {
   const home = temporaryHome(), work = await owner(t, home, 'work', 'seed');

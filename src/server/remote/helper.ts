@@ -15,7 +15,7 @@ import { Mux, VERSION, type Control } from './mux.ts';
 import { replicaChannel } from './replica-store.ts';
 import { agentStream } from './agent.ts';
 import { Workers } from './workers.ts';
-import { check, invalidateProbeCache, piCommand, probe } from './probe.ts';
+import { check, invalidateProbeCache, packages as installed, piCommand, probe, upgrade, workerSocket } from './probe.ts';
 
 const file = process.argv[1] ?? '', root = dirname(file), socket = join(root, `daemon-v${VERSION}.sock`), logPath = join(root, 'daemon.log');
 const configuredLog = Number(process.env.OPTCHAT_DAEMON_LOG_MAX_BYTES);
@@ -129,6 +129,15 @@ async function daemon() {
   };
   const windows = new WindowService();
   const workers = new Workers(root, sleep);
+  async function restart({ keys, idle, force, pi, protocol }: Extract<Control, { op: 'restart' }>) {
+    const disk = await installed(pi);
+    if (!disk.pi?.version || !disk.optchat) throw new Error('Check Pi and pi-optchat on this machine first.');
+    await workerSocket(disk.optchat, homedir(), protocol);
+    const versions = { pi: disk.pi.version, optchat: disk.optchat.version };
+    const pending = await windows.restart(keys, versions, force);
+    const states = await Promise.all(keys.map(key => workers.restart(key, versions, force || idle.includes(key))));
+    return { windows: pending, workers: keys.filter((_, i) => states[i] === 'pending'), stopped: keys.filter((_, i) => states[i] === 'stopped') };
+  }
   const server = createServer(client => {
     clearTimeout(idle);
     bridges++;
@@ -174,6 +183,8 @@ async function daemon() {
           if (op === 'ping' || op === 'history') mux.send({ type: 'res', id, value: op === 'ping' ? 'pong' : true });
           else {
             const result = op === 'check' ? check(frame.check)
+              : op === 'upgrade' ? upgrade(frame)
+              : op === 'restart' ? restart(frame)
               : op === 'packages' ? accountPackages(frame)
               : op === 'worker' ? workers.ensure(frame.worker)
               : op === 'probe' ? probe(frame.pi) : Promise.reject(new Error('Unknown operation'));

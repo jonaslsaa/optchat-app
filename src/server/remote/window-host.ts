@@ -34,7 +34,11 @@ export function remoteHost(remote: Remote, profile: string, machine: string, win
     return withHome ? remote.ready(profile, machine) : ssh.connect();
   };
   // Stop belongs to the daemon. Don't seed a worker or sync a replica just to tear it down.
-  const stop = async (withHome: boolean) => { if (started) await call(await ready(withHome), { ...base, action: 'stop', grace }); };
+  const stop = async (withHome: boolean) => {
+    if (!started) return;
+    await call(await ready(withHome), { ...base, action: 'stop', grace });
+    destination.drained();
+  };
   return {
     machine, stop: () => stop(false), directory: directory => directory ?? cwd,
     async catalog() { return await call(await ready(), { ...base, action: 'models', pi: destination.machine.pi, cwd }) as Result<'models'>; },

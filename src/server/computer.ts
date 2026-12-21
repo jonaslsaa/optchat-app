@@ -35,14 +35,15 @@ export function computer(driver: Driver = local) {
     if (!app || !before.binary || before.daemon?.pid !== pid) throw new Error('Cua Driver setup changed. Check it again before enabling signed-in Chrome.');
     // The confirmation covers only the process the user saw. Cua waits for its socket to close.
     if (pid) await driver.run(before.binary, ['stop', '--expected-pid', String(pid)]);
-    await driver.run('/usr/bin/open', ['-n', '-g', app, '--env', `CUA_DRIVER_RS_TELEMETRY_ENABLED=${DRIVER_ENV.CUA_DRIVER_RS_TELEMETRY_ENABLED}`,
-      '--args', 'serve', '--permission-mode', 'standard', '--grant', 'existing-profile']);
+    await driver.run('/usr/bin/open', ['-n', '-g', '--env', `CUA_DRIVER_RS_TELEMETRY_ENABLED=${DRIVER_ENV.CUA_DRIVER_RS_TELEMETRY_ENABLED}`,
+      '-a', app, '--args', 'serve', '--permission-mode', 'standard', '--grant', 'existing-profile']);
     // LaunchServices returns before the daemon is listening. A successful open alone is not a grant.
     const until = Date.now() + 5_000;
     do {
       await delay(150);
       const current = await driver.probe();
-      if (current.daemon?.running && current.daemon.pid !== pid && current.daemon.existingProfileGrant) return current;
+      const { daemon } = current;
+      if (current.ready && daemon?.running && daemon.mode === 'standard' && daemon.pid !== pid && daemon.existingProfileGrant) return current;
     } while (Date.now() < until);
     throw new Error('Could not verify signed-in Chrome access. Check Cua Driver again.');
   }

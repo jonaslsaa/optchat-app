@@ -25,8 +25,8 @@ test('signed-in Chrome starts only after confirmation, stops just the confirmed 
   assert.equal(result.daemon?.pid, 22);
   assert.deepEqual(commands, [
     [binary, 'stop', '--expected-pid', '21'],
-    ['/usr/bin/open', '-n', '-g', '/Applications/CuaDriver.app', '--env', 'CUA_DRIVER_RS_TELEMETRY_ENABLED=false',
-      '--args', 'serve', '--permission-mode', 'standard', '--grant', 'existing-profile'],
+    ['/usr/bin/open', '-n', '-g', '--env', 'CUA_DRIVER_RS_TELEMETRY_ENABLED=false',
+      '-a', '/Applications/CuaDriver.app', '--args', 'serve', '--permission-mode', 'standard', '--grant', 'existing-profile'],
   ]);
 });
 
@@ -41,7 +41,7 @@ test('a cold Mac driver can start without a stop, but managed or unknown policie
   });
   assert.equal((await driver.enableChrome({})).daemon?.existingProfileGrant, true);
   for (const daemon of [{ ...standard, launchAgent: true }, { ...standard, existingProfileGrant: undefined },
-    { ...standard, mode: 'bounded' as const }, { ...standard, existingProfileGrant: true }]) {
+    { ...standard, mode: 'bounded' as const }, { ...standard, mode: 'unrestricted' as const }, { ...standard, existingProfileGrant: true }]) {
     status = { ...ready, daemon };
     assert.ok(!(await driver.probeComputer()).canEnableChrome);
     await assert.rejects(driver.enableChrome({ pid: standard.pid }), /setup changed/);

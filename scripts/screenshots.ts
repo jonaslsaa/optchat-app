@@ -196,7 +196,9 @@ await build({ logLevel: 'warn' });
 const latest = async (what: 'pi' | 'optchat') => ({ pi: '1.5.2', optchat: '0.12.2' })[what];
 // Your SSH config is not read, here or anywhere below: only the machines' own pictures have one, of their own.
 let driver: Result<'probeComputer'> = { os: 'darwin', installed: false, ready: false };
-const server = await startServer({ probe: async () => driver, home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, sshConfig: join(home, 'no-ssh-config'), gh, latest, now: () => NOW + 42_000, editors: () => new Map([['cursor', '/c'], ['vscode', '/v'], ['zed', '/z'], ['finder', '/usr/bin/open']]) });
+const server = await startServer({ driver: { probe: async () => driver, run: async command => {
+  if (command === '/usr/bin/open') driver = { ...driver, daemon: { running: true, pid: 1235, mode: 'standard', launchAgent: false, existingProfileGrant: true } };
+} }, home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, sshConfig: join(home, 'no-ssh-config'), gh, latest, now: () => NOW + 42_000, editors: () => new Map([['cursor', '/c'], ['vscode', '/v'], ['zed', '/z'], ['finder', '/usr/bin/open']]) });
 // A machine with nothing on it yet: no Pi, no profile.
 mkdirSync(join(home, 'new'));
 const fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, histories: join(home, 'mac'), pi: { command: join(home, 'no-such-pi'), args: [] }, npm: { command: process.execPath, args: [join(import.meta.dirname, '../test/fake-npm.ts')] }, latest: async what => ({ pi: '1.6.0', optchat: '0.12.2' })[what],
@@ -288,12 +290,18 @@ async function pictures(browser: Browser, control: Client) {
     await page.getByRole('button', { name: 'Recheck' }).click();
     await page.getByText('Permissions needed').waitFor();
     await shot(page, '393-computer-permissions');
-    driver = { os: 'darwin', installed: true, ready: true };
+    driver = { os: 'darwin', installed: true, ready: true, binary: '/Applications/CuaDriver.app/Contents/MacOS/cua-driver',
+      daemon: { running: true, pid: 1234, mode: 'standard', launchAgent: false, existingProfileGrant: false } };
     await page.getByRole('button', { name: 'Recheck' }).click();
     await page.getByText('Cua Driver is ready').waitFor();
     await page.getByLabel('Desktop model').selectOption('anthropic/claude-opus-5-5');
     await page.getByLabel('Desktop thinking').waitFor();
     await shot(page, '394-computer-ready');
+    await page.getByRole('button', { name: 'Enable signed-in Chrome…' }).click();
+    await shot(page, '399-computer-chrome-confirm');
+    await page.getByRole('button', { name: 'Restart and enable' }).click();
+    await page.getByText('Cua allows signed-in Chrome', { exact: false }).waitFor();
+    await shot(page, '400-computer-chrome');
     await page.getByRole('switch', { name: 'This computer' }).press('Space');
     await page.getByText('Cua Driver is ready').waitFor({ state: 'detached' });
     await shot(page, '395-computer-remote-only');

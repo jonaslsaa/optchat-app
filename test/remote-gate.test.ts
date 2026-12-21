@@ -9,7 +9,7 @@ import { describeOwner, loadConfig, lockProfile, memoryDirectory, memoryManifest
 import { Machines, workspaceKey } from '../src/server/remote/machines.ts';
 import { Remote } from '../src/server/remote/remote.ts';
 import { queueDirectory } from '../src/server/follow-ups.ts';
-import { savedWindows, saveWindow } from '../src/server/remote/window-files.ts';
+import { savedWindows, saveWindow } from '../src/server/window-files.ts';
 import { Windows } from '../src/server/windows.ts';
 import { startServer } from '../src/server/server.ts';
 import { createProfile, temporaryHome, writeMemory } from './support.ts';
@@ -362,6 +362,13 @@ test('force restarting a current helper wakes Home, stops unfinished windows and
   assert.equal(state.status, 'stopped');
   assert.notDeepEqual(ssh.status, before);
   assert.equal(await (await ssh.connect()).ping(), 'pong');
+  await windows.shutdown(); remote.close();
+  const resumed = startWindows(home, remote, lab);
+  t.after(() => resumed.shutdown());
+  const [restored] = resumed.list().windows;
+  await until(() => restored.status === 'idle' && !restored.offline);
+  assert.equal(restored.agent, state.agent);
+  await resumed.close({ window: restored.id });
 });
 
 test('an update replaces only idle workers; a busy worker catches up as soon as Home reports idle', async t => {
@@ -627,6 +634,9 @@ test('remote windows wait for Home, survive bridge and app restarts, retain dial
   assert.equal(restored.completed, undefined);
   assert.equal(readFileSync(join(account, 'pids'), 'utf8').trim().split('\n').length, 1);
   await windows.close({ window });
+  const workspace = join(account, '.optchat-remote', workspaceKey('home:lab', 'work'));
+  assert.equal(readFileSync(join(workspace, `${window.split('/')[1]}.jsonl`), 'utf8'), 'persistent');
+  assert.equal(readFileSync(join(workspace, 'ended'), 'utf8'), 'second\n', 'only Remove ends the current conversation');
   windows.restoreRemote();
   assert.deepEqual(windows.list().windows, []);
 });

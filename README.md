@@ -45,7 +45,7 @@ Each machine has its own **Computer use** switch. With Cua Driver ready there an
 
 In **Settings → Packages**, choose this computer or an SSH machine to see its Pi packages. Install from npm or Git, update or remove packages, or give a new machine the packages you use here. Pi fetches them there; OptChat doesn’t copy folders or sync settings.
 
-Choose which profiles can use it. Each one shares a full copy of its memory. Work can start while the copy catches up. To remove the copy, use the profile’s **⋯ → Delete offline copy** before turning off access. When you remove a machine, you can delete the offline copies for all profiles that still have access. OptChat closes completed, unused and stopped windows for you. If a conversation is unfinished or has queued messages, it tells you which window needs attention first.
+Choose which profiles can use it. Each one shares a full copy of its memory. Work can start while the copy catches up. To remove the copy, use the profile’s **⋯ → Delete offline copy** before turning off access. When you remove a machine, you can delete the offline copies for all profiles that still have access. OptChat closes completed and unused windows for you. If a conversation is unfinished or has queued messages, it tells you which window needs attention first.
 
 Ask your agent to send work there, or click **⌄** beside **New window** to choose the machine and a folder yourself. Work keeps going when your laptop disconnects. In an existing remote window you can queue messages and images while offline. OptChat reconnects, delivers them and brings reports back to the main chat.
 
@@ -67,6 +67,8 @@ The panel lists your subagents and the agents they started. Those working on ano
 ## Windows that hand work back
 
 Press **⌘N** on Mac or **Ctrl+N** on Linux to open a connected window for a side task on this computer. Before you send the first message, click the machine or folder above the composer to change where it runs. Your draft and images stay with you. It reads the same memory, and **Complete** hands what it did back to the main chat: its row moves to a "Handing off" shelf at the foot of the sidebar, then to "Completed", and you are taken to the main chat to see it arrive. In the main chat, each window gets one clickable line with its name, status and, if it’s remote, the machine it’s on. The handoff shows the window’s name and summary, with an “Interrupted” label if it ended unexpectedly. A handoff the main chat is still writing stays on the "Handing off" shelf, even after the app restarts.
+
+Quitting OptChat pauses unfinished local conversations. They reopen automatically with their history and any waiting agent reports. **Complete** or **Remove** ends a conversation instead. Remote windows can keep working while you’re away.
 
 If the agent is still working, **Complete** waits for it to finish. Click the clock to stop it and hand off now, or right-click the window and choose **Cancel queued completion** to keep the conversation open.
 

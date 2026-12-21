@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { WebSocket } from 'ws';
 import { connect } from '../src/client.ts';
 import type { Push, WindowState } from '../src/protocol.ts';
+import { savedWindows, saveWindow } from '../src/server/window-files.ts';
 import { queueDirectory } from '../src/server/follow-ups.ts';
 import { Agents } from '../src/server/agents.ts';
 import { Imports } from '../src/server/imports.ts';
@@ -16,7 +17,7 @@ import { startServer, type ServerOptions } from '../src/server/server.ts';
 import { Windows } from '../src/server/windows.ts';
 import { isMessage, isObject } from '../src/ui/transcript.ts';
 import { canComplete, current } from '../src/window.ts';
-import { createProfile, temporaryHome } from './support.ts';
+import { createProfile, temporaryHome, writeRun } from './support.ts';
 
 const home = temporaryHome();
 for (const name of ['work', 'busy', 'stuck', 'mute', 'bare', 'old', 'noisy']) createProfile(home, name);
@@ -331,6 +332,77 @@ test('an interrupted edit pauses the original, and a handoff cannot carry it int
   await since((await record('agent_settled')).seq);
   assert.deepEqual(await request('dequeue', { window }), { steering: [], followUp: ['unfinished'] });
   await request('complete', { window });
+});
+
+function persisted(t: TestContext, version = '0.16.1') {
+  const home = temporaryHome(), app = join(home, 'app'), profile = 'work', directory = createProfile(home, profile);
+  const bindings = queueDirectory(app, home);
+  const save = (number: number, agent: string, cwd = home, queued?: string) => {
+    const id = `${profile}/${number}`, session = join(directory, `${number}.jsonl`);
+    writeFileSync(session, '[]');
+    saveWindow(bindings, { id, profile, role: 'connected', cwd, seq: 0, status: 'idle', agent }, session);
+    if (queued) writeFileSync(join(bindings, `${encodeURIComponent(id)}.json`), JSON.stringify({ window: id, cwd, items: [{ id: 'queued', text: queued }] }));
+    return id;
+  };
+  const start = () => {
+    const windows = new Windows({ home, app, grace: 1000, cwd: () => home, versions: async () => ({ optchat: version }),
+      pi: async () => fake, catalog: async () => assert.fail(), push() {} });
+    t.after(() => windows.shutdown());
+    windows.restoreLocal();
+    return windows;
+  };
+  return { home, directory, bindings, save, start };
+}
+
+test('a deleted worktree forks into the default folder and keeps the recovered queue paused', async t => {
+  const { home, save, start } = persisted(t);
+  const window = save(1, 'w1', join(home, 'gone'), 'follow up'), windows = start();
+  await windows.commands({ window });
+  const { data } = await windows.command({ window, command: { type: 'get_state' } });
+  assert.ok(isObject(data) && Array.isArray(data.args) && data.args.includes('--fork'));
+  const state = windows.list().windows.find(w => w.id === window)!;
+  assert.equal(state.cwd, home);
+  assert.match(state.queue?.paused ?? '', /Original folder unavailable/);
+  assert.deepEqual((await windows.dequeue({ window })).followUp, ['follow up']);
+});
+
+test('Pi returning a fresh ID retires a handed-off session, never its queued messages or a sibling', async t => {
+  const { home, bindings, save, start } = persisted(t);
+  // The fake Pi publishes w1, just as a Pi that found a handoff marker issues a new ID.
+  const ended = save(1, 'earlier'), queued = save(2, 'older', home, 'unsent'), sibling = save(3, 'w1');
+  const windows = start();
+  await Promise.all([ended, queued].map(window => assert.rejects(windows.commands({ window }), /conversation ended/)));
+  await windows.commands({ window: sibling });
+  assert.deepEqual([...savedWindows(bindings)].map(w => w.id), [sibling]);
+  assert.ok(!windows.list().windows.some(w => w.id === ended));
+  assert.match(windows.list().windows.find(w => w.id === queued)?.queue?.paused ?? '', /new conversation/);
+  assert.deepEqual((await windows.dequeue({ window: queued })).followUp, ['unsent']);
+});
+
+test('Remove after a downgrade does not require an end-window RPC from the old owner', async t => {
+  const { directory, bindings, save, start } = persisted(t, '0.16.0');
+  const window = save(1, 'offline'), windows = start();
+  await assert.rejects(windows.commands({ window }), /needs pi-optchat/);
+  await windows.close({ window });
+  assert.ok(!existsSync(join(directory, 'ended')));
+  assert.deepEqual([...savedWindows(bindings)], []);
+});
+
+test('a stale owner and an interrupted handoff cannot resurrect a retired window, while an offline join still reopens', async t => {
+  const home = temporaryHome(), profile = 'work', directory = createProfile(home, profile);
+  const app = join(home, 'app'), bindings = queueDirectory(app, home);
+  for (const [number, agent] of ['legacy', 'completing', 'ended', 'offline'].entries()) {
+    saveWindow(bindings, { id: `${profile}/${number + 1}`, agent, profile, cwd: home, seq: 0, role: 'connected', status: 'idle' }, join(home, `${agent}.jsonl`));
+    if (agent !== 'offline') writeRun(directory, { id: agent, connected: true, started: 1, state: agent === 'ended' ? 'completed' : 'running',
+      window: { pid: 1, persistent: agent !== 'legacy', completing: agent === 'completing' } });
+  }
+  const windows = new Windows({ home, app, grace: 500, cwd: () => home, versions: async () => ({ optchat: '0.16.1' }),
+    pi: async () => fake, catalog: async () => assert.fail(), push() {} });
+  t.after(() => windows.shutdown());
+  assert.deepEqual(windows.list().windows.map(w => w.agent), ['offline']);
+  // Removal works even before reconnection. The owner, not the client, resolves the pending registration.
+  await windows.close({ window: 'work/4' });
+  assert.equal(readFileSync(join(directory, 'ended'), 'utf8'), 'offline\n');
 });
 
 test('a restart restores the right connected queue paused, with attachments, never in a new window', async t => {

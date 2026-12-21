@@ -1,5 +1,5 @@
-/** Remote work needs crash-safe report delivery and an explicit signal to restore deleted memory. */
-export const MINIMUM_REMOTE = '0.14.1';
+/** The owner and its joiners must both understand persistent connected windows. */
+export const PERSIST_WINDOWS = '0.16.1', MINIMUM_REMOTE = PERSIST_WINDOWS;
 
 /** Whether a version is before another, by its three numbers: a pre-release counts as its release. */
 export const older = (version: string, than: string) => {

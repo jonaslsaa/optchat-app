@@ -31,6 +31,53 @@ function page(t: TestContext, retry = 1000, poll = 3000, saved = new Map<string,
 const directory = temporaryHome();
 createProfile(directory, 'work');
 
+test('quit restores each profile’s connected session before a prompt, even after a Pi crash; Complete and Remove retire it', async t => {
+  const home = temporaryHome(), work = createProfile(home, 'work'), personal = createProfile(home, 'personal');
+  const installed = mkdtempSync(join(home, 'plugin-'));
+  writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.16.1' }));
+  writeFileSync(join(home, 'state.json'), JSON.stringify({ packages: { 'npm:pi-optchat': installed } }));
+  process.env.FAKE_PI_HOME = home;
+  t.after(() => { delete process.env.FAKE_PI_HOME; });
+  const start = () => startServer({ home, cwd: home, pi });
+  let server = await start();
+  t.after(() => server.close());
+  const one = page(t);
+  await one.app.start(server.url);
+  const open = async (profile: string) => {
+    await one.app.openProfile(profile);
+    const { id } = (await one.app.newWindow(profile))!;
+    await one.app.send(id, `remember ${profile}`);
+    await one.until(s => s.sessions[id]?.length === 2);
+    return id;
+  };
+  const first = await open('work'), second = await open('personal');
+  await one.app.send(second, 'crash');
+  await one.until(s => s.windows.find(w => w.id === second)?.status === 'stopped');
+  one.app.closeTab('work');
+  one.app.close();
+  await server.close();
+  for (const dir of [work, personal]) assert.ok(!existsSync(join(dir, 'ended')));
+
+  server = await start();
+  const two = page(t, 1000, 3000, one.saved);
+  await two.app.start(server.url);
+  await two.until(s => [first, second].every(id => s.windows.find(w => w.id === id)?.status === 'idle' && s.sessions[id]?.length === 2));
+  assert.equal(two.app.state.selected.personal, second);
+  assert.deepEqual(two.app.state.sessions, one.app.state.sessions);
+  await two.app.closeWindow(second);
+  assert.equal(readFileSync(join(personal, 'ended'), 'utf8'), 'w1\n');
+  await two.app.openProfile('work');
+  await two.app.complete(first);
+  await two.until(s => s.windows.find(w => w.id === first)?.completed === true);
+  two.app.close();
+  await server.close();
+  server = await start();
+  const three = page(t);
+  await three.app.start(server.url);
+  assert.ok(!three.app.state.windows.some(w => w.role === 'connected'));
+  assert.ok(!existsSync(join(work, 'ended')), 'Complete needs no second handoff');
+});
+
 test('a server that is away is tried again one connection at a time, and found once it is back', async t => {
   // Something that takes connections and drops them, as a server that is restarting does.
   let attempts = 0;
@@ -767,6 +814,24 @@ test('connected windows append settled turns locally instead of refetching get_m
   two.app.receive({ push: 'record', window: win.id, seq: seq + 3, record: { type: 'agent_settled' } });
   await two.until(() => fetches >= 2);
   assert.equal(fetches, 2);
+});
+
+test('a fresh page reads remote history when a stopped window wakes without an offline transition', async t => {
+  const home = temporaryHome(), id = 'work/w-restored';
+  createProfile(home, 'work');
+  const server = await startServer({ home, cwd: home, pi });
+  t.after(() => server.close());
+  const window: WindowState = { id, profile: 'work', role: 'connected', agent: 'first', cwd: home, machine: 'lab', persistent: true, status: 'stopped', seq: 0 };
+  t.mock.method(Windows.prototype, 'list', () => ({ windows: [window] }));
+  t.mock.method(Windows.prototype, 'records', () => ({ seq: 0, complete: true, records: [], ui: [] }));
+  const messages = [{ role: 'user', timestamp: 10, content: 'before restart' }];
+  t.mock.method(Windows.prototype, 'command', async () => ({ data: { messages } }));
+  const { app, until } = page(t);
+  await app.start(server.url);
+  assert.deepEqual(app.state.sessions[id], []);
+  for (const status of ['starting', 'idle'] as const) app.receive({ push: 'window', window: { ...window, status } });
+  await until(s => !!s.sessions[id]?.length);
+  assert.deepEqual(app.state.sessions[id], messages);
 });
 
 for (const machine of [undefined, 'lab']) test(`a first turn overtaking sync keeps the ${machine ? 'remote Pi’s prior conversation' : 'new conversation'} at sequence zero`, async t => {

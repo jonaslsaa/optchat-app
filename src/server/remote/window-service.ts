@@ -1,7 +1,9 @@
-import { disposable } from '../../window.ts';
+import { conversation, disposable } from '../../window.ts';
+import { readFileSync } from 'node:fs';
+import { older, PERSIST_WINDOWS } from '../versions.ts';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { generateWindowTitle } from 'pi-optchat/files';
+import { endWindow, generateWindowTitle } from 'pi-optchat/files';
 import type { PiRecord } from '../../protocol.ts';
 import { catalog, chosenFrom } from '../models.ts';
 import { Pi, reason } from '../pi.ts';
@@ -15,6 +17,14 @@ type Wire = WindowWire<ToPi, FromPi>;
 const MODEL_COMMANDS = new Set(['set_model', 'set_thinking_level', 'cycle_model', 'cycle_thinking_level']);
 const path = (name: string) => resolve(homedir(), name === '~' ? '' : name.replace(/^~\//, ''));
 const command = (pi?: string) => pi?.includes('/') ? path(pi) : pi || 'pi';
+
+/** A running worker may still be on the old extension after an update. */
+function supportsPersistence(dir: string) {
+  try {
+    const { optchat }: Targets = JSON.parse(readFileSync(join(dir, 'worker.json'), 'utf8'));
+    return optchat && !older(optchat, PERSIST_WINDOWS);
+  } catch { return false; }
+}
 
 /** The daemon owns the Pi and its pipes. A bridge owns only an attachment to that Pi. */
 export class WindowService {
@@ -47,7 +57,12 @@ export class WindowService {
     } else {
       const action = async () => {
         switch (spec.action) {
-          case 'stop': return session?.pi.stop(spec.grace);
+          case 'stop': {
+            const agent = session?.agent ?? spec.agent;
+            await session?.pi.stop(spec.grace);
+            if (agent && supportsPersistence(dir)) await endWindow(dir, agent);
+            return;
+          }
           case 'title': return generateWindowTitle(dir, spec.agent, spec.options);
           case 'models': return catalog({ command: command(spec.pi), args: [] }, path(spec.cwd), AbortSignal.timeout(30_000));
         }
@@ -66,9 +81,13 @@ class Hosted {
   private modelKnown = false;
   private readonly view: Projection;
   private readonly deadlines = new Map<string, number>();
-  constructor(dir: string, { window, cwd, profile, pi, prompt, unused }: Extract<WindowChannel, { action: 'attach' }>, exited: () => void) {
+  constructor(dir: string, { window, cwd, profile, pi, prompt, unused, persistent }: Extract<WindowChannel, { action: 'attach' }>, exited: () => void) {
     this.view = { state: { id: window, role: 'connected', profile, unused, cwd: path(cwd), seq: 0, status: 'idle' }, ui: new Map(), records: [], dropped: 0 };
     const args = ['--append-system-prompt', prompt, '--optchat-profile', profile, '--optchat-worker-window', dir, '--session', join(dir, `${window}.jsonl`)];
+    if (persistent && supportsPersistence(dir)) {
+      args.push('--optchat-persist-window');
+      this.view.state.persistent = true;
+    }
     this.pi = new Pi({ command: command(pi), cwd: path(cwd), args, env: process.env }, record => this.record(record), error => {
       this.wire?.send({ exited: true, error: this.view.fault ?? error }); exited();
     });
@@ -85,6 +104,7 @@ class Hosted {
       }
     }, () => void this.pi.stop(2000));
   }
+  get agent() { return conversation(this.view.state); }
   get disposable() { return this.ready && disposable(this.view.state); }
   private applyState(state: unknown) {
     const model = chosenFrom(state);

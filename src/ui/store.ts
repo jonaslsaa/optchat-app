@@ -642,6 +642,13 @@ export class App {
       const { window } = push, was = this.window(window.id), outside = was?.outside, live = this.state.live[window.id];
       this.put(window, push.replacement);
       if (push.error) this.set({ error: push.error });
+      // A restored Pi can wake after the page replayed an empty buffer. Remote history is available after its snapshot.
+      const waking = window.machine ? (was?.status === 'stopped' || was?.status === 'starting') && (window.status === 'idle' || window.status === 'running')
+        : was?.status === 'stopped' && window.status === 'starting';
+      if (waking && window.role === 'connected' && was?.agent && !was.offline && !window.offline) {
+        this.invalidateSession(window.id);
+        void this.session(window.id);
+      }
       // The remote Pi may have finished whole turns without this page seeing a record.
       if (was?.offline && !window.offline && window.status !== 'closed') {
         if (window.role === 'connected') this.invalidateSession(window.id);

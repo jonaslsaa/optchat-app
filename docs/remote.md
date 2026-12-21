@@ -79,7 +79,7 @@ A bare Linux x64/arm64 account without a suitable Node can opt into a private No
 
 ### Versions and folder changes
 
-Machine setup requires pi-optchat 0.14.1 or later on both machines. Local-only profiles keep their existing minimum. The app sends the current folder to Home on every link, including `~` when the field was cleared. A worker uses it for new agents without moving active runs or resumed sessions.
+Machine setup requires pi-optchat 0.16.1 or later on both machines. Local-only profiles keep their existing minimum. The app sends the current folder to Home on every link, including `~` when the field was cleared. A worker uses it for new agents without moving active runs or resumed sessions.
 
 ## Connected windows
 
@@ -101,11 +101,13 @@ with the same projection as the local server. On attach, one snapshot precedes l
 replaces the projection without invoking historical side effects. Read `records` and Pi's `get_messages`
 after reconnect for the latest view. Unanswered calls fail on a broken connection; never replay a prompt.
 
-Quit detaches from the remote Pi. Explicit close instead awaits its exit, letting the worker deliver the
-interrupted handoff to Home; `/complete` keeps the Pi open. Before removing a machine, changing its SSH
+Quit detaches from the remote Pi. A new helper with a 0.16.1+ worker also opts its window Pi into
+`--optchat-persist-window` so a stopped Pi can reclaim its conversation on restart. Explicit close stops
+the Pi and asks the worker to `endWindow` by agent ID. Older v14 helpers ignore both additions and
+continue handing off on Pi exit. The worker delivers the interrupted handoff to Home; `/complete` keeps the Pi open. Before removing a machine, changing its SSH
 address or revoking a profile’s access, `Windows.release` checks every affected window. An unfinished
 conversation, in-flight work or queued message blocks the change before any window closes. Otherwise
-completed, unused and stopped windows close against the old destination. Stop goes straight to the daemon
+completed, unused and non-persistent stopped windows close against the old destination. Closing a completed or unused window goes straight to the daemon
 without seeding the worker. Unreachable windows in this set are forgotten locally unless deletion of
 offline copies was requested, which requires a confirmed stop. `Remote.checkWindows` still rejects a
 configuration change that would leave a window bound to the wrong account.

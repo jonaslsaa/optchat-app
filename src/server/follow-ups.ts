@@ -85,7 +85,7 @@ export class FollowUps {
       if (saved.sending || saved.paused === 'uncertain') {
         this.paused = { kind: 'uncertain', reason: 'Delivery interrupted. Check the chat before resuming.' };
       } else if (!this.remote || saved.paused) {
-        const reason = !this.remote && state.role === 'connected' ? 'Recovered messages. Resume starts a new conversation.' : 'Restored after restart.';
+        const reason = !this.remote && state.role === 'connected' && !state.agent ? 'Recovered messages. Resume starts a new conversation.' : 'Restored after restart.';
         this.paused = { kind: 'manual', reason };
       }
       if (!this.remote && this.paused && state.cwd !== saved.cwd) this.paused.reason += ` Original folder unavailable. This window now uses ${state.cwd}.`;

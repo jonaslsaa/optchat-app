@@ -77,6 +77,7 @@ export function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: {
         if (process.argv.includes('--no-session') || !session.endsWith('.jsonl')) process.exit(2);
         setInterval(() => { if (!fs.existsSync(process.env.HOME)) process.exit(); }, 250);
         fs.appendFileSync(path.join(process.env.HOME,'pids'), process.pid+'\\n');
+        if (process.argv.includes('--optchat-persist-window')) fs.writeFileSync(session, 'persistent');
         role();
       }
       const messages = [];
@@ -108,7 +109,15 @@ export function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: {
     const dir = process.argv[6];
     if (process.env.DISPLAY && !process.env.PRIVATE) fs.writeFileSync(path.join(process.env.HOME, 'worker-display'), process.env.DISPLAY);
     setInterval(() => { if (!fs.existsSync(dir)) process.exit(); }, 250);
-    process.stdin.on('end', () => { fs.rmSync(path.join(dir, 'remote.sock'), { force: true }); process.exit(); }).resume();
+    process.stdin.on('end', () => { fs.rmSync(path.join(dir, 'windows.sock'), { force: true }); fs.rmSync(path.join(dir, 'remote.sock'), { force: true }); process.exit(); }).resume();
+    require('node:net').createServer(socket => {
+      require('node:readline').createInterface({input: socket}).on('line', line => {
+        const req = JSON.parse(line);
+        if (req.action !== 'end-window') return socket.destroy();
+        fs.appendFileSync(path.join(dir, 'ended'), req.text+'\\n');
+        socket.write(JSON.stringify({ kind:'reply', id:req.id })+'\\n');
+      });
+    }).listen(path.join(dir,'windows.sock'));
     require('node:net').createServer(socket => {
       require('node:readline').createInterface({input: socket}).on('line', line => {
         if (fs.existsSync(path.join(process.env.HOME, 'refuse'))) return socket.destroy();

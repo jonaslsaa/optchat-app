@@ -348,6 +348,7 @@ export async function startServer({ port = 0, driver, origins = [], ui = join(im
     if (list.length) remote.configure(machines.homeId, list, machines.versions);
     windows.restoreRemote();
   } catch (error) { console.warn('Remote machines:', error); }
+  windows.restoreLocal();
   const address = server.address() as AddressInfo;
   return {
     port: address.port, url: `ws://127.0.0.1:${address.port}/ws?token=${token}`, page: `http://127.0.0.1:${address.port}/#${token}`,

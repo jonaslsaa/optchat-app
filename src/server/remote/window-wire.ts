@@ -4,8 +4,8 @@ import type { PiRecord } from '../../protocol.ts';
 import type { Snapshot } from '../window-records.ts';
 
 export type WindowChannel = { kind: 'window'; key: string; window: string } & (
-  | { action: 'attach'; unused?: boolean; profile: string; cwd: string; pi?: string; prompt: string }
-  | { action: 'stop'; grace: number }
+  | { action: 'attach'; persistent?: boolean; unused?: boolean; profile: string; cwd: string; pi?: string; prompt: string }
+  | { action: 'stop'; grace: number; agent?: string }
   | { action: 'title'; agent: string; options: WindowTitleOptions }
   | { action: 'models'; pi?: string; cwd: string }
 );

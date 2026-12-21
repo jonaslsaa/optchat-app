@@ -1,4 +1,5 @@
 import type { Snapshot } from './window-records.ts';
+import { PERSIST_WINDOWS, older } from './versions.ts';
 import { existsSync } from 'node:fs';
 import { generateWindowTitle, type WindowTitleOptions } from 'pi-optchat/files';
 import type { PiRecord, Result, WindowState } from '../protocol.ts';
@@ -50,12 +51,12 @@ export interface WindowHost {
   /** Undefined only for the local host. */
   readonly machine: string | undefined;
   /** For a host with independent Pis: confirm stop by key even without an attachment. Idempotent, bounded by grace. */
-  stop?(key: string, grace: number): Promise<void>;
+  stop?(key: string, grace: number, agent?: string): Promise<void>;
   directory(cwd?: string, recovering?: boolean): string;
   catalog(): Promise<Result<'models'>>;
   title(profile: string, agent: string, options: WindowTitleOptions): Promise<string | undefined>;
   /** Discover first, then start synchronously if the window still wants a Pi. Events begin after start returns. */
-  prepare(window: Readonly<WindowState>): Promise<{ loaded?: Versions; start(events: WindowEvents): WindowSession }>;
+  prepare(window: Readonly<WindowState>, sessionFile?: string, fork?: boolean): Promise<{ loaded?: Versions; persistent?: boolean; start(events: WindowEvents): WindowSession }>;
 }
 
 /** What the app asks of an agent it starts, on top of what pi-optchat tells it: handed to Pi with its own
@@ -76,11 +77,19 @@ export function localHost(options: LocalOptions): WindowHost {
     },
     catalog: () => options.catalog(),
     title: (profile, agent, request) => generateWindowTitle(profileDirectory(options.home, profile), agent, request).catch(hungUp()),
-    async prepare({ profile, role, cwd }) {
+    async prepare({ profile, role, cwd }, sessionFile, fork) {
       const [{ command, args }, loaded] = await Promise.all([options.pi(), options.versions()]);
       // An owner never joins a profile that a Pi outside the app just took, nor can a joiner take ownership.
       const flags = [...args, '--append-system-prompt', PROMPT, '--optchat-profile', profile, '--optchat-connect', role === 'connected' ? 'join' : 'off'];
-      return { loaded, start({ record, exited }) {
+      const persistent = role === 'connected' && !!loaded.optchat && !older(loaded.optchat, PERSIST_WINDOWS);
+      if (persistent) flags.push('--optchat-persist-window');
+      if (sessionFile) {
+        if (!persistent) throw new Error(`Restoring this window needs pi-optchat ${PERSIST_WINDOWS} or later.`);
+        if (!existsSync(sessionFile)) throw new Error('This window’s saved Pi session is missing.');
+        // RPC refuses --session if its recorded cwd is gone. Let Pi copy the branch into the fallback folder.
+        flags.push(fork ? '--fork' : '--session', sessionFile);
+      }
+      return { loaded, persistent, start({ record, exited }) {
         const pi = new Pi({ command, args: flags, cwd, env: { OPTCHAT_COMPUTER_USE_DEFAULT: '1', ...process.env, OPTCHAT_HOME: options.home } }, record, exited);
         const stop = () => pi.stop(options.grace);
         return { online: true, request: command => pi.request(command), send: record => pi.send(record), stop, detach: stop };

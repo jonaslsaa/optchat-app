@@ -100,6 +100,7 @@ export async function fakeOwner(directory: string, clock: () => number, optchat 
         if (action === 'configure') { const patch: unknown = JSON.parse(text); checkPatch(patch); patchConfigFile(directory, patch); }
         // What pi-optchat's resumeCutOff does to the records: the main agent's own cut-off agents start again.
         else if (action === 'resume-cut-off') { for (const { cutOff: _, ...agent } of readRuns(directory).filter(run => run.cutOff && !run.parentId)) save({ ...agent, state: 'running', started: clock() }); }
+        else if (action === 'end-window') appendFileSync(join(directory, 'ended'), text + '\n');
         else if (action === 'attach') { if (!run(id = text)) throw new Error(`No subagent ${text} in this profile`); }
         else if (id && acts[action]) { const agent = run(id); if (!agent) throw new Error(`No subagent ${id} in this profile`); save(acts[action](agent, text)); }
         else throw new Error(`The fake owner knows no ${action}.`);

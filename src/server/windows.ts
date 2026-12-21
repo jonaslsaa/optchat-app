@@ -10,6 +10,7 @@ import { busy, canComplete, command, conversation, dialogTimeout, disposable } f
 import { FollowUps, queueDirectory, recovered, remoteWindowId, type SavedQueue } from './follow-ups.ts';
 import { chosen, chosenFrom, offered } from './models.ts';
 import { type PiRpc, reason } from './pi.ts';
+import { PERSIST_WINDOWS } from './versions.ts';
 import { profileDirectory } from './profiles.ts';
 import { MINIMUM_OPTCHAT, older } from './setup.ts';
 import { localHost, type LocalOptions, type Target, type Versions, type WindowHost, type WindowSession } from './window-host.ts';
@@ -28,6 +29,8 @@ interface Opened extends Projection {
   host: WindowHost;
   /** The local Pi session to reopen. Never exposed to a client. */
   sessionFile?: string;
+  /** Keep the original binding until Pi confirms this session still belongs to this conversation. */
+  reclaim?: { agent: string; fork: boolean };
   followUps: FollowUps;
   /** Direct prompts awaiting Pi acceptance, including the one that is starting Pi. Not slash commands or model lookups. */
   submitting: number;
@@ -88,8 +91,11 @@ export class Windows {
           continue;
         }
         this.connected = Math.max(this.connected, Number(state.id.split('/')[1]));
+        const original = state.cwd;
+        state.cwd = this.local.directory(original, true);
         state.status = 'stopped';
         const opened = this.remember(state, this.local, queues.get(state.id));
+        opened.reclaim = { agent: state.agent, fork: original !== state.cwd };
         opened.sessionFile = sessionFile;
         opened.initialTitle = 'done';
         queues.delete(state.id);
@@ -128,7 +134,7 @@ export class Windows {
     const { remote, home, grace } = this.options;
     if (!remote) return;
     const queues = new Map(Array.from(recovered(this.directory, home, 'remote'), item => [item.window, item]));
-    for (const state of savedWindows(this.directory)) {
+    for (const { sessionFile: _, ...state } of savedWindows(this.directory)) {
       if (!state.machine || this.windows.has(state.id)) continue;
       try {
         profileDirectory(home, state.profile);
@@ -403,10 +409,7 @@ export class Windows {
           const { profile } = opened.state, agent = conversation(opened.state);
           if (opened.sessionFile && agent) {
             const directory = profileDirectory(this.options.home, profile);
-            if (suspended(directory, agent)) {
-              await this.owned(profile);
-              await endWindow(directory, agent);
-            }
+            if (suspended(directory, agent)) await this.endLocal(profile, directory, agent);
           }
         }
       } catch (error) {
@@ -422,6 +425,17 @@ export class Windows {
       if (opened.closed && this.windows.delete(window)) { opened.state.status = 'closed'; this.changed(opened, undefined, replacement); }
     })().finally(() => { opened.closing = undefined; }));
     return {};
+  }
+  private async endLocal(profile: string, directory: string, agent: string) {
+    await this.owned(profile);
+    const main = this.get(mainId(profile));
+    // A downgrade, or a still-running older Main after an upgrade. Older owners end on disconnect.
+    if (!main.state.outside && main.loaded?.optchat && older(main.loaded.optchat, PERSIST_WINDOWS)) return;
+    try { await endWindow(directory, agent); }
+    catch (error) {
+      // An external Pi has no known version. Its only answer to an unknown action is to hang up.
+      if (!main.state.outside || reason(error) !== 'Connection to the original Pi window was lost') throw error;
+    }
   }
   rename({ window, name }: Params<'rename'>): Result<'rename'> {
     const opened = this.get(window), { state } = opened, named = name.trim();
@@ -605,8 +619,8 @@ export class Windows {
     if (!pi) throw new Error(`${id} has no Pi running: it starts on its first prompt.`);
     return pi;
   }
-  private changed({ state, sessionFile }: Opened, error?: string, replacement?: string) {
-    if (sessionFile || state.machine && this.options.remote) saveWindow(this.directory, state, sessionFile);
+  private changed({ state, sessionFile, reclaim }: Opened, error?: string, replacement?: string) {
+    if (sessionFile && (!reclaim || state.status === 'closed') || state.machine && this.options.remote) saveWindow(this.directory, state, sessionFile);
     this.options.push({ push: 'window', window: { ...state }, ...replacement && { replacement }, ...error && { error } });
   }
   /** The window's Pi, started first if it has none; a start under way is shared. `wanted`: whether the one that asks still
@@ -632,7 +646,7 @@ export class Windows {
       if (joins && !main.state.outside) await this.started(main, () => !gone()).catch(error => { closed(); throw error; });
       if (!joins && state.outside) throw new Error('This chat is running outside the app.');
     }
-    const prepared = await host.prepare(state, opened.sessionFile);
+    const prepared = await host.prepare(state, opened.sessionFile, opened.reclaim?.fork);
     closed();
     const synced = () => {
       if (opened.pi !== pi || !pi.online) return;
@@ -697,12 +711,21 @@ export class Windows {
       // A remote host runs get_state inside the daemon before sending the initial snapshot, avoiding an extra SSH round trip.
       const local = pi.wake ? await pi.wake() : await pi.request({ type: 'get_state' });
       const initial = pi.wake ? { known: snapshotModelKnown, model: snapshotModel } : { known: true, model: chosenFrom(local) };
-      if (prepared.persistent) {
-        if (!local || typeof local !== 'object' || !('sessionFile' in local) || typeof local.sessionFile !== 'string') throw new Error('This Pi did not provide a session file.');
-        opened.sessionFile = local.sessionFile;
-      }
       attached();
       if (!opens(opened)) throw new Error(opened.fault ?? `pi-optchat did not open the profile. Is pi-optchat ${MINIMUM_OPTCHAT} or newer installed in this Pi? (pi install npm:pi-optchat)`);
+      if (prepared.persistent) {
+        // Only Pi can see a handoff marker written just before a crash or while the owner was offline.
+        if (opened.reclaim && (state.agent !== opened.reclaim.agent || state.completed)) {
+          await this.retire(opened, pi);
+          throw new Error('The saved conversation ended. Resume starts a new conversation.');
+        }
+        if (!local || typeof local !== 'object' || !('sessionFile' in local) || typeof local.sessionFile !== 'string') throw new Error('This Pi did not provide a session file.');
+        opened.sessionFile = local.sessionFile;
+        if (opened.reclaim) {
+          delete opened.reclaim;
+          saveWindow(this.directory, state, opened.sessionFile);
+        }
+      }
       if (!joins) await this.options.announce?.(state.profile);
       attached();
       // The model picked before it ran. A Pi that cannot take it does not start, and says why; the pick is kept, so that the
@@ -731,6 +754,23 @@ export class Windows {
     if (state.status === 'starting') { state.status = 'idle'; this.changed(opened); }
     else if (!same(before, state.model)) this.changed(opened);
     return pi;
+  }
+  /** A fresh ID is not a continuation. Drop the retired binding, but keep any recovered queue paused. */
+  private async retire(opened: Opened, pi: WindowSession) {
+    const { state, followUps } = opened;
+    await pi.detach();
+    this.exited(opened, pi);
+    saveWindow(this.directory, { ...state, status: 'closed' });
+    delete opened.reclaim; delete opened.sessionFile;
+    if (followUps.pending) {
+      delete state.agent; delete state.completed; delete state.since; delete state.title;
+      state.name = 'Recovered queue';
+      followUps.pause('Recovered messages. Resume starts a new conversation.');
+    } else {
+      opened.closed = true;
+      this.windows.delete(state.id);
+      state.status = 'closed'; this.changed(opened);
+    }
   }
   /** Gives a Pi the model `wanted`, if any, and takes its word for what it then runs on. Pi's `set_model` picks a thinking
    * level of its own for the model, so the level is set after it. */
@@ -769,7 +809,7 @@ export class Windows {
     opened.pi = undefined; opened.ui.clear(); opened.native = false;
     state.status = 'stopped'; delete state.offline; delete state.completionQueued; delete state.stale;
     // A saved session keeps its handoff marker until Pi starts a new conversation.
-    if (!opened.sessionFile && (!state.machine || why)) delete state.completed;
+    if (!opened.sessionFile && !state.persistent && (!state.machine || why)) delete state.completed;
     if (why) state.error = why;
     opened.followUps.onExit(completed);
     this.changed(opened);

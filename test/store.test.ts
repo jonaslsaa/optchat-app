@@ -816,6 +816,24 @@ test('connected windows append settled turns locally instead of refetching get_m
   assert.equal(fetches, 2);
 });
 
+test('a fresh page reads remote history when a stopped window wakes without an offline transition', async t => {
+  const home = temporaryHome(), id = 'work/w-restored';
+  createProfile(home, 'work');
+  const server = await startServer({ home, cwd: home, pi });
+  t.after(() => server.close());
+  const window: WindowState = { id, profile: 'work', role: 'connected', agent: 'first', cwd: home, machine: 'lab', persistent: true, status: 'stopped', seq: 0 };
+  t.mock.method(Windows.prototype, 'list', () => ({ windows: [window] }));
+  t.mock.method(Windows.prototype, 'records', () => ({ seq: 0, complete: true, records: [], ui: [] }));
+  const messages = [{ role: 'user', timestamp: 10, content: 'before restart' }];
+  t.mock.method(Windows.prototype, 'command', async () => ({ data: { messages } }));
+  const { app, until } = page(t);
+  await app.start(server.url);
+  assert.deepEqual(app.state.sessions[id], []);
+  for (const status of ['starting', 'idle'] as const) app.receive({ push: 'window', window: { ...window, status } });
+  await until(s => !!s.sessions[id]?.length);
+  assert.deepEqual(app.state.sessions[id], messages);
+});
+
 for (const machine of [undefined, 'lab']) test(`a first turn overtaking sync keeps the ${machine ? 'remote Pi’s prior conversation' : 'new conversation'} at sequence zero`, async t => {
   const home = temporaryHome(), id = 'work/1';
   createProfile(home, 'work');

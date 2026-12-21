@@ -124,6 +124,16 @@ test('explicit close stops the host Pi; an unexpected exit instead leaves a stop
   assert.partialDeepStrictEqual(windows.list().windows, [{ status: 'stopped', error: 'Pi crashed' }]);
 });
 
+test('a crash after Complete keeps a persistent remote window completed and removable', async () => {
+  const { windows, events, state } = await attached();
+  state.persistent = true;
+  events.record({ ...role('abc'), statusText: JSON.stringify({ profile: 'work', id: 'abc', completed: true }) });
+  events.exited('Pi crashed');
+  assert.equal(state.completed, true);
+  await windows.release('lab', ['work']);
+  assert.deepEqual(windows.list().windows, []);
+});
+
 test('replayed settlements project status and records without naming, handing off or delivering a follow-up', async () => {
   const { windows, events, window, actions, state, link, pushes } = await attached();
   events.record(start);

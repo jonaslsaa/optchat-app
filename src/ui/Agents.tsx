@@ -6,7 +6,7 @@ import { controls, doing, handingOff, listed, named, ownAtWork, polled, stood, t
 import { dragRun } from './drop.ts';
 import { SendButton } from './Composer.tsx';
 import { Queued } from './Queued.tsx';
-import { Mark, Took, TONES } from './Rows.tsx';
+import { DesktopBadge, Mark, Took, TONES } from './Rows.tsx';
 import { escapes } from './keys.ts';
 import { app, listOf, machineName, type State } from './store.ts';
 import { FilesOffline, InRun } from './Markdown.tsx';
@@ -32,6 +32,7 @@ function Row({ state, profile, agent, depth, back, onOpen }: { state: State; pro
         <span className="flex min-w-0 items-center gap-2">
           <Mark agent={agent} />
           <span className="min-w-0 flex-1 truncate font-medium text-sm">{named(agent)}</span>
+          {agent.computer && <DesktopBadge />}
           <Machine state={state} agent={agent} />
           <span className="shrink-0 text-2xs text-muted-foreground tabular-nums"><Took agent={agent} /></span>
         </span>
@@ -49,6 +50,7 @@ export function AgentHead({ state, profile, under, id, onAgent }: { state: State
     <>
       <Button autoFocus variant="ghost-muted" size="icon-sm" aria-label="Back to the lists" title="Back (Esc)" onClick={() => onAgent()}><ArrowLeftIcon /></Button>
       <h2 title={id} className="min-w-0 flex-1 truncate font-medium text-sm">{agent ? named(agent) : state.refs[profile]?.runs[id] ?? `Agent ${id}`}</h2>
+      {agent?.computer && <DesktopBadge />}
       {agent && <Machine state={state} agent={agent} />}
     </>
   );

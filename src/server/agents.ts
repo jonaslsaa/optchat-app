@@ -67,9 +67,9 @@ export class Agents {
 
   /** Work in the owner's Pi, excluding handoffs already counted by their live window. */
   async running(profile: string, completing: ReadonlySet<string>) {
-    const count = readRuns(profileDirectory(this.home, profile)).filter(run => run.connected
-      ? handingOff(run) && !completing.has(run.id) : placement(run) === 'here' && run.state === 'running').length;
-    return count > 0 && await this.owned(profile) ? count : 0;
+    const runs = readRuns(profileDirectory(this.home, profile)).filter(run => run.connected
+      ? handingOff(run) && !completing.has(run.id) : placement(run) === 'here' && run.state === 'running');
+    if (runs.length && await this.owned(profile)) return { count: runs.length, display: runs.some(run => run.computer) };
   }
   /** Stopping the owner would also cut off agents that are paused or waiting. */
   atWork(profile: string) {
@@ -86,7 +86,7 @@ export class Agents {
     const agents = runs.map((run): Agent => {
       const { id, title, task, model, machine, started, ended, parentId, report } = run, state = !owned && workingHere(run) ? 'interrupted' : run.state;
       const headline = report?.split('\n').find(line => line.trim())?.trim().slice(0, 200);
-      return { id, ...title && { title }, task, model, ...machine && { machine, offline: this.remote?.offline(profile, machine) ?? true }, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
+      return { id, ...run.computer && { computer: true }, ...title && { title }, task, model, ...machine && { machine, offline: this.remote?.offline(profile, machine) ?? true }, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
         doing: working({ state }) ? pending(this.sessions.chat(run)?.messages ?? []) : [], ...headline && { headline } };
     });
     const ended = agents.filter(agent => !working(agent));

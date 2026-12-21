@@ -54,10 +54,10 @@ else {
   const server = await startServer({ ...options, port: PORT, changed: inked }).catch(() => startServer({ ...options, changed: inked }));
   nativeTheme.on('updated', inked);
   // The Mac does not fall asleep under agents at work (awake.ts): looked at every ten seconds, which is soon enough for a
-  // Mac that takes minutes to sleep. The screen may still go dark.
+  // Mac that takes minutes to sleep. Only a local desktop task needs the screen too.
   const look = awake({
     wanted: () => server.settings().awake, busy: server.keepAwake,
-    blocker: { start: () => powerSaveBlocker.start('prevent-app-suspension'), stop: id => powerSaveBlocker.stop(id) },
+    blocker: powerSaveBlocker,
   });
   setInterval(() => void look(), 10_000);
   /** A quit that is not asked about: a restart into an update, which its own question was about, or a signal, which nobody

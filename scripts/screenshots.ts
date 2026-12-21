@@ -7,6 +7,7 @@ import type { Browser, Locator, Page } from 'playwright-core';
 import { build } from 'vite';
 import { connect, type Client } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
+import type { Result } from '../src/protocol.ts';
 import { startServer } from '../src/server/server.ts';
 // pi-optchat's own lock, which only Pi takes: here it stands for a Pi in a terminal.
 import { defaults, describeOwner, lockProfile } from 'pi-optchat/files';
@@ -194,7 +195,8 @@ await build({ logLevel: 'warn' });
 // own); on the machine with nothing on it yet, a newer minor of Pi is out, which the setup tells of.
 const latest = async (what: 'pi' | 'optchat') => ({ pi: '1.5.2', optchat: '0.12.2' })[what];
 // Your SSH config is not read, here or anywhere below: only the machines' own pictures have one, of their own.
-const server = await startServer({ home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, sshConfig: join(home, 'no-ssh-config'), gh, latest, now: () => NOW + 42_000, editors: () => new Map([['cursor', '/c'], ['vscode', '/v'], ['zed', '/z'], ['finder', '/usr/bin/open']]) });
+let driver: Result<'probeComputer'> = { os: 'darwin', installed: false, ready: false };
+const server = await startServer({ probe: async () => driver, home, app: join(home, 'app'), cwd: home, histories: join(home, 'mac'), pi, sshConfig: join(home, 'no-ssh-config'), gh, latest, now: () => NOW + 42_000, editors: () => new Map([['cursor', '/c'], ['vscode', '/v'], ['zed', '/z'], ['finder', '/usr/bin/open']]) });
 // A machine with nothing on it yet: no Pi, no profile.
 mkdirSync(join(home, 'new'));
 const fresh = await startServer({ home: join(home, 'new'), app: join(home, 'new', 'app'), cwd: home, histories: join(home, 'mac'), pi: { command: join(home, 'no-such-pi'), args: [] }, npm: { command: process.execPath, args: [join(import.meta.dirname, '../test/fake-npm.ts')] }, latest: async what => ({ pi: '1.6.0', optchat: '0.12.2' })[what],
@@ -249,6 +251,50 @@ async function pictures(browser: Browser, control: Client) {
   // and then for what moves (a row that opens, 200 ms) to have come to rest.
   const shot = async (page: Page, name: string, hovered?: Locator) => { await (hovered ? hovered.hover() : page.mouse.move(0, 0)); await page.waitForLoadState('networkidle'); await page.waitForFunction(() => !document.querySelector('[aria-busy=true]')); await page.waitForTimeout(300); await page.screenshot({ path: join(out, `${name}.png`) }); console.log(join(out, `${name}.png`)); };
   const say = async (page: Page, text: string, key = 'Enter') => { await page.getByRole('textbox', { name: 'Message' }).fill(text); await page.keyboard.press(key); };
+
+  // Optional setup: only Check setup runs a probe. A desktop task stays an agent, in both lists.
+  {
+    const directory = createProfile(home, 'studio');
+    seed(directory, 1, NOW, [[
+      ['user', 'Can you check how the landing page looks on a phone?'],
+      ['tool', 'computer {"title":"Check mobile layout","task":"Open the preview in Chrome at phone width."}'],
+      ['echo', 'computer: Started: d35c709a. Its report will arrive automatically.'],
+      ['talk', 'I’ll check the preview in Chrome.'],
+    ]]);
+    writeRun(directory, { id: 'd35c709a', title: 'Check mobile layout', computer: true, state: 'running', started: NOW + 20_000 });
+    const page = await open(['studio'], { width: 1280, height: 820 });
+    const unlock = await lockProfile(directory, describeOwner({ profile: 'studio', pid: process.pid, host: 'mac', cwd: home }));
+    try {
+      await page.getByRole('button', { name: 'Agents and GitHub' }).click();
+      await page.getByRole('complementary').getByText('Desktop').waitFor();
+      await page.getByRole('list', { name: 'The agents it started' }).getByText('Desktop').waitFor();
+      await shot(page, '395-computer-agent');
+    } finally { await unlock(); }
+    await page.getByRole('button', { name: 'Close the panel' }).click();
+    await page.setViewportSize({ width: 1000, height: 820 });
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('tab', { name: 'Profile' }).click();
+    await page.getByRole('button', { name: 'Check setup' }).click();
+    await page.getByText('Cua Driver not found').waitFor();
+    await shot(page, '390-computer-install');
+    driver = { os: 'darwin', installed: true, ready: false, permissions: { accessibility: false, screenRecording: false } };
+    await page.getByRole('button', { name: 'Recheck' }).click();
+    await page.getByText('Permissions needed').waitFor();
+    await shot(page, '391-computer-permissions');
+    driver = { os: 'darwin', installed: true, ready: true };
+    await page.getByRole('button', { name: 'Recheck' }).click();
+    await page.getByText('Cua Driver is ready').waitFor();
+    await page.getByLabel('Desktop model').selectOption('anthropic/claude-opus-5-5');
+    await page.getByLabel('Desktop thinking').waitFor();
+    await shot(page, '392-computer-ready');
+    await page.getByRole('switch', { name: 'This computer' }).press('Space');
+    await page.getByText('Cua Driver is ready').waitFor({ state: 'detached' });
+    await shot(page, '393-computer-remote-only');
+    await page.getByRole('switch', { name: 'Computer Use' }).press('Space');
+    await page.getByLabel('Desktop model').waitFor({ state: 'detached' });
+    await shot(page, '394-computer-disabled');
+    await page.context().close();
+  }
 
   // Last-known remote versions in the update menu and the same actions on machine cards.
   for (const dark of [false, true]) {

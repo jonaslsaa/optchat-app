@@ -74,7 +74,7 @@ export class Profiles {
   config({ profile }: Params<'config'>): Result<'config'> {
     const directory = profileDirectory(this.home, profile), config = loadConfig(directory);
     const settings = SETTING_KEYS.map(key => ({ key, ...SETTINGS[key], value: config[key] }));
-    return { settings, compactor: config.compactor, standard: defaults.compactor, subagent: config.subagent, instructions: readInstructions(directory) };
+    return { settings, computer: config.computer, computerPermissionMode: config.computerPermissionMode, compactor: config.compactor, standard: defaults.compactor, subagent: config.subagent, instructions: readInstructions(directory) };
   }
   /** Changes one thing of them. pi-optchat checks what the page sent (its `checkPatch`) and refuses in its own words; the Pi
    * that has the profile open applies the change at once, and with none pi-optchat writes the file under the profile's lock. */

@@ -61,3 +61,38 @@ test('a profile\'s settings are pi-optchat\'s to list, to judge and to write', {
   assert.equal(kept().jobs, 4);
   assert.equal(app.state.error, undefined, 'said beside the field, not above the page');
 });
+
+test('computer use defaults to on only in the app, checks on demand, and saves only explicit choices', async t => {
+  const profile = 'desktop', directory = createProfile(home, profile);
+  const kept = () => JSON.parse(readFileSync(join(directory, 'config.json'), 'utf8'));
+  const original = process.env.OPTCHAT_COMPUTER_USE_DEFAULT;
+  delete process.env.OPTCHAT_COMPUTER_USE_DEFAULT;
+  t.after(() => {
+    if (original === undefined) delete process.env.OPTCHAT_COMPUTER_USE_DEFAULT;
+    else process.env.OPTCHAT_COMPUTER_USE_DEFAULT = original;
+  });
+  let checks = 0;
+  const missing = { os: 'linux', installed: false, ready: false };
+  const server = await startServer({ home, cwd: home, pi, probe: async () => { checks++; return missing; } });
+  const client = await connect(server.url);
+  t.after(async () => { client.close(); await server.close(); });
+  const enabled = async () => (await client.request('config', { profile })).settings.find(s => s.key === 'computerUse')?.value;
+  assert.equal(await enabled(), true);
+  assert.equal(checks, 0);
+  assert.deepEqual(await client.request('probeComputer', {}), missing);
+  assert.equal(checks, 1);
+  const model = { provider: 'anthropic', model: 'claude-sonnet-5-5', thinking: 'high' } as const;
+  await client.request('configure', { profile, key: 'computer', value: model });
+  const configured = await client.request('configure', { profile, key: 'computerPermissionMode', value: 'bounded' });
+  assert.deepEqual(configured.computer, model);
+  assert.equal(configured.computerPermissionMode, 'bounded');
+  assert.equal('computerUse' in kept(), false);
+  for (const key of ['computer', 'computerPermissionMode']) {
+    await client.request('configure', { profile, key, value: null });
+    assert.equal(key in kept(), false);
+  }
+  await client.request('configure', { profile, key: 'computerLocal', value: false });
+  assert.equal(await enabled(), true);
+  await client.request('configure', { profile, key: 'computerUse', value: false });
+  assert.equal(await enabled(), false);
+});

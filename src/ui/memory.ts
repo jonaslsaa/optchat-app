@@ -1,5 +1,5 @@
 import type { Hit, Line, Message, Result, WindowState } from '../protocol.ts';
-import { act, NOTHING_WANTED, reported, updateText, wanted, zoomed, type Names, type Tool, type Wanted } from './transcript.ts';
+import { act, launches, NOTHING_WANTED, reported, updateText, wanted, zoomed, type Names, type Tool, type Wanted } from './transcript.ts';
 
 /** A search of the memory: the `text` in its box, and the last answer: the text it was asked for (`of`), the messages found
  * so far, newest first, and how many older ones there are to ask for (`more`). While the answer for what was just typed is
@@ -110,11 +110,7 @@ export function printed(text: string): { name?: string; text: string } {
   const [head = '', name] = /^([\w-]+): /.exec(text) ?? [];
   return { ...name !== undefined && { name }, text: text.slice(head.length) };
 }
-/** The agents a spawn started, as its result names them (`Started: ce3d516d, a41f09c2. Reports will…`), and what it says after. */
-export function started({ name, text }: ReturnType<typeof printed>): { runs: string[]; rest: string } | undefined {
-  const [, ids, rest = ''] = name === 'spawn' ? /^Started: (\w+(?:, \w+)*)\.(?: ([^]*))?$/.exec(text) ?? [] : [];
-  return ids === undefined ? undefined : { runs: ids.split(', '), rest };
-}
+export function started({ name, text }: ReturnType<typeof printed>) { return launches(name, text); }
 /** A spawn's result in words: the agents it started by their names (`names`), those the page has no name for counted. */
 export function spawned({ runs, rest }: NonNullable<ReturnType<typeof started>>, names: Names): string {
   const known = runs.flatMap(run => names.run?.(run) ?? []).map(title => `“${title}”`), others = runs.length - known.length;

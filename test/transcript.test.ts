@@ -688,3 +688,12 @@ test('appended merges settled connected-window turns without duplicating mid-run
   // Full overlap adds nothing.
   assert.deepEqual(appended([u1, a1, u2, a2], [u2, a2]), [u1, a1, u2, a2]);
 });
+
+test('a computer call starts one agent whose report inherits the task title', () => {
+  const timeline = parts(logged([
+    entry(0, 'tool', 0, 'computer {"title":"Check layout","task":"Open preview."}'),
+    entry(1, 'echo', 1, 'computer: Started: 1a2b3c4d. Its report will arrive automatically.'),
+    entry(2, 'work', 2, '[1a2b3c4d] Looks good.\n\nFull chat: zoom("1a2b3c4d")'),
+  ]));
+  assert.partialDeepStrictEqual(timeline.at(-1), { type: 'work', reports: [{ agent: '1a2b3c4d', title: 'Check layout' }] });
+});

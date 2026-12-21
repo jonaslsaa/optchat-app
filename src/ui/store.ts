@@ -462,6 +462,8 @@ export class App {
   async editMachine<M extends 'addMachine' | 'updateMachine' | 'removeMachine' | 'enableMachine'>(method: M, params: Params<M>) {
     try { this.machinesChanged((await this.request(method, params)).machines); } catch (error) { return reason(error); }
   }
+  probeComputer() { return this.request('probeComputer', {}); }
+
   /** A profile's settings and instructions as its files have them now. */
   async readConfig(profile: string) {
     const config = await this.ask('config', { profile });

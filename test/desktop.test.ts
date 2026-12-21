@@ -326,3 +326,20 @@ test('the menu bar names the app, asks the page for what the page does, and leav
   assert.deepEqual(shown('help', linux), ['Report a Problem', 'OptChat on GitHub', '-', 'About OptChat']);
   assert.ok(!linux.flatMap(under).some(item => item.role === 'close' || item.role === 'windowMenu' || item.accelerator?.endsWith('+W')));
 });
+
+test('a desktop agent keeps the display on only for its task, without dropping the job hold', async () => {
+  const actions: string[] = [];
+  let work: boolean | 'display' = true, enabled = true, id = 0;
+  const look = awake({ wanted: () => enabled, busy: async () => work, blocker: {
+    start(mode) { actions.push(mode); return ++id; }, stop(id) { actions.push('stop ' + id); },
+  } });
+  await look();
+  work = 'display';
+  await look();
+  await look();
+  work = true;
+  await look();
+  enabled = false;
+  await look();
+  assert.deepEqual(actions, ['prevent-app-suspension', 'prevent-display-sleep', 'stop 1', 'prevent-app-suspension', 'stop 2', 'stop 3']);
+});

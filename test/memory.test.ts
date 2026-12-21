@@ -46,6 +46,7 @@ test('a spawn\'s result names the agents it started, and counts those the page h
   assert.equal(spawned(result, { run }), 'Started “Reconnects”, “Windows, again” and 1 other agent. Reports will arrive automatically.');
   assert.equal(spawned(result, {}), 'Started 3 agents. Reports will arrive automatically.');
   assert.equal(spawned(started(printed('spawn: Started: ce3d516d.'))!, { run }), 'Started “Reconnects”.');
+  assert.deepEqual(started(printed('computer: Started: ce3d516d. Its report will arrive automatically.'))?.runs, ['ce3d516d']);
   assert.equal(started(printed('bash: Started: ce3d516d.')), undefined);
 });
 

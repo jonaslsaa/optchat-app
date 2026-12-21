@@ -2,6 +2,7 @@ import { FileTextIcon, PaletteIcon, PackageIcon, ServerIcon, Settings2Icon, User
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { PROFILE_NAME, type Settings as Kept } from '../protocol.ts';
 import { Appearance } from './Appearance.tsx';
+import { ComputerUse } from './ComputerUse.tsx';
 import { Config, Instructions } from './Config.tsx';
 import { MACHINE } from './keys.ts';
 import { Machines } from './Machines.tsx';
@@ -74,7 +75,7 @@ function Choices({ settings }: { settings: Kept }) {
       {/* Only the desktop app can keep the machine awake: in a browser there is nothing to turn on. */}
       <Section title="While agents work" className="hidden in-data-shell:block">
         <div className="flex items-center justify-between gap-4 text-sm">
-          <span>{`Keep the ${MACHINE} awake`}<span className="block text-muted-foreground">It does not fall asleep by itself under a long job. The screen may still turn off, and closing the lid still puts it to sleep.</span></span>
+          <span>{`Keep the ${MACHINE} awake`}<span className="block text-muted-foreground">Local desktop agents also keep the screen on while they work. Closing the lid can still put the computer to sleep.</span></span>
           <Switch label={`Keep the ${MACHINE} awake while agents work`} checked={settings.awake} onChange={awake => void app.saveSettings({ awake })} />
         </div>
       </Section>
@@ -101,6 +102,7 @@ export function Settings({ state, initial, onClose, onMade }: { state: State; in
   // Read each time the page is opened: a terminal may have changed them since. The models are those the profile's chat can
   // run on, which its Pi lists while it runs.
   useEffect(() => { if (profile !== undefined) { void app.readImport(profile); void app.readConfig(profile); void app.readModels(mainOf(profile)); } }, [profile]);
+  const models = profile ? state.models[mainOf(profile)]?.models ?? [] : [];
   const [seenPackages, setSeenPackages] = useState(tab === 'packages');
   const pick = (next: Tab) => { if (next === 'packages') setSeenPackages(true); chosen = next; setPicked(next); };
   // The arrows go from tab to tab, round, and Home and End to the first and the last, as a tab list's do; the tab gone to is
@@ -126,8 +128,9 @@ export function Settings({ state, initial, onClose, onMade }: { state: State; in
       <Section title="Display name" hint="Shown in tabs and menus in this app. Leave blank to show the profile ID.">
         <ProfileName key={profile} profile={profile} kept={givenName(state, profile)} />
       </Section>
+      <ComputerUse key={profile} profile={profile} config={config} models={models} />
       <Section title={`Settings for ${profileName(state, profile)}`} hint="pi-optchat settings for this profile. Changes save when you leave a field and apply without a restart.">
-        <Config key={profile} profile={profile} config={config} models={state.models[mainOf(profile)]?.models ?? []} />
+        <Config key={profile} profile={profile} config={config} models={models} />
       </Section>
     </>,
     instructions: profile !== undefined && config && (

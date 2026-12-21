@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { opendir } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { opendir, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Mention } from '../protocol.ts';
 import { scoreQueryMatch } from './ranking.ts';
 
@@ -13,7 +14,8 @@ const kept = new Map<string, { at: number; listed: Promise<Mention[]> }>();
 /** What a message's `@` can name under `cwd`, the `SHOWN` that match `query` best. Typed up to a `/`, the query names a
  * folder, whose files are listed and matched by what follows. A folder in a git repository lists what git does, with what
  * `.gitignore` leaves out left out; one outside a repository is walked from the top, a level at a time, without dot-folders
- * and `node_modules`, so a deep file outside one is found by typing its folders. Only ever under `cwd`. */
+ * and `node_modules`, so a deep file outside one is found by typing its folders. `$HOME` and folders above it list only their
+ * immediate entries until a subfolder is named, so typing `@` does not walk into protected home folders. Only ever under `cwd`. */
 export async function mentions(cwd: string, query: string): Promise<Mention[]> {
   if (isAbsolute(query) || query.startsWith('~') || query.includes('\\') || query.split('/').includes('..')) throw new Error('Only a file in the folder this chat runs in can be named.');
   const slash = query.lastIndexOf('/') + 1, base = query.slice(0, slash), typed = query.slice(slash).toLowerCase();
@@ -35,9 +37,21 @@ export function listing(folder: string) {
   for (const [at, { at: since }] of kept) if (now - since > KEPT) kept.delete(at);
   const known = kept.get(folder);
   if (known) return known.listed;
-  const listed = tracked(folder).then(files => files ?? walked(folder));
+  const listed = list(folder);
   kept.set(folder, { at: now, listed });
   return listed;
+}
+
+async function canonical(path: string) {
+  try { return await realpath(path); } catch { return resolve(path); }
+}
+
+async function list(folder: string) {
+  // Even git can walk protected folders for untracked files when $HOME is a repository.
+  const [at, home] = await Promise.all([canonical(folder), canonical(homedir())]);
+  const from = relative(at, home);
+  if (from.split(sep)[0] !== '..' && !isAbsolute(from)) return walked(folder, false);
+  return await tracked(folder) ?? walked(folder);
 }
 
 /** What git lists in `folder`, tracked or not ignored, with the folders they are in; `undefined` outside a repository, or
@@ -63,8 +77,8 @@ function tracked(folder: string) {
   });
 }
 
-/** The files and folders under `folder`, a level at a time, to the cap or the time. */
-async function walked(folder: string) {
+/** The files and folders under `folder`, a level at a time (or only its immediate entries when `recursive` is false), to the cap or the time. */
+async function walked(folder: string, recursive = true) {
   const found: Mention[] = [], until = Date.now() + TIME, folders = [''];
   for (let k = 0; k < folders.length && found.length < CAP && Date.now() < until; k++) {
     // A folder is read an entry at a time, so one of millions is not read whole: the cap and the time hold within it too.
@@ -74,7 +88,7 @@ async function walked(folder: string) {
         const dir = entry.isDirectory(), path = folders[k] ? `${folders[k]}/${entry.name}` : entry.name;
         if (dir && (entry.name.startsWith('.') || entry.name === 'node_modules')) continue;
         found.push({ path, dir });
-        if (dir) folders.push(path);
+        if (dir && recursive) folders.push(path);
       }
     } catch { /* A folder that cannot be read lists nothing. */ }
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { CAP, listing, mentions } from '../src/server/mentions.ts';
@@ -45,6 +45,20 @@ test('in a git repository with more files than the cap, the cap holds too', asyn
   put(repo, Array.from({ length: CAP + 50 }, (_, k) => `f${k}`));
   execFileSync('git', ['init', '-q'], { cwd: repo });
   assert.equal((await listing(repo)).length, CAP);
+});
+
+test('at home or above, @ lists just one level until a subfolder is named, even in a git repo', async t => {
+  const users = mkdtempSync(join(home, 'users-')), alice = join(users, 'alice'), link = join(home, 'home-link');
+  put(alice, ['notes.md', 'Desktop/shot.png', 'Documents/repo/src/index.ts']);
+  symlinkSync(alice, link);
+  execFileSync('git', ['init', '-q'], { cwd: alice });
+  const original = process.env.HOME;
+  t.after(() => { if (original === undefined) delete process.env.HOME; else process.env.HOME = original; });
+  process.env.HOME = alice;
+  assert.deepEqual(await paths(users, ''), ['alice/']);
+  assert.deepEqual(await paths(link, ''), ['Desktop/', 'Documents/', 'notes.md']);
+  assert.deepEqual(await paths(alice, 'shot'), []);
+  assert.deepEqual(await paths(alice, 'Documents/index'), ['Documents/repo/src/index.ts']);
 });
 
 test('nothing outside the window\'s folder is listed: no absolute path, no ~, no ..', async () => {

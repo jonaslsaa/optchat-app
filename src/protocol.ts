@@ -237,13 +237,18 @@ export const COMPUTER_MODES = ['standard', 'bounded', 'unrestricted'] as const;
 const ComputerMode = Type.Enum([...COMPUTER_MODES]);
 const ComputerStatus = Type.Object({
   os: Type.String(), installed: Type.Boolean(), ready: Type.Boolean(), binary: Type.Optional(Type.String()), issue: Type.Optional(Type.String()),
+  canEnableChrome: Type.Optional(Type.Boolean()),
+  daemon: Type.Optional(Type.Object({
+    running: Type.Boolean(), pid: Type.Optional(Type.Integer({ minimum: 1 })), mode: Type.Optional(ComputerMode),
+    existingProfileGrant: Type.Optional(Type.Boolean()), launchAgent: Type.Boolean(),
+  })),
   permissions: Type.Optional(Type.Object({ accessibility: Type.Boolean(), screenRecording: Type.Boolean() })),
 });
 /** What pi-optchat keeps of a profile for you to change: its `settings`, in pi-optchat's order; the model that writes its
  * summaries (`compactor`, a new profile's being `standard`) and the one its agents run on (`subagent`); and its
- * `instructions`, the profile's AGENTS.md, which its agents are given every turn. */
+ * `instructions`, the profile's AGENTS.md, which its agents are given every turn. `os` is the server platform, not a saved setting. */
 export const Config = Type.Object({
-  computer: Type.Optional(ModelChoice), computerPermissionMode: Type.Optional(ComputerMode),
+  os: Type.String(), computer: Type.Optional(ModelChoice), computerPermissionMode: Type.Optional(ComputerMode),
   settings: Type.Array(Setting), compactor: ModelChoice, standard: ModelChoice, subagent: ModelChoice, instructions: Type.String(),
 });
 export type Config = Static<typeof Config>;
@@ -478,6 +483,8 @@ export const methods = {
   answer: method(Type.Object({ window: Type.String(), id: Type.String(), value: Type.Optional(Type.String()), confirmed: Type.Optional(Type.Boolean()), cancelled: Type.Optional(Type.Boolean()) }), none),
 
   probeComputer: method(none, ComputerStatus),
+  /** Explicitly start the shared Mac driver with the signed-in browser grant. A restart names the confirmed PID. */
+  enableChrome: method(Type.Object({ pid: Type.Optional(Type.Integer({ minimum: 1 })) }), ComputerStatus),
   /** A profile's settings and instructions as pi-optchat keeps them, read from its files. */
   config: method(Type.Object({ profile: Type.String() }), Config),
   /** Changes a setting, a model or the desktop permission mode. Null resets either computer override.

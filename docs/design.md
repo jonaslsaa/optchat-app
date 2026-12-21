@@ -28,7 +28,7 @@ More in [ui.md](ui.md#run-it) and [desktop.md](desktop.md#run-it).
 
 ## Decisions so far
 
-- **Computer Use is optional setup, not a new chat mode.** The app defaults it on without saving a preference for the terminal. A desktop task is an ordinary agent with a Desktop badge and the same controls. The driver supplies the desktop, pi-optchat runs the agent, and the app checks readiness only on request ([server.md](server.md#a-profiles-settings)).
+- **Computer Use is optional setup, not a new chat mode.** The app defaults it on without saving a preference for the terminal. A desktop task is an ordinary agent with a Desktop badge and the same controls. The driver supplies the desktop, pi-optchat runs the agent, and the app checks readiness only on request. On a Mac, signed-in Chrome access belongs to the shared driver, not a profile. Starting or restarting it requires explicit confirmation and never changes startup settings ([server.md](server.md#a-profiles-settings)).
 
 - **Pi owns provider sign-in.** Run one disposable Pi on the destination, not an OAuth client in the app, a copy of local credentials, or a terminal whose output the page has to parse. No sign-in state in the SSH daemon or chat ([setup.md](setup.md#logging-in)).
 - **Profiles open lazily.** History is read from disk, so a main window shows at once with no Pi process running. Pi starts the first time you type in that profile.

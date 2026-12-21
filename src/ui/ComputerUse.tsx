@@ -16,7 +16,7 @@ function Command({ text }: { text: string }) {
   );
 }
 
-type Check = { state: 'idle' | 'checking' } | { state: 'failed'; error: string } | { state: 'done'; result: Status };
+type Check = { state: 'idle' | 'checking' | 'starting' } | { state: 'failed'; error: string } | { state: 'done'; result: Status };
 
 function driverTitle(result?: Status) {
   if (!result) return 'Cua Driver';
@@ -25,15 +25,35 @@ function driverTitle(result?: Status) {
   return result.permissions ? 'Permissions needed' : 'Check Cua Driver';
 }
 
+function SignedInChrome({ result, enable }: { result: Status; enable: () => void }) {
+  const [confirm, ask] = useState(false);
+  const { daemon } = result;
+  if (daemon?.existingProfileGrant || daemon?.mode === 'unrestricted') return <p>Cua allows signed-in Chrome. Chrome may still ask you to allow remote debugging.</p>;
+  if (daemon?.launchAgent) return <p>A Cua launch agent is configured. Manage signed-in Chrome access there.</p>;
+  if (daemon?.mode === 'bounded') return <p>The driver’s capability manifest controls browser access.</p>;
+  if (!result.canEnableChrome) return <p>Couldn’t verify access to signed-in Chrome. Check your Cua Driver setup.</p>;
+  if (!confirm) return <Button variant="outline" size="xs" onClick={() => ask(true)}>Enable signed-in Chrome…</Button>;
+  const action = daemon?.running ? 'Restart' : 'Start';
+  return <div className="space-y-2 border-t pt-2">
+    <p className="font-medium text-foreground">{action} Cua Driver on this Mac?</p>
+    <p>{daemon?.running && 'This interrupts desktop tasks for all apps and profiles. '}Until the driver stops, any app using it can ask to read and control your signed-in Chrome tabs. Chrome may still ask you to approve.</p>
+    <div className="flex justify-end gap-2">
+      <Button autoFocus variant="ghost-muted" size="xs" onClick={() => ask(false)}>Cancel</Button>
+      <Button size="xs" onClick={enable}>{action} and enable</Button>
+    </div>
+  </div>;
+}
+
 /** A check only when asked. The driver belongs to the machine, not to any one profile. */
 function Driver() {
   const [status, setStatus] = useState<Check>({ state: 'idle' });
-  const check = async () => {
-    setStatus({ state: 'checking' });
-    try { setStatus({ state: 'done', result: await app.probeComputer() }); }
+  const check = async (enable?: Status) => {
+    setStatus({ state: enable ? 'starting' : 'checking' });
+    try { setStatus({ state: 'done', result: enable ? await app.enableChrome(enable.daemon?.pid) : await app.probeComputer() }); }
     catch (error) { setStatus({ state: 'failed', error: reason(error) }); }
   };
-  const checking = status.state === 'checking', result = status.state === 'done' ? status.result : undefined;
+  const checking = status.state === 'checking' || status.state === 'starting', result = status.state === 'done' ? status.result : undefined;
+  const daemon = result?.daemon, mode = daemon && !daemon.running ? 'Starts on demand' : daemon?.mode ?? 'Unknown';
   const binary = result?.binary ? `'${result.binary.replaceAll("'", "'\\''")}'` : 'cua-driver';
   return (
     <div className="space-y-2 rounded-lg border bg-muted/30 px-3 py-2 text-muted-foreground text-xs">
@@ -41,7 +61,7 @@ function Driver() {
         <span role="status" className="flex items-center gap-2 font-medium text-foreground">
           {result?.ready ? <CheckCircle2Icon className="size-4 text-success-foreground" /> : <MonitorIcon className="size-4 text-muted-foreground" />}{driverTitle(result)}
         </span>
-        <Button variant="outline" size="xs" disabled={checking} onClick={() => void check()}>{checking ? 'Checking…' : status.state === 'idle' ? 'Check setup' : 'Recheck'}</Button>
+        <Button variant="outline" size="xs" disabled={checking} onClick={() => void check()}>{status.state === 'starting' ? 'Starting…' : checking ? 'Checking…' : status.state === 'idle' ? 'Check setup' : 'Recheck'}</Button>
       </div>
       {status.state === 'failed' && <p role="alert">{status.error}</p>}
       {result && !result.installed && <div>
@@ -55,17 +75,20 @@ function Driver() {
         ].filter(Boolean).join(' and ')}. To open the permission guide:
         <Command text={`${binary} permissions grant`} />
       </div> : <p className="[overflow-wrap:anywhere]">{result.issue || 'Cua Driver isn’t ready. Check that the desktop is available and try again.'}</p>)}
-      {result?.ready && <p>Use pi-optchat 0.16.0 or later with Pi’s MCP extension enabled.</p>}
-      {result && <p>Chrome opens in a separate profile. If a site needs a login, sign in yourself in that Chrome window.</p>}
+      {result?.os === 'darwin' && result.installed && <>
+        <p>Shared driver on this Mac · <span className="font-medium text-foreground">{mode.charAt(0).toUpperCase() + mode.slice(1)}</span></p>
+        {result.ready && <SignedInChrome result={result} enable={() => void check(result)} />}
+      </>}
     </div>
   );
 }
 
-export function ComputerUse({ profile, config, models }: { profile: string; config: Config; models: readonly Offered[] }) {
+export function ComputerUse({ profile, config, models, remote }: { profile: string; remote?: boolean; config: Config; models: readonly Offered[] }) {
   const [error, setError] = useState<string>();
   const save = async (key: 'computerUse' | 'computerLocal' | 'computer' | 'computerPermissionMode', value: Params<'configure'>['value']) => setError(await app.configure(profile, key, value));
   const enabled = config.settings.find(s => s.key === 'computerUse')?.value === true;
   const local = config.settings.find(s => s.key === 'computerLocal')?.value === true;
+  const localMode = local && config.os !== 'darwin', modeLabel = localMode ? 'Permission mode' : 'Remote permission mode';
   const { computer, subagent } = config, choices = models.map(({ provider, id }) => named({ provider, model: id }));
   if (computer && !choices.includes(named(computer))) choices.unshift(named(computer));
   return (
@@ -101,16 +124,17 @@ export function ComputerUse({ profile, config, models }: { profile: string; conf
             </Select>}
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>Permission mode<p className="text-muted-foreground text-xs">Windows and Linux only. macOS uses Cua Driver’s own policy.</p>
+        {(localMode || remote) && <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>{modeLabel}<p className="text-muted-foreground text-xs">Windows and Linux desktops only.</p>
+            {config.computerPermissionMode === 'unrestricted' && <p className="text-muted-foreground text-xs">Bypasses Cua approval prompts on those desktops.</p>}
             {config.computerPermissionMode === 'bounded' && <p className="text-muted-foreground text-xs">Bounded mode requires a Cua capability manifest.</p>}
           </div>
-          <Select aria-label="Permission mode" className="h-7" value={config.computerPermissionMode ?? ''} onChange={({ target }) =>
+          <Select aria-label={modeLabel} className="h-7" value={config.computerPermissionMode ?? ''} onChange={({ target }) =>
             void save('computerPermissionMode', COMPUTER_MODES.find(mode => mode === target.value) ?? null)}>
             <option value="">Driver default</option>
             {COMPUTER_MODES.map(mode => <option key={mode} value={mode}>{mode[0]?.toUpperCase()}{mode.slice(1)}</option>)}
           </Select>
-        </div>
+        </div>}
       </>}
       {(!enabled || !local) && <p className="text-muted-foreground text-xs">To end a local task already in progress, choose Stop in Agents.</p>}
       {error && <p role="alert" className="text-error-foreground text-xs">{error}</p>}

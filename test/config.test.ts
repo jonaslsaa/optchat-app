@@ -80,7 +80,7 @@ test('computer use defaults to on only in the app, checks on demand, and saves o
   version('0.15.4');
   let checks = 0;
   const missing = { os: 'linux', installed: false, ready: false };
-  const server = await startServer({ home, cwd: home, pi, probe: async () => { checks++; return missing; } });
+  const server = await startServer({ home, cwd: home, pi, driver: { probe: async () => { checks++; return missing; }, run: async () => assert.fail('a check never launches the driver') } });
   const client = await connect(server.url);
   t.after(async () => { client.close(); await server.close(); });
   const enabled = async () => (await client.request('config', { profile })).settings.find(s => s.key === 'computerUse')?.value;

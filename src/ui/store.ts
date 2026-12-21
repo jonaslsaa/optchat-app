@@ -463,6 +463,7 @@ export class App {
     try { this.machinesChanged((await this.request(method, params)).machines); } catch (error) { return reason(error); }
   }
   probeComputer() { return this.request('probeComputer', {}); }
+  enableChrome(pid?: number) { return this.request('enableChrome', { pid }); }
 
   /** A profile's settings and instructions as its files have them now. */
   async readConfig(profile: string) {

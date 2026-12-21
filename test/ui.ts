@@ -3357,6 +3357,37 @@ test('the sidebar closed beside the chat stays closed in another profile, after 
   await page.context().close();
 });
 
+test('enabling signed-in Chrome requires confirmation, with Cancel focused first', async t => {
+  const at = join(home, 'chrome'), commands: string[] = [];
+  createProfile(at, 'studio');
+  const manifest = join(home, 'pi', 'pi-optchat', 'package.json'), saved = readFileSync(manifest);
+  writeFileSync(manifest, JSON.stringify({ name: 'pi-optchat', version: '0.16.1' }));
+  t.after(() => writeFileSync(manifest, saved));
+  const own = await startServer({ home: at, app: join(at, 'app'), cwd: home, pi, driver: {
+    probe: async () => ({ os: 'darwin', ready: true, installed: true, binary: '/Applications/CuaDriver.app/Contents/MacOS/cua-driver',
+      daemon: { running: true, pid: commands.length ? 22 : 21, mode: 'standard', launchAgent: false, existingProfileGrant: commands.length > 0 } }),
+    run: async command => { commands.push(command); },
+  } });
+  t.after(() => own.close());
+  const page = await browser.newPage({ viewport: WIDE, reducedMotion: 'reduce' });
+  await page.goto(own.page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Settings').click();
+  await page.getByRole('tab', { name: 'Profile' }).click();
+  await button('Check setup').click();
+  const enable = button('Enable signed-in Chrome…');
+  await enable.click();
+  assert.equal(await focused(page), 'Cancel');
+  await page.keyboard.press('Enter');
+  await enable.waitFor();
+  assert.deepEqual(commands, []);
+  await enable.click();
+  await button('Restart and enable').click();
+  await page.getByText('Cua allows signed-in Chrome', { exact: false }).waitFor();
+  assert.equal(commands.length, 2);
+  assert.equal(await enable.count(), 0);
+});
+
 test('the settings are in tabs: the arrows go from one to the next, the page opens again on the last one, and Esc closes it while the run goes on', async () => {
   const page = await open('tabs'), settings = page.getByRole('button', { name: 'Settings' }), theme = page.getByRole('textbox', { name: 'Folder for new windows' });
   await run(page);

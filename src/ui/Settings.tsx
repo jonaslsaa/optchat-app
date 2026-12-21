@@ -132,7 +132,7 @@ export function Settings({ state, initial, onClose, onMade }: { state: State; in
       </Section>
       {update ? <Section title="Computer Use" hint={update}>
         <Button variant="outline" size="xs" onClick={() => pick('general')}>Open General</Button>
-      </Section> : <ComputerUse key={profile} profile={profile} config={config} models={models} />}
+      </Section> : <ComputerUse key={profile} profile={profile} config={config} models={models} remote={state.machines?.some(m => m.computerUse !== false && m.profiles.includes(profile))} />}
       <Section title={`Settings for ${profileName(state, profile)}`} hint="pi-optchat settings for this profile. Changes save when you leave a field and apply without a restart.">
         <Config key={profile} profile={profile} config={config} models={models} />
       </Section>

@@ -53,6 +53,8 @@ Ask your agent to send work there, or click **⌄** beside **New window** to cho
 
 Ask an agent to check a layout in Chrome or work in a desktop app. **Settings → Profile → Computer Use** checks your setup and lets you choose which desktops the agent can use. Follow the **Desktop** badge to watch, interrupt or stop the task.
 
+On a Mac, **Check setup** shows the shared driver’s permission mode. Choose **Enable signed-in Chrome** to let agents work in your existing tabs. Restarting the driver interrupts other desktop tasks. Chrome may still ask for your approval.
+
 The panel lists your subagents and the agents they started. Those working on another machine show its name. You can follow their chats as they work and read finished chats offline once they’ve been copied back. A connected window has its own: the agents it starts are in its own panel and under its own messages, apart from the main chat's. Open one to read its chat, tell it something, interrupt it, stop it, or start a finished one again. In the chat, a speech bubble and “Update” mark progress messages, while a bot marks the final report. Agents started together that report at once arrive as one card, a tab for each or one under the other, as you choose in Appearance. When the app restarts on agents that were cut off, one bar offers to resume them, a line a profile; it never spends tokens on its own.
 
 <p align="center">

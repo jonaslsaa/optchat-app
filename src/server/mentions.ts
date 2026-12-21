@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { opendir } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { opendir, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Mention } from '../protocol.ts';
 import { scoreQueryMatch } from './ranking.ts';
 
@@ -13,11 +14,12 @@ const kept = new Map<string, { at: number; listed: Promise<Mention[]> }>();
 /** What a message's `@` can name under `cwd`, the `SHOWN` that match `query` best. Typed up to a `/`, the query names a
  * folder, whose files are listed and matched by what follows. A folder in a git repository lists what git does, with what
  * `.gitignore` leaves out left out; one outside a repository is walked from the top, a level at a time, without dot-folders
- * and `node_modules`, so a deep file outside one is found by typing its folders. Only ever under `cwd`. */
-export async function mentions(cwd: string, query: string): Promise<Mention[]> {
+ * and `node_modules`, so a deep file outside one is found by typing its folders. `$HOME` and folders above it list only their
+ * immediate entries until a subfolder is named, so typing `@` does not walk into protected home folders. Only ever under `cwd`. */
+export async function mentions(cwd: string, query: string, home = homedir()): Promise<Mention[]> {
   if (isAbsolute(query) || query.startsWith('~') || query.includes('\\') || query.split('/').includes('..')) throw new Error('Only a file in the folder this chat runs in can be named.');
   const slash = query.lastIndexOf('/') + 1, base = query.slice(0, slash), typed = query.slice(slash).toLowerCase();
-  const found = (await listing(resolve(cwd, base))).flatMap(({ path, dir }) => {
+  const found = (await listing(resolve(cwd, base), home)).flatMap(({ path, dir }) => {
     const depth = path.split('/').length, value = path.toLowerCase(), name = value.slice(value.lastIndexOf('/') + 1);
     // With nothing typed after the folder, what is in it, its folders first. Else by how the name matches, then how the path
     // does: a match of the name's beats any of only the path's but its letters in order.
@@ -30,14 +32,26 @@ export async function mentions(cwd: string, query: string): Promise<Mention[]> {
 }
 
 /** What is in `folder`, as `mentions` matches it: kept for a while. */
-export function listing(folder: string) {
-  const now = Date.now();
+export function listing(folder: string, home = homedir()) {
+  const now = Date.now(), target = resolve(folder), key = `${target}\0${home ? resolve(home) : ''}`;
   for (const [at, { at: since }] of kept) if (now - since > KEPT) kept.delete(at);
-  const known = kept.get(folder);
+  const known = kept.get(key);
   if (known) return known.listed;
-  const listed = tracked(folder).then(files => files ?? walked(folder));
-  kept.set(folder, { at: now, listed });
+  const listed = isHomeOrAbove(target, home).then(shallow => shallow ? walked(target, false) : tracked(target).then(files => files ?? walked(target)));
+  kept.set(key, { at: now, listed });
   return listed;
+}
+
+async function canonical(path: string) {
+  try { return await realpath(path); } catch { return resolve(path); }
+}
+
+/** True for `$HOME` and any ancestor of it (e.g. `/Users`, `/`), following symlinks. */
+async function isHomeOrAbove(folder: string, home: string) {
+  if (!home) return false;
+  const [at, root] = await Promise.all([canonical(folder), canonical(home)]);
+  const from = relative(at, root);
+  return from.split(sep)[0] !== '..' && !isAbsolute(from);
 }
 
 /** What git lists in `folder`, tracked or not ignored, with the folders they are in; `undefined` outside a repository, or
@@ -63,8 +77,8 @@ function tracked(folder: string) {
   });
 }
 
-/** The files and folders under `folder`, a level at a time, to the cap or the time. */
-async function walked(folder: string) {
+/** The files and folders under `folder`, a level at a time (or only its immediate entries when `recursive` is false), to the cap or the time. */
+async function walked(folder: string, recursive = true) {
   const found: Mention[] = [], until = Date.now() + TIME, folders = [''];
   for (let k = 0; k < folders.length && found.length < CAP && Date.now() < until; k++) {
     // A folder is read an entry at a time, so one of millions is not read whole: the cap and the time hold within it too.
@@ -74,7 +88,7 @@ async function walked(folder: string) {
         const dir = entry.isDirectory(), path = folders[k] ? `${folders[k]}/${entry.name}` : entry.name;
         if (dir && (entry.name.startsWith('.') || entry.name === 'node_modules')) continue;
         found.push({ path, dir });
-        if (dir) folders.push(path);
+        if (dir && recursive) folders.push(path);
       }
     } catch { /* A folder that cannot be read lists nothing. */ }
   }

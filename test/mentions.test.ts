@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { test } from 'node:test';
 import { CAP, listing, mentions } from '../src/server/mentions.ts';
 import { mention, mentioned } from '../src/ui/mentions.ts';
@@ -9,7 +9,7 @@ import { temporaryHome } from './support.ts';
 
 const home = temporaryHome();
 const put = (root: string, files: string[]) => { for (const file of files) { mkdirSync(join(root, file, '..'), { recursive: true }); writeFileSync(join(root, file), ''); } };
-const paths = async (cwd: string, query: string) => (await mentions(cwd, query)).map(({ path, dir }) => dir ? `${path}/` : path);
+const paths = async (cwd: string, query: string, root?: string) => (await mentions(cwd, query, root)).map(({ path, dir }) => dir ? `${path}/` : path);
 
 test('in a git repository the files are git\'s, with what .gitignore leaves out left out, and the best match first', async () => {
   const repo = mkdtempSync(join(home, 'repo-'));
@@ -45,6 +45,45 @@ test('in a git repository with more files than the cap, the cap holds too', asyn
   put(repo, Array.from({ length: CAP + 50 }, (_, k) => `f${k}`));
   execFileSync('git', ['init', '-q'], { cwd: repo });
   assert.equal((await listing(repo)).length, CAP);
+});
+
+test('in $HOME or above it only immediate entries are listed until a subfolder is named', async () => {
+  const users = mkdtempSync(join(home, 'users-')), userHome = join(users, 'alice'), sibling = join(users, 'alice-work');
+  put(userHome, ['.zshrc', 'notes.md', '.config/app/settings.json', 'Desktop/shot.png', 'Documents/plan.md', 'Documents/repo/src/index.ts', 'Pictures/trip/a.jpg']);
+  put(sibling, ['nested/file.ts']);
+  execFileSync('git', ['init', '-q'], { cwd: join(userHome, 'Documents/repo') });
+  const link = join(home, 'home-link');
+  symlinkSync(userHome, link);
+
+  // $HOME itself (with trailing slash or through a symlink) lists only its immediate entries.
+  const expected = ['Desktop/', 'Documents/', 'Pictures/', '.zshrc', 'notes.md'];
+  assert.deepEqual(await paths(userHome, '', userHome), expected);
+  assert.deepEqual(await paths(userHome + sep, '', userHome + sep), expected);
+  assert.deepEqual(await paths(link, '', userHome), expected);
+  assert.deepEqual(await paths(userHome, '', link), expected);
+  assert.deepEqual(await paths(userHome, 'shot', userHome), []);
+  assert.deepEqual(await paths(userHome, 'doc', userHome), ['Documents/']);
+
+  // Naming a subfolder under $HOME resumes normal recursive (and git) listing.
+  assert.deepEqual(await paths(userHome, 'Documents/', userHome), ['Documents/repo/', 'Documents/plan.md', 'Documents/repo/src/', 'Documents/repo/src/index.ts']);
+  assert.deepEqual(await paths(userHome, 'Documents/index', userHome), ['Documents/repo/src/index.ts']);
+  assert.deepEqual(await paths(userHome, 'Documents/repo/', userHome), ['Documents/repo/src/', 'Documents/repo/src/index.ts']);
+  assert.deepEqual(await paths(userHome, '.config/', userHome), ['.config/app/', '.config/app/settings.json']);
+
+  // An ancestor of $HOME is also shallow, and stepping into $HOME stays shallow until below it.
+  assert.deepEqual(await paths(users, '', userHome), ['alice/', 'alice-work/']);
+  assert.deepEqual(await paths(users, 'alice/', userHome), expected.map(entry => `alice/${entry}`));
+  assert.deepEqual(await paths(users, 'alice/Documents/', userHome), ['alice/Documents/repo/', 'alice/Documents/plan.md', 'alice/Documents/repo/src/', 'alice/Documents/repo/src/index.ts']);
+
+  // A sibling whose path shares the same string prefix is not treated as $HOME.
+  assert.deepEqual(await paths(sibling, '', userHome), ['nested/', 'nested/file.ts']);
+
+  // Even a stray .git in $HOME does not walk protected folders at top level.
+  const gitHome = mkdtempSync(join(home, 'git-home-'));
+  put(gitHome, ['README.md', 'Documents/secret.txt', 'Pictures/photo.jpg']);
+  execFileSync('git', ['init', '-q'], { cwd: gitHome });
+  assert.deepEqual(await paths(gitHome, '', gitHome), ['Documents/', 'Pictures/', 'README.md']);
+  assert.deepEqual(await paths(gitHome, 'Documents/', gitHome), ['Documents/secret.txt']);
 });
 
 test('nothing outside the window\'s folder is listed: no absolute path, no ~, no ..', async () => {

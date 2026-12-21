@@ -81,6 +81,18 @@ test('profile edits keep a busy desktop link intact and refresh the seed on idle
   assert.equal(work.replies[1].pid, work.replies[0].pid);
 });
 
+test('a failed background restart keeps fresh versions but withdraws the desktop', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { remote, lab, login } = desktopAccount(t, home);
+  login(true);
+  remote.configure('home', [{ ...lab, profiles: ['work'] }], { lab: { pi: '1.5.0', desktop: 'ready' } });
+  await until(() => work.computers.at(-1)?.[0] === 'lab');
+  const link = await remote.destination('work', 'lab').ssh.connect();
+  t.mock.method(link, 'restart', async () => { throw new Error('Worker protocol mismatch'); });
+  await until(() => work.computers.at(-1)?.length === 0);
+  assert.partialDeepStrictEqual(remote.versions()?.lab, { pi: '1.6.0', desktop: 'unavailable', error: 'Worker protocol mismatch' });
+});
+
 test('a late background probe cannot undo a manual check and upgrade', async t => {
   const home = temporaryHome(), work = await owner(t, home, 'work');
   const { remote, lab, login } = desktopAccount(t, home);

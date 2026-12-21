@@ -92,7 +92,7 @@ is relative to the remote home; the attached window reports its absolute path.
 The first Home `busy`/`idle` confirms the worker's context before a window joins. Before a prompt, a change
 to the profile settings, instructions or memory generation requires a new Home handshake: copying the
 replica alone doesn't refresh the worker's context. This replaces only the worker channel, not SSH or
-any Pi session. If the link is busy, keep its current context until Home reports idle: disconnecting Home would cancel a running desktop task. Ordinary memory appends don't require a new handshake.
+any Pi session. Only a busy link with a desktop offered to this profile keeps its current context until Home reports idle: disconnecting Home would cancel a running desktop task. Ordinary memory appends don't require a new handshake.
 
 A `window` mux stream
 carries JSONL RPC calls and records, including large messages. The daemon starts one session-backed

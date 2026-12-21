@@ -135,8 +135,11 @@ export class Remote {
     if (link.closed || d.probing !== token) return;
     if (!disk?.pi?.version || !disk.optchat) return this.failedProbe(machine);
     const versions = snapshot(link, disk);
-    if (disk.maintenance) await this.restart(machine, link, versions);
-    else this.record(machine, versions);
+    if (!disk.maintenance) return this.record(machine, versions);
+    try { await this.restart(machine, link, versions); }
+    catch (error) {
+      if (d.probing === token) this.record(machine, { ...versions, desktop: 'unavailable', error: reason(error) });
+    }
   }
   /** Only already-open connections are reconsidered when a link becomes idle or a window closes. */
   private drained(id: string) {
@@ -391,7 +394,7 @@ class Catalog {
     if (!destination) return;
     let link = this.links.get(machine);
     if (!link) {
-      link = new Link(destination, this.dir, this.profile, this.warn);
+      link = new Link(destination, this.dir, this.profile, this.warn, () => this.advertised.has(machine));
       this.links.set(machine, link);
     }
     return link;
@@ -426,6 +429,7 @@ class Link {
   private readonly key: string;
   private readonly path: string;
   private readonly warn: (message: string) => void;
+  private readonly desktopOffered: () => boolean;
   private wanted = false;
   private confirmed = false;
   private seed?: string;
@@ -437,7 +441,8 @@ class Link {
   private release?: () => void;
   private retry?: NodeJS.Timeout;
   private failure?: string;
-  constructor(destination: Destination, dir: string, profile: string, warn: (message: string) => void) {
+  constructor(destination: Destination, dir: string, profile: string, warn: (message: string) => void, desktopOffered: () => boolean) {
+    this.desktopOffered = desktopOffered;
     this.destination = destination; this.path = profileSocket(dir, 'remote'); this.warn = warn;
     this.key = workspaceKey(destination.identity, profile);
     this.replica = new Replica(dir, this.key);
@@ -448,9 +453,8 @@ class Link {
     // Replica transfers don't update the worker's live context. Refresh only the Home channel;
     // SSH, the worker and all attached windows stay open. Check after any in-flight handshake.
     if (this.seed !== this.replica.seedRevision) {
-      // Disconnecting Home cancels desktop tasks. Existing windows can keep using the
-      // current seed until Home confirms a safe point for the fresh handshake.
-      if (this.held) { this.reseed = true; return; }
+      // Disconnecting Home cancels desktop tasks. Ordinary coding work survives a fresh handshake.
+      if (this.held && this.desktopOffered()) { this.reseed = true; return; }
       this.socket?.destroy();
       await this.waitForLink();
     }

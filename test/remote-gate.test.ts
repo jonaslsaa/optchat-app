@@ -497,7 +497,7 @@ test('a v14 helper without a release in welcome is marked helperLegacy without b
 });
 
 test('an open remote window waits for a fresh Home seed on profile edits, not ordinary memory appends', async t => {
-  const home = temporaryHome(), work = await owner(t, home, 'work', 'seed', 'idle');
+  const home = temporaryHome(), work = await owner(t, home, 'work', 'seed');
   const { remote, lab, bridges } = accountFor(t, home, 15_000);
   const windows = startWindows(home, remote, lab);
   t.after(() => windows.shutdown());

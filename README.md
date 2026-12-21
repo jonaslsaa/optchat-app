@@ -41,6 +41,8 @@ The Memory view shows what the agent reads this turn, one line each: an icon say
 
 In **Settings → Machines**, pick an SSH alias or enter `user@host`. OptChat checks the machine, offers to install missing tools and walks you through signing in to Pi there. Sign in to Claude, ChatGPT or GitHub Copilot in your browser, just as you can on this computer. Use **Add provider** to connect another account, or **Other** for Pi’s terminal. Your sign-in stays on the machine you chose. The list shows which machines are connected without waking idle ones.
 
+Each machine has its own **Computer use** switch. With Cua Driver ready there and computer use enabled for the profile, you can ask an agent to use that desktop. Turn the switch off to stop desktop tasks without losing coding access. Desktop tasks stop if you disconnect.
+
 In **Settings → Packages**, choose this computer or an SSH machine to see its Pi packages. Install from npm or Git, update or remove packages, or give a new machine the packages you use here. Pi fetches them there; OptChat doesn’t copy folders or sync settings.
 
 Choose which profiles can use it. Each one shares a full copy of its memory. Work can start while the copy catches up. To remove the copy, use the profile’s **⋯ → Delete offline copy** before turning off access. When you remove a machine, you can delete the offline copies for all profiles that still have access. OptChat closes completed, unused and stopped windows for you. If a conversation is unfinished or has queued messages, it tells you which window needs attention first.

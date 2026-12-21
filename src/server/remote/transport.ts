@@ -248,7 +248,7 @@ class Connection {
     return this.request({ op: 'replace', ...spec }) as Promise<string[] | null>;
   }
   upgrade(targets: Targets, protocol: number) { return this.optional({ op: 'upgrade', pi: this.pi, targets, protocol }) as Promise<Checked>; }
-  restart(spec: Restart) { return this.optional({ op: 'restart', pi: this.pi, ...spec }) as Promise<{ windows: boolean; workers: string[]; stopped: string[] }>; }
+  restart(spec: Restart) { return this.optional({ op: 'restart', pi: this.pi, ...spec }) as Promise<{ windows: boolean; workers: string[]; displays?: string[]; stopped: string[] }>; }
   probe() { return this.request({ op: 'probe', pi: this.pi }).finally(this.hold()) as Promise<Probe>; }
   ensure(worker: WorkerSpec) { return this.request({ op: 'worker', worker: { ...worker, pi: this.pi } }).finally(this.hold()); }
   open(stream: Duplex, kind: Parameters<Mux['open']>[1]) {

@@ -59,13 +59,13 @@ export class Machines {
 
   get versions() { return this.read()[this.home]?.versions ?? {}; }
   /** A probe can finish after a change of account. Never assign its results to a different Pi. */
-  remember(machine: Machine, { pi, optchat, updatable, restart }: MachineVersions) {
+  remember(machine: Machine, { pi, optchat, updatable, desktop, restart }: MachineVersions) {
     const homes = this.read(), home = homes[this.home];
     if (!home?.machines.some(m => m.id === machine.id && sameRuntime(machine, m))) return;
     const versions = home.versions ??= {};
     const old = versions[machine.id];
-    if (old && old.pi === pi && old.optchat === optchat && old.updatable === updatable && !!old.restart === !!restart) return;
-    versions[machine.id] = { pi, optchat, updatable, restart };
+    if (old && old.pi === pi && old.optchat === optchat && old.updatable === updatable && old.desktop === desktop && !!old.restart === !!restart) return;
+    versions[machine.id] = { pi, optchat, updatable, desktop, restart };
     this.save(homes);
   }
 
@@ -95,7 +95,7 @@ export class Machines {
       const index = find(machines, machine.id), old = machines[index];
       const same = sameEndpoint(old, machine);
       for (const profile of machine.profiles ?? []) profileDirectory(this.home, profile);
-      machines[index] = { ...machine, profiles: machine.profiles ?? (same ? old.profiles : []) };
+      machines[index] = { ...(old.computerUse === false && { computerUse: false }), ...machine, profiles: machine.profiles ?? (same ? old.profiles : []) };
     });
   }
   remove({ id }: Params<'removeMachine'>) {

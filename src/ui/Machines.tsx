@@ -11,7 +11,7 @@ import { ConnectedProvider, ProviderLogin } from './ProviderLogin.tsx';
 import { app, byName, profileName, type State } from './store.ts';
 import { MachineUpdates, RestartHelper } from './Update.tsx';
 import { machineUpdate } from './updates.ts';
-import { Button, CopyButton, ROW, Spinner } from './ui.tsx';
+import { Button, CopyButton, ROW, Spinner, Switch } from './ui.tsx';
 
 /** Machines are saved without access. Only Allow, after a successful check, can turn a profile on. */
 export function Machines({ state, visible, onOpen }: { state: State; visible: boolean; onOpen: () => void }) {
@@ -59,7 +59,7 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
   const consent = ready && choices.length > 0 && (panel === 'allow' || (!panel && !profiles.length));
   const offer = !setup && choices.length > 0 && (ready || profiles.length > 0);
   const update = machineUpdate(state, machine);
-  const { pi, optchat } = state.versions?.[id] ?? (ready ? check : {});
+  const { pi, optchat, desktop } = state.versions?.[id] ?? (ready ? check : {});
   const description = checked && ready ? [check.message, check.node && `Node ${check.node}`, pi && `Pi ${pi}`, optchat && `pi-optchat ${optchat}`].filter(Boolean).join(' · ') : '';
   const details = [address(machine) !== name && address(machine), machine.cwd].filter(Boolean).join(' · ');
   return <>
@@ -74,6 +74,7 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
         <Button variant="ghost-muted" size="xs" disabled={pending || update?.busy} aria-label={`Edit ${name}`} onClick={edit}>Edit</Button>
       </div>
     </div>
+    {!pending && !setup && <Desktop machine={machine} desktop={desktop ?? (ready ? 'unsupported' : undefined)} />}
     {state.connectedProvider?.machine === id && <div className="mb-2 px-9"><ConnectedProvider state={state} machine={id} /></div>}
     {pending && <div role="status" className={PANEL}>
       <p className="flex items-center gap-2 font-medium"><Spinner />{check === 'checking' ? `Checking ${name}…` : `Installing on ${name}…`}</p>
@@ -94,6 +95,30 @@ function MachineCard({ state, machine, visible, edit, onOpen }: { state: State; 
       </div>}
     {update && !pending && !setup && !access && !consent && <MachineUpdates group={update} card />}
   </>;
+}
+
+const desktopLabels = {
+  ready: 'Desktop ready', headless: 'No display · Sign in to a desktop, then check again',
+  missing: 'Cua Driver not installed', permissions: 'Allow Accessibility and Screen Recording for Cua Driver',
+  unavailable: 'Desktop unavailable · Check Cua Driver', unsupported: 'Update pi-optchat and the SSH helper for desktop support',
+};
+
+function Desktop({ machine, desktop }: { machine: Machine; desktop?: keyof typeof desktopLabels }) {
+  const [issue, setIssue] = useState<string>();
+  const toggle = async (computerUse: boolean) => {
+    const { profiles: _, ...destination } = machine;
+    setIssue(await app.editMachine('updateMachine', { ...destination, computerUse }));
+  };
+  return <div className="mb-3 ps-9 pe-3 text-xs">
+    <div className="flex items-center gap-3">
+      <div className="flex flex-1 flex-wrap items-baseline gap-x-2">
+        <span>Computer use</span>
+        <span className="text-muted-foreground">{desktop ? desktopLabels[desktop] : 'Check for desktop support'}</span>
+      </div>
+      <Switch label={`Computer use on ${machine.name ?? machine.host}`} checked={machine.computerUse !== false} onChange={on => void toggle(on)} />
+    </div>
+    {issue && <p role="alert" className="text-error-foreground">{issue}</p>}
+  </div>;
 }
 
 function SetupStep({ machine, check, start, cancel, onOpen }: { machine: Machine; check: MachineCheck; start: (plan?: string) => void; cancel: () => void; onOpen: () => void }) {
@@ -137,7 +162,7 @@ function Consent({ state, machine, choices, cancel }: { state: State; machine: M
         </select>
       </label> to use {name}?
     </div>
-    <p className="mt-2 text-muted-foreground">Agents and connected windows can work on {name}. OptChat will copy the profile’s full memory there and keep it up to date.</p>
+    <p className="mt-2 text-muted-foreground">Agents and connected windows can work on {name}{machine.computerUse !== false && ', including seeing and controlling its desktop when available'}. OptChat will copy the profile’s full memory there and keep it up to date.</p>
     {problem && <p role="alert" className="mt-2 text-error-foreground text-xs">{problem}</p>}
     <div className={ACTIONS}>
       <Button variant="ghost-muted" onClick={cancel}>Not now</Button>

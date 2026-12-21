@@ -16,6 +16,7 @@ import { Mux, RELEASE, VERSION, type Control, type Replacement } from './mux.ts'
 import { replicaChannel } from './replica-store.ts';
 import { agentStream } from './agent.ts';
 import { Workers } from './workers.ts';
+import { desktopEnvironment, displayId } from './desktop.ts';
 import { check, invalidateProbeCache, packages as installed, piCommand, probe, upgrade, workerSocket } from './probe.ts';
 
 const file = process.argv[1] ?? '', root = dirname(file), socket = join(root, `daemon-v${VERSION}.sock`), logPath = join(root, 'daemon.log');
@@ -136,8 +137,10 @@ async function daemon() {
     await workerSocket(disk.optchat, homedir(), protocol);
     const versions = { pi: disk.pi.version, optchat: disk.optchat.version };
     const pending = await windows.restart(keys, versions, force);
-    const states = await Promise.all(keys.map(key => workers.restart(key, versions, force || idle.includes(key))));
-    return { windows: pending, workers: keys.filter((_, i) => states[i] === 'pending'), stopped: keys.filter((_, i) => states[i] === 'stopped') };
+    const display = displayId(await desktopEnvironment());
+    const states = await Promise.all(keys.map(key => workers.restart(key, versions, force || idle.includes(key), display)));
+    const matching = (state: typeof states[number]) => keys.filter((_, i) => states[i] === state);
+    return { windows: pending, workers: matching('pending'), displays: matching('display'), stopped: matching('stopped') };
   }
   // Only the daemon knows every process sharing this account. A disconnected Home can
   // still have active work here. Never let another Home's restart interrupt it.

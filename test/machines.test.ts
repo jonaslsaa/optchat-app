@@ -33,11 +33,12 @@ test('last-known versions survive restart and rename, but never a change of Pi o
   const home = temporaryHome(), app = join(home, 'app');
   createProfile(home, 'work');
   const open = () => new Machines(app, home, () => {});
-  const versions = { pi: '1.7.0', optchat: '0.15.2', updatable: false };
-  open().add(lab);
+  const versions = { pi: '1.7.0', optchat: '0.16.0', updatable: false, desktop: 'ready' } as const;
+  open().add({ ...lab, computerUse: false });
   open().remember(lab, versions);
   open().update({ ...lab, name: 'Renamed' });
   assert.deepEqual(open().versions[lab.id], versions);
+  assert.equal(open().list().machines[0].computerUse, false);
   open().update({ ...lab, pi: '/other/pi' });
   open().remember(lab, versions); // Late probe for the old Pi.
   assert.deepEqual(open().versions, {});

@@ -4695,6 +4695,10 @@ test('checking and installing on an SSH alias never grants access; explicit cons
     await button('Allow work on lab').click();
     const row = page.getByRole('listitem', { name: 'lab' });
     await row.getByText('Memory synced').waitFor();
+    const desktop = row.getByRole('switch', { name: 'Computer use on lab' });
+    assert(await desktop.isChecked());
+    await desktop.press('Space');
+    await row.getByRole('switch', { checked: false }).waitFor();
     await button('Manage work').click();
     await button('Delete offline copy…').click();
     await page.keyboard.press('Escape');
@@ -4706,6 +4710,7 @@ test('checking and installing on an SSH alias never grants access; explicit cons
     // Another address: the form says the profiles go, and once saved they have.
     await row.getByRole('button', { name: 'Edit lab' }).click();
     const edit = page.getByRole('form', { name: 'Edit lab' });
+    assert(!await edit.getByRole('switch', { name: 'Computer use' }).isChecked());
     await edit.getByRole('textbox', { name: 'Port' }).fill('2222');
     await edit.getByText('A new address starts with no profiles.', { exact: false }).waitFor();
     await page.keyboard.press('Enter');

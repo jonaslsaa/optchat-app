@@ -4,6 +4,8 @@ import { hostname, homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import { MINIMUM_REMOTE, older } from '../versions.ts';
+import type { MachineVersions } from '../../protocol.ts';
+import { probeDesktop } from './desktop.ts';
 import type { Targets } from './mux.ts';
 
 const run = promisify(execFile);
@@ -109,12 +111,12 @@ async function systemd() {
 
 export async function probe(piPath?: string) {
   const [installed, linux] = await Promise.all([packages(piPath, true), systemd()]);
-  return { maintenance: true, home: homedir(), hostname: hostname(), node: { path: process.execPath, version: process.versions.node }, ...installed, systemd: linux };
+  return { maintenance: true, home: homedir(), hostname: hostname(), node: { path: process.execPath, version: process.versions.node }, ...installed, systemd: linux, desktop: installed.optchat && await probeDesktop(installed.optchat.path) };
 }
 export type Probe = Awaited<ReturnType<typeof probe>>;
 
 export type Check = { protocol: number; cwd?: string; pi?: string; install?: 'all' | 'plugin' | 'update' };
-export type Checked = { node: string; pi?: string; optchat?: string; updatable?: boolean; need?: Check['install']; login?: boolean };
+export type Checked = { desktop?: MachineVersions['desktop']; node: string; pi?: string; optchat?: string; updatable?: boolean; need?: Check['install']; login?: boolean };
 
 async function install(command: string, args: string[]) {
   const job = run(command, args, { timeout: 180_000 });
@@ -163,7 +165,8 @@ export async function upgrade({ pi: command, protocol, targets }: { pi?: string;
     if (older(current.optchat.version, targets.optchat)) throw new Error(`pi-optchat is at ${current.optchat.version}, not ${targets.optchat}.`);
   }
   await compatible(current.optchat, protocol);
-  return { node: process.versions.node, pi: current.pi.version, optchat: current.optchat.version, updatable: current.updatable };
+  const desktop = await probeDesktop(current.optchat.path);
+  return { node: process.versions.node, pi: current.pi.version, optchat: current.optchat.version, updatable: current.updatable, ...(desktop && { desktop }) };
 }
 
 /** Run in the daemon: check the same package, protocol and account as a worker. Pi alone reads its credentials.
@@ -199,5 +202,6 @@ export async function check(spec: Check): Promise<Checked> {
   const models = await ask(pi.path, ['--offline', '--no-extensions', '--list-models']);
   if (models?.includes('No models available')) return { ...versions, login: true };
   if (!models?.match(/^provider\s+model\s+/m)) throw new Error('Pi could not list its models. Try pi --list-models on the machine.');
-  return versions;
+  const desktop = await probeDesktop(optchat.path);
+  return desktop ? { ...versions, desktop } : versions;
 }

@@ -49,8 +49,10 @@ export class Workers {
     const dir = this.directory(key);
     await this.running.get(key)?.ready;
     const stop = this.owned.get(key) ?? await inherited(dir);
-    if (!stop || (!stale(stop.versions, disk) && (!display || display === stop.versions.display))) return;
-    if (!allowed) return 'pending';
+    if (!stop) return;
+    const update = stale(stop.versions, disk);
+    if (!update && (!display || display === stop.versions.display)) return;
+    if (!allowed) return update ? 'pending' : 'display';
     if (!this.stopping.has(key)) {
       this.stopping.set(key, stop.stop().finally(() => this.stopping.delete(key)));
     }

@@ -139,7 +139,8 @@ async function daemon() {
     const pending = await windows.restart(keys, versions, force);
     const display = displayId(await desktopEnvironment());
     const states = await Promise.all(keys.map(key => workers.restart(key, versions, force || idle.includes(key), display)));
-    return { windows: pending, workers: keys.filter((_, i) => states[i] === 'pending'), stopped: keys.filter((_, i) => states[i] === 'stopped') };
+    const matching = (state: typeof states[number]) => keys.filter((_, i) => states[i] === state);
+    return { windows: pending, workers: matching('pending'), displays: matching('display'), stopped: matching('stopped') };
   }
   // Only the daemon knows every process sharing this account. A disconnected Home can
   // still have active work here. Never let another Home's restart interrupt it.

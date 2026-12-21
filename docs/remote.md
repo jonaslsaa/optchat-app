@@ -4,7 +4,7 @@
 
 ## First connection
 
-OpenSSH uses the user's SSH configuration and agent, in batch mode, without a terminal, port forwards or a shared control socket. The destination is a separate argument after `--`. A small Node bootstrap on the remote checks for Node 22.19 or newer and `~/.optchat-remote/server-<sha256>.mjs`. On a miss it asks for the exact byte count over stdin, checks the digest and renames a private temporary file into place (removing the temporary file on error). On a hit nothing is uploaded and the helper's mtime is refreshed. A random marker on a fresh line separates shell startup chatter from `upload` and `ready`.
+OpenSSH uses the user's SSH configuration and agent, in batch mode, without a terminal, port forwards, X11 forwarding (`-x`) or a shared control socket. The destination is a separate argument after `--`. A small Node bootstrap on the remote checks for Node 22.19 or newer and `~/.optchat-remote/server-<sha256>.mjs`. On a miss it asks for the exact byte count over stdin, checks the digest and renames a private temporary file into place (removing the temporary file on error). On a hit nothing is uploaded and the helper's mtime is refreshed. A random marker on a fresh line separates shell startup chatter from `upload` and `ready`.
 
 `scripts/remote-helper.ts` bundles `helper.ts` and its imports into one dependency-free Node module. The source server builds it on first use; the desktop build supplies the same source as `__BUILT_REMOTE__`. The helper itself needs neither a remote checkout nor an npm install. A file hash identifies the uploaded bridge, not which daemon is newer. Bump `VERSION` in `mux.ts` for incompatible changes, with an upgrade plan for live windows: a second daemon does not own their Pis. Additive requests such as `packages` keep v14 and handle `Unknown operation` from a still-running older daemon. They become available when it drains; never replay a package change after a lost reply.
 
@@ -41,7 +41,7 @@ A worker receives the frozen view and instructions with a launch. Copying a full
 
 `computerUse` on a machine defaults to on. The profile’s own computer-use setting still applies. The catalog’s `computers` field is a subset of `machines`: remember the last desktop check alongside package versions through deliberate SSH sleep, not a change of account or runtime. Omit offline machines. Removing a desktop grant stops work, so wait for Home’s link to drain before withdrawing one on a failed recheck. Explicit opt-out is immediate. A disconnected desktop task needs an explicit resume; ordinary coding tasks can keep working offline.
 
-The v14 helper adds an optional `desktop` status to package and setup replies. It runs the installed `pi-optchat/files` probe in a fresh Node process. An older helper or plugin simply offers no desktop. On Linux the probe and worker use the same session lookup: inherited environment plus only `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS` from `systemctl --user show-environment`. Only the status goes Home. A local fingerprint in `worker.json` lets the idle restart path pick up a new graphical login after **Check**.
+The v14 helper adds an optional `desktop` status to package and setup replies. It runs the installed `pi-optchat/files` probe in a fresh Node process. An older helper or plugin simply offers no desktop. On Linux the probe and worker use the same session lookup: inherited environment plus only `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS` from `systemctl --user show-environment`. Only the status goes Home. A local fingerprint in `worker.json` lets the idle restart path pick up a new graphical login after **Check**. This is not a package update: the helper lists workers awaiting only a display refresh separately (`displays`), and Home gets no new desktop grant for those workers until they drain.
 
 ### Updates
 
@@ -92,7 +92,7 @@ is relative to the remote home; the attached window reports its absolute path.
 The first Home `busy`/`idle` confirms the worker's context before a window joins. Before a prompt, a change
 to the profile settings, instructions or memory generation requires a new Home handshake: copying the
 replica alone doesn't refresh the worker's context. This replaces only the worker channel, not SSH or
-any Pi session. Ordinary memory appends don't require a new handshake.
+any Pi session. If the link is busy, keep its current context until Home reports idle: disconnecting Home would cancel a running desktop task. Ordinary memory appends don't require a new handshake.
 
 A `window` mux stream
 carries JSONL RPC calls and records, including large messages. The daemon starts one session-backed

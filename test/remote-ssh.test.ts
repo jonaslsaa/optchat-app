@@ -60,7 +60,7 @@ test('first use uploads a private helper; reconnect reuses the artifact and the 
   const [link, same] = await Promise.all([ssh.connect(), ssh.connect()]);
   assert.equal(link, same);
   assert.equal(attempts.length, 1);
-  assert.deepEqual(attempts[0].slice(0, -1), ['-T', '-o', 'BatchMode=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
+  assert.deepEqual(attempts[0].slice(0, -1), ['-T', '-x', '-o', 'BatchMode=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
     '-o', 'ClearAllForwardings=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10',
     '-l', 'alice', '-p', '2222', '--', 'lab']);
   assert.doesNotMatch(attempts[0].at(-1)!, /[\n\r]/);

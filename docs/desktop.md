@@ -51,7 +51,7 @@ The same app, as an AppImage for x64 and one for arm64 (`OptChat-<version>-linux
 
 ## How it is built
 
-- `vite.desktop.config.ts` bundles `src/desktop/main.ts`, the server and all they import into one file, `dist/desktop/main.js`: Electron's Node does not run TypeScript, and the packaged app then needs no `node_modules`. Only `electron` itself stays an import. The page is `dist/ui`, beside it.
+- `vite.desktop.config.ts` bundles `src/desktop/main.ts`, the server and all they import into `dist/desktop`. `main.js` imports the server after merging the login environment so pi-optchat finds Cua Driver on the same PATH as Pi. This is bundled because Electron's Node does not run TypeScript, and the packaged app then needs no `node_modules`. Only `electron` itself stays an import. The page is `dist/ui`, beside it.
 - `electron-builder.yml` packs `dist/` and `package.json` into `OptChat.app` and a dmg, for arm64 only, and on Linux into an AppImage for x64 and one for arm64. The AppImages are made with the static AppImage runtime (`toolsets.appimage: 1.0.3`), so a machine with FUSE 3 alone, as Ubuntu 22.04 and later have it, needs no `libfuse2`. Electron's Linux zips ship files anyone may write to (its binaries are 0777), and electron-builder packs them as they are: `scripts/after-pack.ts` takes the write bits of everyone but the owner off what is packed for Linux, as T3 Code does.
 - **Signed ad hoc.** There is no Apple Developer ID, so the app is not notarized, and it updates itself in its own way ([below](#updates)). An arm64 app that is not signed at all does not start, so it is signed with no identity (`codesign -dv` says `Signature=adhoc`).
 

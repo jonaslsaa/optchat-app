@@ -24,7 +24,7 @@ import { sshHosts } from './remote/ssh-config.ts';
 import { appHome, isDirectory, readSettings, readThemes, writeSettings } from './settings.ts';
 import { Setup, type Launch, type SetupOptions } from './setup.ts';
 import { usage } from './usage.ts';
-import { MINIMUM_REMOTE, older } from './versions.ts';
+import { computerUpdate, MINIMUM_REMOTE, older } from './versions.ts';
 import { disposable } from '../window.ts';
 import { Windows, type WindowsOptions } from './windows.ts';
 
@@ -87,8 +87,6 @@ const loopback = (url: string) => { try { return LOOPBACK.includes(new URL(url).
  * `/images/<profile>/<name>`, a picture a reply shows at `/file?path=<path>&token=<token>&window=<id>` (`picture`), and the
  * UI's page everywhere else. `close` stops every Pi it started and waits for them. */
 export async function startServer({ port = 0, probe = probeComputer, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), sshConfig, cwd, pi, flags = [], npm, gh, opener, latest, built, launcher, editors = () => installed(), update, changed, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
-  // Shared by the desktop and headless server, inherited by local Pi via window-host. Never saved to a profile.
-  process.env.OPTCHAT_COMPUTER_USE_DEFAULT ??= '1';
   ui = resolve(ui);
   home = resolve(home); // Pi runs in each window's directory, and has to find the same profiles from there.
   app = resolve(app); // And npm runs in the app's folder, where a path that is not whole would be another folder.
@@ -164,7 +162,14 @@ export async function startServer({ port = 0, probe = probeComputer, origins = [
       return { editors: [...found.keys()].map(id => ({ id, label: EDITORS[id].label })), current: preferred(found, settings.editor) };
     },
     probeComputer: () => probe(),
-    config: params => profiles.config(params), configure: params => profiles.configure(params), instruct: params => profiles.instruct(params),
+    config: params => profiles.config(params), instruct: params => profiles.instruct(params),
+    configure: async params => {
+      if (params.key.startsWith('computer')) {
+        const update = computerUpdate(await setup.optchatVersion());
+        if (update) throw new Error(update);
+      }
+      return profiles.configure(params);
+    },
     tellAgent: params => agents.tell(params),
     interruptAgent: params => agents.interrupt(params), stopAgent: params => agents.stop(params),
     cutOff: async () => ({ profiles: (await Promise.all(profiles.list().profiles.map(async ({ name }) => ({ profile: name, agents: await agents.cutOff(name) })))).filter(cut => cut.agents.length) }),

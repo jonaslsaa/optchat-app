@@ -3373,6 +3373,8 @@ test('the settings are in tabs: the arrows go from one to the next, the page ope
   await page.getByRole('textbox', { name: 'Max active agents' }).waitFor();
   assert.equal(await theme.count(), 0);
   assert.equal(await focused(page), 'Profile');
+  await page.getByText('Computer Use needs pi-optchat 0.16.0', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('switch', { name: 'Computer Use' }).count(), 0);
   assert.deepEqual(await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => (tab as HTMLElement).tabIndex)), [-1, -1, -1, -1, 0, -1]); // One stop for Tab.
   await page.keyboard.press('End');
   const instructions = page.getByRole('textbox', { name: 'Instructions' });

@@ -342,4 +342,12 @@ test('a desktop agent keeps the display on only for its task, without dropping t
   enabled = false;
   await look();
   assert.deepEqual(actions, ['prevent-app-suspension', 'prevent-display-sleep', 'stop 1', 'prevent-app-suspension', 'stop 2', 'stop 3']);
+  enabled = true;
+  work = 'display';
+  await look();
+  work = false;
+  await look();
+  assert.deepEqual(actions.slice(-3), ['prevent-display-sleep', 'prevent-app-suspension', 'stop 4']);
+  await look();
+  assert.equal(actions.at(-1), 'stop 5');
 });

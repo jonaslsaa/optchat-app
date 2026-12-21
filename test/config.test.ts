@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { connect } from '../src/client.ts';
@@ -71,6 +71,13 @@ test('computer use defaults to on only in the app, checks on demand, and saves o
     if (original === undefined) delete process.env.OPTCHAT_COMPUTER_USE_DEFAULT;
     else process.env.OPTCHAT_COMPUTER_USE_DEFAULT = original;
   });
+  const folder = join(home, 'pi'), installed = join(folder, 'pi-optchat');
+  mkdirSync(installed, { recursive: true });
+  writeFileSync(join(folder, 'state.json'), JSON.stringify({ packages: { 'npm:pi-optchat': installed } }));
+  const version = (version: string) => writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: 'pi-optchat', version }));
+  process.env.FAKE_PI_HOME = folder;
+  t.after(() => { delete process.env.FAKE_PI_HOME; });
+  version('0.15.4');
   let checks = 0;
   const missing = { os: 'linux', installed: false, ready: false };
   const server = await startServer({ home, cwd: home, pi, probe: async () => { checks++; return missing; } });
@@ -78,6 +85,17 @@ test('computer use defaults to on only in the app, checks on demand, and saves o
   t.after(async () => { client.close(); await server.close(); });
   const enabled = async () => (await client.request('config', { profile })).settings.find(s => s.key === 'computerUse')?.value;
   assert.equal(await enabled(), true);
+  assert.equal(process.env.OPTCHAT_COMPUTER_USE_DEFAULT, undefined, 'editors opened by the server must not inherit the app default');
+  process.env.OPTCHAT_COMPUTER_USE_DEFAULT = '0';
+  assert.equal(await enabled(), false);
+  assert.equal(process.env.OPTCHAT_COMPUTER_USE_DEFAULT, '0');
+  delete process.env.OPTCHAT_COMPUTER_USE_DEFAULT;
+  // Even with the profile closed, never promise an opt-out an older extension would discard.
+  for (const key of ['computerUse', 'computerLocal']) {
+    await assert.rejects(client.request('configure', { profile, key, value: false }), /needs pi-optchat 0.16.0/);
+    assert.equal(key in kept(), false);
+  }
+  version('0.16.0');
   assert.equal(checks, 0);
   assert.deepEqual(await client.request('probeComputer', {}), missing);
   assert.equal(checks, 1);

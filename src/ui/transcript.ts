@@ -361,12 +361,12 @@ export function parts(items: readonly Item[], previous: readonly Part[] = []): P
   });
 }
 // Both tools return “Started: <id>, <id>. …”. A computer call is itself a single task.
-export function launches(name: string | undefined, text: string) {
+export function launches({ name, text }: { name?: string; text: string }) {
   if (name !== 'spawn' && name !== 'computer') return;
   const [, ids, rest = ''] = /^Started: (\w+(?:, \w+)*)\.(?: ([^]*))?$/.exec(text) ?? [];
   return ids === undefined ? undefined : { runs: ids.split(', '), rest };
 }
-export const started = (step: Step): string[] => step.type === 'tool' ? launches(step.name, step.output ?? '')?.runs ?? [] : [];
+export const started = (step: Step): string[] => step.type === 'tool' ? launches({ name: step.name, text: step.output ?? '' })?.runs ?? [] : [];
 function tasksOf({ name, args }: Pick<Tool, 'name' | 'args'>): unknown[] | undefined {
   if (name === 'computer') return [args];
   if (name === 'spawn' && Array.isArray(args.tasks)) return args.tasks;
@@ -496,6 +496,12 @@ const STOPPED = [
 ] as const;
 /** What Pi's bash adds under a command's output when it failed. */
 const COMMAND_FAILED = /(^|\n)Command (exited with code [1-9]\d*|aborted|timed out after \d+ seconds)[^\n]*$/;
+/** The log has no failure bit. Launch errors (including aborts) aren't prefixed with “Error”. */
+function failedCall(step: Tool, output: string) {
+  if (tasksOf(step)) return !launches({ name: step.name, text: output });
+  if (step.name === 'edit' || step.name === 'write') return !output.startsWith('Successfully');
+  return /^error\b/i.test(output) || step.name === 'bash' && COMMAND_FAILED.test(output);
+}
 /** A reply's tool calls come first and their results after, in the same order: each result goes to the oldest call still without
  * one. A tool call's entry is the tool's name, then its arguments as JSON; a result's is the tool's name, a colon, and what it
  * printed. */
@@ -511,9 +517,7 @@ function steps(items: readonly Item[]): Step[] {
     else {
       const { images: shown, text: output } = pictured(text.slice(text.indexOf(': ') + 2), images);
       const step = waiting.shift()!;
-      // Pi's edit and write say nothing else when they did their work, and the log does not keep that a call failed.
-      const changes = step.name === 'edit' || step.name === 'write';
-      Object.assign(step, { output, ...shown.length && { images: shown }, failed: /^error\b/i.test(output) || step.name === 'bash' && COMMAND_FAILED.test(output) || changes && !output.startsWith('Successfully') });
+      Object.assign(step, { output, ...shown.length && { images: shown }, failed: failedCall(step, output) });
     }
   }
   return result;

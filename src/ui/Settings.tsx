@@ -1,6 +1,7 @@
 import { FileTextIcon, PaletteIcon, PackageIcon, ServerIcon, Settings2Icon, UserRoundIcon, XIcon } from 'lucide-react';
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { PROFILE_NAME, type Settings as Kept } from '../protocol.ts';
+import { computerUpdate } from '../server/versions.ts';
 import { Appearance } from './Appearance.tsx';
 import { ComputerUse } from './ComputerUse.tsx';
 import { Config, Instructions } from './Config.tsx';
@@ -114,6 +115,7 @@ export function Settings({ state, initial, onClose, onMade }: { state: State; in
     pick(next);
     document.getElementById(`${id}-${next}`)?.focus();
   };
+  const update = computerUpdate(state.setup?.optchat.version);
   const pages: Record<Tab, ReactNode> = {
     general: <>{state.settings && <Choices settings={state.settings} />}<Needs visible={tab === 'general'} state={state} onMade={onMade} onOpen={onClose} /></>,
     appearance: state.settings && <Appearance state={state} settings={state.settings} onOpen={onClose} />,
@@ -128,7 +130,9 @@ export function Settings({ state, initial, onClose, onMade }: { state: State; in
       <Section title="Display name" hint="Shown in tabs and menus in this app. Leave blank to show the profile ID.">
         <ProfileName key={profile} profile={profile} kept={givenName(state, profile)} />
       </Section>
-      <ComputerUse key={profile} profile={profile} config={config} models={models} />
+      {update ? <Section title="Computer Use" hint={update}>
+        <Button variant="outline" size="xs" onClick={() => pick('general')}>Open General</Button>
+      </Section> : <ComputerUse key={profile} profile={profile} config={config} models={models} />}
       <Section title={`Settings for ${profileName(state, profile)}`} hint="pi-optchat settings for this profile. Changes save when you leave a field and apply without a restart.">
         <Config key={profile} profile={profile} config={config} models={models} />
       </Section>

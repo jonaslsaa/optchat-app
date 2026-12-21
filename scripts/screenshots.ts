@@ -268,31 +268,40 @@ async function pictures(browser: Browser, control: Client) {
       await page.getByRole('button', { name: 'Agents and GitHub' }).click();
       await page.getByRole('complementary').getByText('Desktop').waitFor();
       await page.getByRole('list', { name: 'The agents it started' }).getByText('Desktop').waitFor();
-      await shot(page, '395-computer-agent');
+      await shot(page, '397-computer-agent');
     } finally { await unlock(); }
     await page.getByRole('button', { name: 'Close the panel' }).click();
     await page.setViewportSize({ width: 1000, height: 820 });
     await page.getByRole('button', { name: 'Settings' }).click();
     await page.getByRole('tab', { name: 'Profile' }).click();
+    await page.getByText('Computer Use needs pi-optchat 0.16.0', { exact: false }).waitFor();
+    await shot(page, '398-computer-update');
+    const manifest = join(home, 'pi', 'pi-optchat', 'package.json'), saved = readFileSync(manifest);
+    writeFileSync(manifest, JSON.stringify({ name: 'pi-optchat', version: '0.16.0' }));
+    await page.getByRole('button', { name: 'Open General' }).click();
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await page.getByRole('tab', { name: 'Profile' }).click();
     await page.getByRole('button', { name: 'Check setup' }).click();
     await page.getByText('Cua Driver not found').waitFor();
-    await shot(page, '390-computer-install');
-    driver = { os: 'darwin', installed: true, ready: false, permissions: { accessibility: false, screenRecording: false } };
+    await shot(page, '392-computer-install');
+    driver = { os: 'darwin', installed: true, ready: false, binary: '/Applications/Cua Driver.app/Contents/MacOS/cua-driver', permissions: { accessibility: false, screenRecording: false } };
     await page.getByRole('button', { name: 'Recheck' }).click();
     await page.getByText('Permissions needed').waitFor();
-    await shot(page, '391-computer-permissions');
+    await shot(page, '393-computer-permissions');
     driver = { os: 'darwin', installed: true, ready: true };
     await page.getByRole('button', { name: 'Recheck' }).click();
     await page.getByText('Cua Driver is ready').waitFor();
     await page.getByLabel('Desktop model').selectOption('anthropic/claude-opus-5-5');
     await page.getByLabel('Desktop thinking').waitFor();
-    await shot(page, '392-computer-ready');
+    await shot(page, '394-computer-ready');
     await page.getByRole('switch', { name: 'This computer' }).press('Space');
     await page.getByText('Cua Driver is ready').waitFor({ state: 'detached' });
-    await shot(page, '393-computer-remote-only');
+    await shot(page, '395-computer-remote-only');
     await page.getByRole('switch', { name: 'Computer Use' }).press('Space');
     await page.getByLabel('Desktop model').waitFor({ state: 'detached' });
-    await shot(page, '394-computer-disabled');
+    await shot(page, '396-computer-disabled');
+    writeFileSync(manifest, saved);
+    await control.request('setup', { fresh: true });
     await page.context().close();
   }
 

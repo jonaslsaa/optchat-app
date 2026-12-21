@@ -2,7 +2,7 @@ import { CheckCircle2Icon, MonitorIcon } from 'lucide-react';
 import { useState } from 'react';
 import { COMPUTER_MODES, type Config, type Offered, type Params, type Result } from '../protocol.ts';
 import { asked, LEVELS, named, offered, THINKING } from './config.ts';
-import { app } from './store.ts';
+import { app, reason } from './store.ts';
 import { Button, CopyButton, Select, Switch } from './ui.tsx';
 
 type Status = Result<'probeComputer'>;
@@ -16,25 +16,34 @@ function Command({ text }: { text: string }) {
   );
 }
 
+type Check = { state: 'idle' | 'checking' } | { state: 'failed'; error: string } | { state: 'done'; result: Status };
+
+function driverTitle(result?: Status) {
+  if (!result) return 'Cua Driver';
+  if (result.ready) return 'Cua Driver is ready';
+  if (!result.installed) return 'Cua Driver not found';
+  return result.permissions ? 'Permissions needed' : 'Check Cua Driver';
+}
+
 /** A check only when asked. The driver belongs to the machine, not to any one profile. */
 function Driver() {
-  const [result, setResult] = useState<Status>(), [checking, setChecking] = useState(false), [error, setError] = useState('');
+  const [status, setStatus] = useState<Check>({ state: 'idle' });
   const check = async () => {
-    setChecking(true);
-    try { setResult(await app.probeComputer()); setError(''); }
-    catch (error) { setResult(undefined); setError(error instanceof Error ? error.message : String(error)); }
-    finally { setChecking(false); }
+    setStatus({ state: 'checking' });
+    try { setStatus({ state: 'done', result: await app.probeComputer() }); }
+    catch (error) { setStatus({ state: 'failed', error: reason(error) }); }
   };
-  const title = !result ? 'Cua Driver' : result.ready ? 'Cua Driver is ready' : !result.installed ? 'Cua Driver not found' : result.permissions ? 'Permissions needed' : 'Check Cua Driver';
+  const checking = status.state === 'checking', result = status.state === 'done' ? status.result : undefined;
+  const binary = result?.binary ? `'${result.binary.replaceAll("'", "'\\''")}'` : 'cua-driver';
   return (
     <div className="space-y-2 rounded-lg border bg-muted/30 px-3 py-2 text-muted-foreground text-xs">
       <div className="flex items-center justify-between gap-2">
         <span role="status" className="flex items-center gap-2 font-medium text-foreground">
-          {result?.ready ? <CheckCircle2Icon className="size-4 text-success-foreground" /> : <MonitorIcon className="size-4 text-muted-foreground" />}{title}
+          {result?.ready ? <CheckCircle2Icon className="size-4 text-success-foreground" /> : <MonitorIcon className="size-4 text-muted-foreground" />}{driverTitle(result)}
         </span>
-        <Button variant="outline" size="xs" disabled={checking} onClick={() => void check()}>{checking ? 'Checking…' : result || error ? 'Recheck' : 'Check setup'}</Button>
+        <Button variant="outline" size="xs" disabled={checking} onClick={() => void check()}>{checking ? 'Checking…' : status.state === 'idle' ? 'Check setup' : 'Recheck'}</Button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {status.state === 'failed' && <p role="alert">{status.error}</p>}
       {result && !result.installed && <div>
         Install Cua Driver in {result.os === 'win32' ? 'PowerShell' : 'a terminal'}. This won’t change other agents’ settings.
         <Command text={result.os === 'win32' ? '$env:CUA_DRIVER_NO_CONNECT=1; irm https://cua.ai/driver/install.ps1 | iex' : 'curl -fsSL https://cua.ai/driver/install.sh | bash -s -- --no-connect'} />
@@ -44,8 +53,8 @@ function Driver() {
         Allow Cua Driver in System Settings → Privacy &amp; Security → {[
           !result.permissions.accessibility && 'Accessibility', !result.permissions.screenRecording && 'Screen Recording',
         ].filter(Boolean).join(' and ')}. To open the permission guide:
-        <Command text="cua-driver permissions grant" />
-      </div> : <p className="[overflow-wrap:anywhere]">{result.issue}</p>)}
+        <Command text={`${binary} permissions grant`} />
+      </div> : <p className="[overflow-wrap:anywhere]">{result.issue || 'Cua Driver isn’t ready. Check that the desktop is available and try again.'}</p>)}
       {result?.ready && <p>Use pi-optchat 0.16.0 or later with Pi’s MCP extension enabled.</p>}
       {result && <p>Chrome opens in a separate profile. If a site needs a login, sign in yourself in that Chrome window.</p>}
     </div>

@@ -202,7 +202,7 @@ function mutatesSession(record: PiRecord): boolean {
 }
 
 /** What went wrong, in the words it was said in. */
-const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
+export const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class App {
   state: State = { connection: 'connecting', profiles: [], tabs: [], windows: [], selected: {}, logs: {}, live: {}, sessions: {}, agents: {}, github: {}, models: {}, commands: {}, chats: {}, refs: {}, memory: {}, config: {}, usage: {}, attached: {}, edits: {}, cutOff: [], dismissed: {}, scans: {}, imports: {}, imported: {}, shelves: { completing: true, completed: false }, sidebar: true, sidebarWidth: 256 };

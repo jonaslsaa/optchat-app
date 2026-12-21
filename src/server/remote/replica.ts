@@ -1,6 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
-import { fingerprint, loadConfig, memoryDirectory, memoryGeneration, memoryPlan, readInstructions, readMemoryChunk, type MemoryManifest } from 'pi-optchat/files';
+import { fingerprint, memoryDirectory, memoryGeneration, memoryPlan, readInstructions, readMemoryChunk, type MemoryManifest } from 'pi-optchat/files';
 import type { Result } from '../../protocol.ts';
+import { appConfig } from '../profiles.ts';
 import { reason } from '../pi.ts';
 import { Transfer } from './transfer.ts';
 import type { Transport } from './transport.ts';
@@ -11,7 +12,7 @@ type Status = Result<'machineMemory'>;
 /** Recheck cheap log sizes and mutable metadata, not the entire image inventory, between transfers. */
 function revision(dir: string, scope: 'seed' | 'replica') {
   const root = memoryDirectory(dir);
-  return JSON.stringify([root, scope === 'replica' && fingerprint(root), loadConfig(dir), readInstructions(dir)]);
+  return JSON.stringify([root, scope === 'replica' && fingerprint(root), appConfig(dir).config, readInstructions(dir)]);
 }
 
 async function copy(dir: string, key: string, link: Connection, used: boolean, signal: AbortSignal): Promise<Status> {

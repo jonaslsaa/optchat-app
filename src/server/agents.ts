@@ -121,7 +121,8 @@ export class Agents {
    * profile is opened again, so before that they are the ones saved as running or waiting, in a profile no Pi has open. Paused
    * and stopping ones were not working, and pi-optchat does not resume them. The agents of a cut-off agent go on through it. */
   async cutOff(profile: string): Promise<Result<'cutOff'>['profiles'][number]['agents']> {
-    const own = this.runs(profile).filter(run => placement(run) === 'here' && run.parentId === undefined);
+    // pi-optchat never resumes a desktop in bulk; only a message to that agent can restart it.
+    const own = this.runs(profile).filter(run => !run.computer && placement(run) === 'here' && run.parentId === undefined);
     const left = (run: RunInfo) => run.state === 'running' || run.state === 'waiting';
     const owned = !own.some(left) || await this.owned(profile);
     return own.filter(run => run.cutOff || !owned && left(run)).map(({ id, started }) => ({ id, started }));

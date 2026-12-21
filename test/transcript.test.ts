@@ -697,3 +697,15 @@ test('a computer call starts one agent whose report inherits the task title', ()
   ]));
   assert.partialDeepStrictEqual(timeline.at(-1), { type: 'work', reports: [{ agent: '1a2b3c4d', title: 'Check layout' }] });
 });
+
+test('only a successful computer launch says it started a desktop agent', () => {
+  const call = entry(0, 'tool', 0, 'computer {"task":"Open preview."}');
+  for (const [output, verb] of [
+    [undefined, 'Starting'], ['Desktop in use by paused run abcd1234.', 'Could not start'],
+    ['Operation aborted', 'Could not start'], ['Started: abcd1234.', 'Started'],
+  ] as const) {
+    const [reply] = parts(logged(output ? [call, entry(1, 'echo', 1, `computer: ${output}`)] : [call]));
+    assert.ok(reply.type === 'reply' && reply.steps[0].type === 'tool');
+    assert.equal(act(reply.steps[0], true).verb, `${verb} a desktop agent`);
+  }
+});

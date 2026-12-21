@@ -3,7 +3,6 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MENU_EVENT, ROW_EVENT, TAB_EVENT, type MenuAction, type RowAction } from '../menu.ts';
-import { startServer } from '../server/server.ts';
 import { launch } from '../server/files.ts';
 import { BUILT, newest, terminal } from '../server/setup.ts';
 import { awake } from './awake.ts';
@@ -33,6 +32,8 @@ else {
   // Opened from the Finder, the app has launchd's environment, and opened from a Linux desktop often less than a terminal has.
   // Run from a terminal it has yours already, and what you typed stays.
   if (app.isPackaged) Object.assign(process.env, merged(process.env, await loginEnvironment()));
+  // pi-optchat snapshots the driver search PATH at import time. Load it with the login shell’s PATH.
+  const { startServer } = await import('../server/server.ts');
   // The packaged app updates itself (update.ts): it looks soon after it opens and every four hours, downloads a newer
   // release, and asks once. It never restarts on its own: a restart stops every Pi, as quitting does. What it is doing
   // is said to the server, whose pages show it in their update button. On macOS the app is three folders above what runs:

@@ -186,6 +186,9 @@ test('the agents a close or crash of their Pi cut off are found in every profile
   writeRun(crashed, { id: 'aaaaaaab', state: 'waiting', started: 3100 });
   writeRun(crashed, { id: 'aaaaaaac', state: 'running', started: 3200, parentId: 'aaaaaaaa', depth: 2 });
   writeRun(crashed, { id: 'aaaaaaad', state: 'paused', started: 3300 });
+  // Desktop work needs an explicit message, whether still marked running or already recovered.
+  writeRun(crashed, { id: 'aaaaaaae', state: 'running', started: 3400, computer: true });
+  writeRun(createProfile(home, 'desktop'), { id: 'dddddddd', state: 'interrupted', started: 1000, cutOff: true, computer: true });
   // Pi closed, or opened the profile again since: pi-optchat marked them.
   const quit = createProfile(home, 'quit');
   writeRun(quit, { id: 'bbbbbbbb', state: 'interrupted', started: 2000, ended: 2500, cutOff: true });

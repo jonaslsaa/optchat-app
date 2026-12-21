@@ -4,11 +4,11 @@ import type { Hit, Line, Message, WindowState } from '../protocol.ts';
 import { CiteButton, CiteSelection, type CiteAnchor } from './Cite.tsx';
 import { whole, type Cite, type Place } from './cite.ts';
 import { escapes, label } from './keys.ts';
-import { asks, called, isOpen, key, leaf, listed, polled, printed, reports, since, size, spawned, started, tagged, WHO, type Kind, type Search, type Tree } from './memory.ts';
+import { asks, called, isOpen, key, leaf, listed, polled, printed, reports, since, size, spawned, tagged, WHO, type Kind, type Search, type Tree } from './memory.ts';
 import { ReportRow } from './Reports.tsx';
 import { AgentPromptRow, InLog, NoteRow, ReplyRow, StepRow, toolIcon, useNames, UserRow } from './Rows.tsx';
 import { app } from './store.ts';
-import { logged, parts, type Names } from './transcript.ts';
+import { launches, logged, parts, type Names } from './transcript.ts';
 import { Button, cn, Spinner } from './ui.tsx';
 
 /** The memory view: the lines the agent reads its memory as, each opening into the two it was made from, down to the message
@@ -68,7 +68,7 @@ function message(kind: Kind | undefined, text: string, names: Names, line: Line)
       : <><span className="text-foreground/85">{verb}</span> {folder && <span className="select-none">{folder} › </span>}<span title={hint} className={cn(name === 'bash' && 'font-mono text-[0.9em]')}>{subject}</span></> };
   }
   if (kind === 'echo') {
-    const result = printed(text), { name, text: output } = result, agents = started(result);
+    const result = printed(text), { name, text: output } = result, agents = launches(result);
     return { Icon: ICON.echo, label: name ? `Result of ${name}` : WHO.echo, className: 'line-clamp-2 text-[13px] text-muted-foreground',
       words: agents ? <span title={agents.runs.join(', ')}>{spawned(agents, names)}</span> : <Coded text={output} /> };
   }

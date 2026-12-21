@@ -102,7 +102,7 @@ export function asks(line: Pick<Line, 'n' | 'kind' | 'text'>): Wanted {
   if (line.n !== 1) return NOTHING_WANTED;
   const { kind, text } = leaf(line), call = kind === 'tool' ? parsed(text) : undefined;
   if (call) return wanted(call);
-  if (kind === 'echo') return { lines: [], runs: started(printed(text))?.runs ?? [] };
+  if (kind === 'echo') return { lines: [], runs: launches(printed(text))?.runs ?? [] };
   return kind === 'work' ? { lines: [], runs: reported(text).flatMap(({ agent, title }) => agent && title === undefined ? [agent] : []) } : NOTHING_WANTED;
 }
 /** A tool's result without the tool's name in front, which the call above it says. */
@@ -110,9 +110,8 @@ export function printed(text: string): { name?: string; text: string } {
   const [head = '', name] = /^([\w-]+): /.exec(text) ?? [];
   return { ...name !== undefined && { name }, text: text.slice(head.length) };
 }
-export function started({ name, text }: ReturnType<typeof printed>) { return launches(name, text); }
 /** A spawn's result in words: the agents it started by their names (`names`), those the page has no name for counted. */
-export function spawned({ runs, rest }: NonNullable<ReturnType<typeof started>>, names: Names): string {
+export function spawned({ runs, rest }: NonNullable<ReturnType<typeof launches>>, names: Names): string {
   const known = runs.flatMap(run => names.run?.(run) ?? []).map(title => `“${title}”`), others = runs.length - known.length;
   const counted = others && (known.length ? `${others} other ${others === 1 ? 'agent' : 'agents'}` : others === 1 ? 'an agent' : `${others} agents`);
   const all = [...known, ...counted ? [counted] : []], last = all.pop();

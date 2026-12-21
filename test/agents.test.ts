@@ -140,7 +140,7 @@ test('an agent is told, interrupted, stopped and resumed through the Pi that has
   const directory = createProfile(home, 'crew');
   const server = await startServer({ home, cwd: home, pi }), client = await connect(server.url);
   t.after(async () => { client.close(); await server.close(); });
-  writeRun(directory, { id: 'aaaaaaaa', state: 'running', started: 3000 });
+  writeRun(directory, { id: 'aaaaaaaa', state: 'running', started: 3000, computer: true });
   writeRun(directory, { id: 'bbbbbbbb', state: 'completed', started: 2000, ended: 2500, report: 'Done.' });
   writeRun(directory, { id: 'cccccccc', state: 'completed', started: 2100, ended: 2400, parentId: 'bbbbbbbb' });
   const agent = (id: string) => ({ profile: 'crew', id });
@@ -158,6 +158,8 @@ test('an agent is told, interrupted, stopped and resumed through the Pi that has
   assert.deepEqual(await states(), { aaaaaaaa: 'running', bbbbbbbb: 'running', cccccccc: 'completed' });
   // The main chat is not in a run, but its two agents are: that is what a quit would cut short.
   assert.equal(await server.working(), 2);
+  assert.equal(await server.keepAwake(), 'display');
+  assert.equal((await client.request('agents', { profile: 'crew' })).agents.find(agent => agent.id === 'aaaaaaaa')?.computer, true);
   assert.deepEqual((await client.request('agent', agent('aaaaaaaa'))).queued, ['Skip the slow test.']);
 
   // pi-optchat refuses in its own words, which are the answer: an agent's own agent is resumed by that agent alone.
@@ -170,6 +172,8 @@ test('an agent is told, interrupted, stopped and resumed through the Pi that has
   assert.deepEqual(await client.request('interruptAgent', agent('aaaaaaaa')), {});
   assert.deepEqual(await client.request('stopAgent', agent('bbbbbbbb')), {});
   assert.deepEqual(await states(), { aaaaaaaa: 'paused', bbbbbbbb: 'stopped', cccccccc: 'completed' });
+  writeRun(directory, { id: 'dddddddd', machine: 'lab', state: 'running', started: 4000, computer: true });
+  assert.equal(await server.keepAwake(), false, 'neither the paused local agent nor a running remote desktop holds the display');
   assert.equal(await server.working(), 0, 'an agent that is paused is not at work');
   assert.equal((await client.request('agent', agent('bbbbbbbb'))).report, 'Stopped by the user.');
 });
@@ -182,6 +186,9 @@ test('the agents a close or crash of their Pi cut off are found in every profile
   writeRun(crashed, { id: 'aaaaaaab', state: 'waiting', started: 3100 });
   writeRun(crashed, { id: 'aaaaaaac', state: 'running', started: 3200, parentId: 'aaaaaaaa', depth: 2 });
   writeRun(crashed, { id: 'aaaaaaad', state: 'paused', started: 3300 });
+  // Desktop work needs an explicit message, whether still marked running or already recovered.
+  writeRun(crashed, { id: 'aaaaaaae', state: 'running', started: 3400, computer: true });
+  writeRun(createProfile(home, 'desktop'), { id: 'dddddddd', state: 'interrupted', started: 1000, cutOff: true, computer: true });
   // Pi closed, or opened the profile again since: pi-optchat marked them.
   const quit = createProfile(home, 'quit');
   writeRun(quit, { id: 'bbbbbbbb', state: 'interrupted', started: 2000, ended: 2500, cutOff: true });

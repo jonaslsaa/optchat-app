@@ -81,7 +81,7 @@ export function localHost(options: LocalOptions): WindowHost {
       // An owner never joins a profile that a Pi outside the app just took, nor can a joiner take ownership.
       const flags = [...args, '--append-system-prompt', PROMPT, '--optchat-profile', profile, '--optchat-connect', role === 'connected' ? 'join' : 'off'];
       return { loaded, start({ record, exited }) {
-        const pi = new Pi({ command, args: flags, cwd, env: { ...process.env, OPTCHAT_HOME: options.home } }, record, exited);
+        const pi = new Pi({ command, args: flags, cwd, env: { OPTCHAT_COMPUTER_USE_DEFAULT: '1', ...process.env, OPTCHAT_HOME: options.home } }, record, exited);
         const stop = () => pi.stop(options.grace);
         return { online: true, request: command => pi.request(command), send: record => pi.send(record), stop, detach: stop };
       } };

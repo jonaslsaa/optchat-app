@@ -67,9 +67,9 @@ export class Agents {
 
   /** Work in the owner's Pi, excluding handoffs already counted by their live window. */
   async running(profile: string, completing: ReadonlySet<string>) {
-    const count = readRuns(profileDirectory(this.home, profile)).filter(run => run.connected
-      ? handingOff(run) && !completing.has(run.id) : placement(run) === 'here' && run.state === 'running').length;
-    return count > 0 && await this.owned(profile) ? count : 0;
+    const runs = readRuns(profileDirectory(this.home, profile)).filter(run => run.connected
+      ? handingOff(run) && !completing.has(run.id) : placement(run) === 'here' && run.state === 'running');
+    if (runs.length && await this.owned(profile)) return { count: runs.length, display: runs.some(run => run.computer) };
   }
   /** Stopping the owner would also cut off agents that are paused or waiting. */
   atWork(profile: string) {
@@ -86,7 +86,7 @@ export class Agents {
     const agents = runs.map((run): Agent => {
       const { id, title, task, model, machine, started, ended, parentId, report } = run, state = !owned && workingHere(run) ? 'interrupted' : run.state;
       const headline = report?.split('\n').find(line => line.trim())?.trim().slice(0, 200);
-      return { id, ...title && { title }, task, model, ...machine && { machine, offline: this.remote?.offline(profile, machine) ?? true }, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
+      return { id, ...run.computer && { computer: true }, ...title && { title }, task, model, ...machine && { machine, offline: this.remote?.offline(profile, machine) ?? true }, state, started, ...ended !== undefined && { ended }, ...parentId && { parent: parentId },
         doing: working({ state }) ? pending(this.sessions.chat(run)?.messages ?? []) : [], ...headline && { headline } };
     });
     const ended = agents.filter(agent => !working(agent));
@@ -121,7 +121,8 @@ export class Agents {
    * profile is opened again, so before that they are the ones saved as running or waiting, in a profile no Pi has open. Paused
    * and stopping ones were not working, and pi-optchat does not resume them. The agents of a cut-off agent go on through it. */
   async cutOff(profile: string): Promise<Result<'cutOff'>['profiles'][number]['agents']> {
-    const own = this.runs(profile).filter(run => placement(run) === 'here' && run.parentId === undefined);
+    // pi-optchat never resumes a desktop in bulk; only a message to that agent can restart it.
+    const own = this.runs(profile).filter(run => !run.computer && placement(run) === 'here' && run.parentId === undefined);
     const left = (run: RunInfo) => run.state === 'running' || run.state === 'waiting';
     const owned = !own.some(left) || await this.owned(profile);
     return own.filter(run => run.cutOff || !owned && left(run)).map(({ id, started }) => ({ id, started }));

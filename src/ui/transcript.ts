@@ -360,8 +360,17 @@ export function parts(items: readonly Item[], previous: readonly Part[] = []): P
     return { ...part, reports: part.reports.map(report => { const title = report.agent && report.title === undefined ? titles.get(report.agent) : undefined; return title === undefined ? report : { ...report, title }; }) };
   });
 }
-/** The agents a `spawn` call started, in the order of its tasks: pi-optchat answers `Started: <id>, <id>.`. */
-export const started = (step: Step): string[] => step.type === 'tool' && step.name === 'spawn' ? /^Started: ([^.]+)\./.exec(step.output ?? '')?.[1].split(', ') ?? [] : [];
+// Both tools return “Started: <id>, <id>. …”. A computer call is itself a single task.
+export function launches({ name, text }: { name?: string; text: string }) {
+  if (name !== 'spawn' && name !== 'computer') return;
+  const [, ids, rest = ''] = /^Started: (\w+(?:, \w+)*)\.(?: ([^]*))?$/.exec(text) ?? [];
+  return ids === undefined ? undefined : { runs: ids.split(', '), rest };
+}
+export const started = (step: Step): string[] => step.type === 'tool' ? launches({ name: step.name, text: step.output ?? '' })?.runs ?? [] : [];
+function tasksOf({ name, args }: Pick<Tool, 'name' | 'args'>): unknown[] | undefined {
+  if (name === 'computer') return [args];
+  if (name === 'spawn' && Array.isArray(args.tasks)) return args.tasks;
+}
 const OPENED_CONVERSATION = /^Opened conversation ([^\s.]+)\./;
 const OPENED_EMPTY = /^Opened empty tab \(app window reference: ([^)\s]+)\)\./;
 /** A connected window created by a successful `open_window` tool call: either a started conversation (`agent`, 8 hex) or an
@@ -379,9 +388,9 @@ export function openedWindow(step: Step): OpenedWindow | undefined {
   const empty = OPENED_EMPTY.exec(output);
   if (empty) return { kind: 'empty', ref: empty[1], label };
 }
-/** The agents a `spawn` call started, each with the title it was given. */
+/** The agents a call started, each with the title it was given. */
 function spawned(step: Step): [id: string, title: string][] {
-  const tasks = step.type === 'tool' && step.name === 'spawn' && Array.isArray(step.args.tasks) ? step.args.tasks : [];
+  const tasks = step.type === 'tool' ? tasksOf(step) ?? [] : [];
   return started(step).flatMap((id, at): [string, string][] => { const task: unknown = tasks[at]; return isObject(task) && typeof task.title === 'string' ? [[id, task.title]] : []; });
 }
 /** The text a message ended on: pi-optchat logs each block of it as an entry of its own, under the message's date. */
@@ -487,6 +496,12 @@ const STOPPED = [
 ] as const;
 /** What Pi's bash adds under a command's output when it failed. */
 const COMMAND_FAILED = /(^|\n)Command (exited with code [1-9]\d*|aborted|timed out after \d+ seconds)[^\n]*$/;
+/** The log has no failure bit. Launch errors (including aborts) aren't prefixed with “Error”. */
+function failedCall(step: Tool, output: string) {
+  if (tasksOf(step)) return !launches({ name: step.name, text: output });
+  if (step.name === 'edit' || step.name === 'write') return !output.startsWith('Successfully');
+  return /^error\b/i.test(output) || step.name === 'bash' && COMMAND_FAILED.test(output);
+}
 /** A reply's tool calls come first and their results after, in the same order: each result goes to the oldest call still without
  * one. A tool call's entry is the tool's name, then its arguments as JSON; a result's is the tool's name, a colon, and what it
  * printed. */
@@ -502,9 +517,7 @@ function steps(items: readonly Item[]): Step[] {
     else {
       const { images: shown, text: output } = pictured(text.slice(text.indexOf(': ') + 2), images);
       const step = waiting.shift()!;
-      // Pi's edit and write say nothing else when they did their work, and the log does not keep that a call failed.
-      const changes = step.name === 'edit' || step.name === 'write';
-      Object.assign(step, { output, ...shown.length && { images: shown }, failed: /^error\b/i.test(output) || step.name === 'bash' && COMMAND_FAILED.test(output) || changes && !output.startsWith('Successfully') });
+      Object.assign(step, { output, ...shown.length && { images: shown }, failed: failedCall(step, output) });
     }
   }
   return result;
@@ -631,10 +644,12 @@ export function diff(before: string, after: string): Shown[] {
  * of several lines (the line has its first), and for anything else the arguments as given. */
 export function act({ key: place, name, args, output, failed, date }: Tool, live: boolean, names: Names = {}): { verb: string; subject: string; detail: Shown[]; stat?: Stat; hint?: string } {
   const pending = live && output === undefined, done = output !== undefined && !failed;
-  if (name === 'spawn' && Array.isArray(args.tasks)) {
-    const tasks = args.tasks.filter(isObject), titles = tasks.flatMap(task => typeof task.title === 'string' ? [task.title] : []), many = args.tasks.length !== 1;
+  const batch = tasksOf({ name, args });
+  if (batch) {
+    const tasks = batch.filter(isObject), titles = tasks.flatMap(task => typeof task.title === 'string' ? [task.title] : []);
+    const who = name === 'computer' ? 'a desktop agent' : batch.length !== 1 ? `${batch.length} agents` : 'an agent';
     return {
-      verb: `${pending ? 'Starting' : 'Started'} ${many ? `${args.tasks.length} agents` : 'an agent'}${titles.length ? ':' : ''}`, subject: titles.join(', '),
+      verb: `${failed ? 'Could not start' : pending ? 'Starting' : 'Started'} ${who}${titles.length ? ':' : ''}`, subject: titles.join(', '),
       detail: tasks.map(task => ({ text: [task.title, task.task].filter(part => typeof part === 'string').join('\n') })),
     };
   }

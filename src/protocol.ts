@@ -212,6 +212,7 @@ export type Setup = Static<typeof Setup>;
  * keeps its last reported state (`offline` on a connection failure or withdrawn access, not deliberate sleep). `started` and `ended` are times in milliseconds, `parent` the agent that started it, when one
  * did. `doing`: the tool calls it is waiting on now. `headline`: the first line of what it reported. */
 export const Agent = Type.Object({
+  computer: Type.Optional(Type.Boolean()),
   id: Type.String(), title: Type.Optional(Type.String()), task: Type.String(), model: Type.String(), state: Type.Unsafe<RunState>(Type.String()),
   started: Type.Number(), ended: Type.Optional(Type.Number()), parent: Type.Optional(Type.String()), machine: Type.Optional(Type.String()), offline: Type.Optional(Type.Boolean()),
   doing: Type.Array(Type.Object({ name: Type.String(), args: Type.Record(Type.String(), Type.Unknown()) })), headline: Type.Optional(Type.String()),
@@ -232,10 +233,19 @@ export const Setting = Type.Object({
   min: Type.Optional(Type.Number()), max: Type.Optional(Type.Number()), unit: Type.Optional(Type.String()),
 });
 export type Setting = Static<typeof Setting>;
+export const COMPUTER_MODES = ['standard', 'bounded', 'unrestricted'] as const;
+const ComputerMode = Type.Enum([...COMPUTER_MODES]);
+const ComputerStatus = Type.Object({
+  os: Type.String(), installed: Type.Boolean(), ready: Type.Boolean(), binary: Type.Optional(Type.String()), issue: Type.Optional(Type.String()),
+  permissions: Type.Optional(Type.Object({ accessibility: Type.Boolean(), screenRecording: Type.Boolean() })),
+});
 /** What pi-optchat keeps of a profile for you to change: its `settings`, in pi-optchat's order; the model that writes its
  * summaries (`compactor`, a new profile's being `standard`) and the one its agents run on (`subagent`); and its
  * `instructions`, the profile's AGENTS.md, which its agents are given every turn. */
-export const Config = Type.Object({ settings: Type.Array(Setting), compactor: ModelChoice, standard: ModelChoice, subagent: ModelChoice, instructions: Type.String() });
+export const Config = Type.Object({
+  computer: Type.Optional(ModelChoice), computerPermissionMode: Type.Optional(ComputerMode),
+  settings: Type.Array(Setting), compactor: ModelChoice, standard: ModelChoice, subagent: ModelChoice, instructions: Type.String(),
+});
 export type Config = Static<typeof Config>;
 
 /** Tokens and dollars as pi-optchat's usage ledger counts them (its `UsageTotals`): `input` is what was neither read from the
@@ -467,12 +477,12 @@ export const methods = {
    * fields, `id` and one of `value`, `confirmed` or `cancelled`. */
   answer: method(Type.Object({ window: Type.String(), id: Type.String(), value: Type.Optional(Type.String()), confirmed: Type.Optional(Type.Boolean()), cancelled: Type.Optional(Type.Boolean()) }), none),
 
+  probeComputer: method(none, ComputerStatus),
   /** A profile's settings and instructions as pi-optchat keeps them, read from its files. */
   config: method(Type.Object({ profile: Type.String() }), Config),
-  /** Changes one thing of a profile's settings, and answers them as they then are: a setting by its `key`, or the model
-   * `compactor` or `subagent`. pi-optchat makes the change (its `updateConfig`) and is its judge: the Pi that has the profile
-   * open applies it at once, and with none the profile's file is changed under its lock. Refused in pi-optchat's words. */
-  configure: method(Type.Object({ profile: Type.String(), key: Type.String(), value: Type.Union([Type.Number(), Type.Boolean(), ModelChoice]) }), Config),
+  /** Changes a setting, a model or the desktop permission mode. Null resets either computer override.
+   * pi-optchat judges the change: the Pi that has the profile open applies it at once, or the file is changed under its lock. */
+  configure: method(Type.Object({ profile: Type.String(), key: Type.String(), value: Type.Union([Type.Number(), Type.Boolean(), ModelChoice, ComputerMode, Type.Null()]) }), Config),
   /** Keeps a profile's instructions (pi-optchat's `saveInstructions`). Its agents read them again each turn. */
   instruct: method(Type.Object({ profile: Type.String(), text: Type.String() }), none),
   /** Opens a profile's instructions (its AGENTS.md) in your editor, as `openFile` opens a file. */

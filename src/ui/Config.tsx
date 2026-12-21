@@ -96,7 +96,7 @@ export function Config({ profile, config, models }: { profile: string; config: K
   return (
     <ul className="divide-y">
       <Compactor profile={profile} kept={config.compactor} standard={config.standard} models={models} />
-      {config.settings.map(setting => <One key={setting.key} profile={profile} setting={setting} />)}
+      {config.settings.filter(({ key }) => key !== 'computerUse' && key !== 'computerLocal').map(setting => <One key={setting.key} profile={profile} setting={setting} />)}
     </ul>
   );
 }

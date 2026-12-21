@@ -202,7 +202,7 @@ function mutatesSession(record: PiRecord): boolean {
 }
 
 /** What went wrong, in the words it was said in. */
-const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
+export const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class App {
   state: State = { connection: 'connecting', profiles: [], tabs: [], windows: [], selected: {}, logs: {}, live: {}, sessions: {}, agents: {}, github: {}, models: {}, commands: {}, chats: {}, refs: {}, memory: {}, config: {}, usage: {}, attached: {}, edits: {}, cutOff: [], dismissed: {}, scans: {}, imports: {}, imported: {}, shelves: { completing: true, completed: false }, sidebar: true, sidebarWidth: 256 };
@@ -462,6 +462,8 @@ export class App {
   async editMachine<M extends 'addMachine' | 'updateMachine' | 'removeMachine' | 'enableMachine'>(method: M, params: Params<M>) {
     try { this.machinesChanged((await this.request(method, params)).machines); } catch (error) { return reason(error); }
   }
+  probeComputer() { return this.request('probeComputer', {}); }
+
   /** A profile's settings and instructions as its files have them now. */
   async readConfig(profile: string) {
     const config = await this.ask('config', { profile });

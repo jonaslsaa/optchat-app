@@ -688,3 +688,24 @@ test('appended merges settled connected-window turns without duplicating mid-run
   // Full overlap adds nothing.
   assert.deepEqual(appended([u1, a1, u2, a2], [u2, a2]), [u1, a1, u2, a2]);
 });
+
+test('a computer call starts one agent whose report inherits the task title', () => {
+  const timeline = parts(logged([
+    entry(0, 'tool', 0, 'computer {"title":"Check layout","task":"Open preview."}'),
+    entry(1, 'echo', 1, 'computer: Started: 1a2b3c4d. Its report will arrive automatically.'),
+    entry(2, 'work', 2, '[1a2b3c4d] Looks good.\n\nFull chat: zoom("1a2b3c4d")'),
+  ]));
+  assert.partialDeepStrictEqual(timeline.at(-1), { type: 'work', reports: [{ agent: '1a2b3c4d', title: 'Check layout' }] });
+});
+
+test('only a successful computer launch says it started a desktop agent', () => {
+  const call = entry(0, 'tool', 0, 'computer {"task":"Open preview."}');
+  for (const [output, verb] of [
+    [undefined, 'Starting'], ['Desktop in use by paused run abcd1234.', 'Could not start'],
+    ['Operation aborted', 'Could not start'], ['Started: abcd1234.', 'Started'],
+  ] as const) {
+    const [reply] = parts(logged(output ? [call, entry(1, 'echo', 1, `computer: ${output}`)] : [call]));
+    assert.ok(reply.type === 'reply' && reply.steps[0].type === 'tool');
+    assert.equal(act(reply.steps[0], true).verb, `${verb} a desktop agent`);
+  }
+});

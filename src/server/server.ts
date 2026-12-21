@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { dataHome } from 'pi-optchat/files';
+import { dataHome, probeComputer } from 'pi-optchat/files';
 import { Value } from 'typebox/value';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Envelope, methods, REFUSED, type Method, type Params, type Push, type Result, type ServerMessage, type Settings, type Updating } from '../protocol.ts';
@@ -24,12 +24,13 @@ import { sshHosts } from './remote/ssh-config.ts';
 import { appHome, isDirectory, readSettings, readThemes, writeSettings } from './settings.ts';
 import { Setup, type Launch, type SetupOptions } from './setup.ts';
 import { usage } from './usage.ts';
-import { MINIMUM_REMOTE, older } from './versions.ts';
+import { computerUpdate, MINIMUM_REMOTE, older } from './versions.ts';
 import { disposable } from '../window.ts';
 import { Windows, type WindowsOptions } from './windows.ts';
 
 export interface ServerOptions extends Partial<Pick<WindowsOptions, 'home' | 'grace'>> {
   port?: number;
+  probe?: () => Promise<Result<'probeComputer'>>;
   /** The app's own folder: its settings, and the Pi it installs. */
   app?: string;
   /** The file to discover SSH aliases in when asked. Defaults to ~/.ssh/config. */
@@ -85,7 +86,7 @@ const loopback = (url: string) => { try { return LOOPBACK.includes(new URL(url).
 /** Starts the app's server on this machine only: the protocol of `protocol.ts` on a WebSocket at `/ws`, a profile's images at
  * `/images/<profile>/<name>`, a picture a reply shows at `/file?path=<path>&token=<token>&window=<id>` (`picture`), and the
  * UI's page everywhere else. `close` stops every Pi it started and waits for them. */
-export async function startServer({ port = 0, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), sshConfig, cwd, pi, flags = [], npm, gh, opener, latest, built, launcher, editors = () => installed(), update, changed, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
+export async function startServer({ port = 0, probe = probeComputer, origins = [], ui = join(import.meta.dirname, '../../dist/ui'), home = dataHome(), app = appHome(), sshConfig, cwd, pi, flags = [], npm, gh, opener, latest, built, launcher, editors = () => installed(), update, changed, histories, grace = 15_000, now = Date.now, token = randomBytes(32).toString('base64url') }: ServerOptions) {
   ui = resolve(ui);
   home = resolve(home); // Pi runs in each window's directory, and has to find the same profiles from there.
   app = resolve(app); // And npm runs in the app's folder, where a path that is not whole would be another folder.
@@ -160,7 +161,15 @@ export async function startServer({ port = 0, origins = [], ui = join(import.met
       const found = editors();
       return { editors: [...found.keys()].map(id => ({ id, label: EDITORS[id].label })), current: preferred(found, settings.editor) };
     },
-    config: params => profiles.config(params), configure: params => profiles.configure(params), instruct: params => profiles.instruct(params),
+    probeComputer: () => probe(),
+    config: params => profiles.config(params), instruct: params => profiles.instruct(params),
+    configure: async params => {
+      if (params.key.startsWith('computer')) {
+        const update = computerUpdate(await setup.optchatVersion());
+        if (update) throw new Error(update);
+      }
+      return profiles.configure(params);
+    },
     tellAgent: params => agents.tell(params),
     interruptAgent: params => agents.interrupt(params), stopAgent: params => agents.stop(params),
     cutOff: async () => ({ profiles: (await Promise.all(profiles.list().profiles.map(async ({ name }) => ({ profile: name, agents: await agents.cutOff(name) })))).filter(cut => cut.agents.length) }),

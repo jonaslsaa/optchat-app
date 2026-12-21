@@ -1,4 +1,4 @@
-import { ArrowRightIcon, BotIcon, CheckIcon, ChevronRightIcon, CircleSlashIcon, EyeIcon, GlobeIcon, HistoryIcon, MessagesSquareIcon, SearchIcon, SquarePenIcon, StickyNoteIcon, TerminalIcon, WifiOffIcon, WrenchIcon, XIcon, type LucideIcon } from 'lucide-react';
+import { ArrowRightIcon, BotIcon, CheckIcon, ChevronRightIcon, CircleSlashIcon, EyeIcon, GlobeIcon, HistoryIcon, MessagesSquareIcon, MonitorIcon, SearchIcon, SquarePenIcon, StickyNoteIcon, TerminalIcon, WifiOffIcon, WrenchIcon, XIcon, type LucideIcon } from 'lucide-react';
 import { createContext, memo, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { working as agentWorks } from '../agent.ts';
@@ -121,7 +121,7 @@ export const NoteRow = memo(function NoteRow({ part }: { part: Of<'note'> }) {
   );
 });
 
-const ICONS: [RegExp, LucideIcon][] = [[/bash|shell|exec/, TerminalIcon], [/read|view|cat/, EyeIcon], [/write|edit|patch/, SquarePenIcon], [/grep|find|search|ls|glob/, SearchIcon], [/web|fetch|http/, GlobeIcon], [/window/, MessagesSquareIcon], [/spawn|tell|agent/, BotIcon], [/zoom|date/, HistoryIcon]];
+const ICONS: [RegExp, LucideIcon][] = [[/bash|shell|exec/, TerminalIcon], [/read|view|cat/, EyeIcon], [/write|edit|patch/, SquarePenIcon], [/grep|find|search|ls|glob/, SearchIcon], [/web|fetch|http/, GlobeIcon], [/window/, MessagesSquareIcon], [/^computer$/, MonitorIcon], [/spawn|tell|agent/, BotIcon], [/zoom|date/, HistoryIcon]];
 /** A tool's icon, by its name: the chat's rows and the memory's lines have the same. */
 export const toolIcon = (name: string) => ICONS.find(([pattern]) => pattern.test(name))?.[1] ?? WrenchIcon;
 const Output = ({ children, className }: { children: ReactNode; className?: string }) => <pre className={cn('max-h-64 cursor-text select-text overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-secondary px-2.5 py-2 font-mono text-2xs text-secondary-label leading-relaxed dark:border-transparent dark:bg-input/32', className)}>{children}</pre>;
@@ -186,7 +186,8 @@ function ToolRow({ step, live, running, profile }: { step: Tool; live: boolean; 
 export function StepRow({ step, tools, profile }: { step: Step; tools?: Record<string, string>; profile: string }) {
   if (step.type === 'talk') return <div className="px-1 py-1"><Markdown text={step.text} streaming={step.streaming} /></div>;
   if (step.type === 'fault') return <p className="px-1 py-0.5 text-destructive-foreground text-sm">{step.text}</p>;
-  return <><ToolRow step={step} live={tools !== undefined} running={step.call !== undefined ? tools?.[step.call] : undefined} profile={profile} />{step.name === 'spawn' && <Spawned ids={started(step)} />}</>;
+  const ids = started(step);
+  return <><ToolRow step={step} live={tools !== undefined} running={step.call !== undefined ? tools?.[step.call] : undefined} profile={profile} />{ids.length > 0 && <Spawned ids={ids} />}</>;
 }
 /** Counts the seconds since `from` while the agent works. */
 export function Timer({ from }: { from: string }) {
@@ -195,6 +196,9 @@ export function Timer({ from }: { from: string }) {
   return <>{took(from, new Date(now).toISOString())}</>;
 }
 const iso = (time: number) => new Date(time).toISOString();
+export function DesktopBadge() {
+  return <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-2xs text-secondary-label"><MonitorIcon className="size-3" />Desktop</span>;
+}
 /** How long an agent has worked, counting while it does. */
 export const Took = ({ agent }: { agent: Agent }) => agentWorks(agent) ? <Timer from={iso(agent.started)} /> : agent.ended !== undefined ? <>{took(iso(agent.started), iso(agent.ended))}</> : null;
 /** The colours an agent's state is said in, and the only ones it has: at work (the dot's blue), done, failed. */
@@ -223,6 +227,7 @@ function Spawned({ ids, folded = false }: { ids: readonly string[]; folded?: boo
         const line = <>
           <Mark agent={agent} />
           <span className="max-w-1/2 shrink-0 truncate text-secondary-label">{named(agent)}</span>
+          {agent.computer && <DesktopBadge />}
           <span className={cn('min-w-0 flex-1 truncate text-muted-foreground', agent.state === 'failed' && 'text-destructive-foreground')}>{doing(agent)}</span>
           <span className="shrink-0 text-muted-foreground tabular-nums"><Took agent={agent} /></span>
         </>, look = 'flex h-6 w-full min-w-0 select-none items-center gap-2 rounded-md px-1.5 text-left text-xs';

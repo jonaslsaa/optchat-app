@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { asks, called, leaf, lookupText, printed, reports, size, spawned, started, tagged } from '../src/ui/memory.ts';
+import { launches } from '../src/ui/transcript.ts';
+import { asks, called, leaf, lookupText, printed, reports, size, spawned, tagged } from '../src/ui/memory.ts';
 
 test('a line of one message is who said it and what it says: by its own kind, else by how its summary begins', () => {
   assert.deepEqual(leaf({ kind: 'user', text: 'user: merge #95' }), { kind: 'user', text: 'merge #95' });
@@ -41,12 +42,13 @@ test('a line of one message asks for what it names by number: what a call opened
 });
 
 test('a spawn\'s result names the agents it started, and counts those the page has no name for', () => {
-  const result = started(printed('spawn: Started: ce3d516d, a41f09c2, 0badf00d. Reports will arrive automatically.'))!, run = (id: string) => ({ ce3d516d: 'Reconnects', a41f09c2: 'Windows, again' })[id];
+  const result = launches(printed('spawn: Started: ce3d516d, a41f09c2, 0badf00d. Reports will arrive automatically.'))!, run = (id: string) => ({ ce3d516d: 'Reconnects', a41f09c2: 'Windows, again' })[id];
   assert.deepEqual(result, { runs: ['ce3d516d', 'a41f09c2', '0badf00d'], rest: 'Reports will arrive automatically.' });
   assert.equal(spawned(result, { run }), 'Started “Reconnects”, “Windows, again” and 1 other agent. Reports will arrive automatically.');
   assert.equal(spawned(result, {}), 'Started 3 agents. Reports will arrive automatically.');
-  assert.equal(spawned(started(printed('spawn: Started: ce3d516d.'))!, { run }), 'Started “Reconnects”.');
-  assert.equal(started(printed('bash: Started: ce3d516d.')), undefined);
+  assert.equal(spawned(launches(printed('spawn: Started: ce3d516d.'))!, { run }), 'Started “Reconnects”.');
+  assert.deepEqual(launches(printed('computer: Started: ce3d516d. Its report will arrive automatically.'))?.runs, ['ce3d516d']);
+  assert.equal(launches(printed('bash: Started: ce3d516d.')), undefined);
 });
 
 test('a result goes without its tool\'s name, and a report by its agent and title', () => {

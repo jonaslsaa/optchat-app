@@ -57,6 +57,15 @@ export const hungUp = (since?: string) => (error: unknown): never => {
   throw error;
 };
 
+/** Match localHost's Pi only for this synchronous read. Editors, terminals and other processes
+ * the app launches must not inherit the desktop default. */
+export function appConfig(directory: string) {
+  const unset = process.env.OPTCHAT_COMPUTER_USE_DEFAULT === undefined;
+  if (unset) process.env.OPTCHAT_COMPUTER_USE_DEFAULT = '1';
+  try { return { config: loadConfig(directory), computerDefault: SETTINGS.computerUse.default }; }
+  finally { if (unset) delete process.env.OPTCHAT_COMPUTER_USE_DEFAULT; }
+}
+
 /** Profiles as they are on disk, read through `pi-optchat/files`, which is all the app knows of pi-optchat's files. No Pi process
  * is needed to read one, and one that is running is not disturbed: it stays the only writer of its memory, and the app
  * summarizes nothing, so a node Pi has not built yet stays unbuilt. A profile's settings and instructions are changed here,
@@ -72,9 +81,9 @@ export class Profiles {
   /** A profile's settings as pi-optchat describes them and as the profile has them. Every setting pi-optchat has is here, so
    * one it gains is in the app with nothing more than a newer pi-optchat. */
   config({ profile }: Params<'config'>): Result<'config'> {
-    const directory = profileDirectory(this.home, profile), config = loadConfig(directory);
-    const settings = SETTING_KEYS.map(key => ({ key, ...SETTINGS[key], value: config[key] }));
-    return { settings, compactor: config.compactor, standard: defaults.compactor, subagent: config.subagent, instructions: readInstructions(directory) };
+    const directory = profileDirectory(this.home, profile), { config, computerDefault } = appConfig(directory);
+    const settings = SETTING_KEYS.map(key => ({ key, ...SETTINGS[key], ...key === 'computerUse' && { default: computerDefault }, value: config[key] }));
+    return { settings, computer: config.computer, computerPermissionMode: config.computerPermissionMode, compactor: config.compactor, standard: defaults.compactor, subagent: config.subagent, instructions: readInstructions(directory) };
   }
   /** Changes one thing of them. pi-optchat checks what the page sent (its `checkPatch`) and refuses in its own words; the Pi
    * that has the profile open applies the change at once, and with none pi-optchat writes the file under the profile's lock. */

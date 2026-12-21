@@ -128,7 +128,10 @@ const role = (completed = false, after?: number) => status('optchat.role', JSON.
 type Image = { type: 'image'; data: string; mimeType: string };
 export type Content = { type: 'text'; text: string } | Image | { type: 'thinking'; thinking: string } | { type: 'toolCall'; id: string; name: string; arguments: Record<string, unknown> };
 interface Said { role: string; content: Content[]; timestamp: number; stopReason?: string; errorMessage?: string; toolCallId?: string; toolName?: string; customType?: string; display?: boolean }
-const messages: Said[] = [];
+const sessionFile = joins && process.argv.includes('--optchat-persist-window')
+  ? (process.argv.includes('--session') ? process.argv[process.argv.indexOf('--session') + 1] : join(process.env.OPTCHAT_HOME!, 'profiles', profile, `${process.pid}.jsonl`))
+  : undefined;
+const messages: Said[] = sessionFile && existsSync(sessionFile) ? JSON.parse(readFileSync(sessionFile, 'utf8')) : [];
 let completed = false, marked: number | undefined, after: number | undefined, holds = false;
 /** Replies by a word of the prompt: turns of the agent's work, each a reply with tool calls and what those print (and the
  * `reports` of subagents that arrive after it, as pi-optchat steers one in), and then its answer. With `clock` the messages' times start there and go up a second a message, where they are otherwise the time it is.
@@ -180,6 +183,7 @@ function log(message: Said) {
 function ended(message: Said) {
   write({ type: 'message_end', message });
   messages.push(message);
+  if (sessionFile) writeFileSync(sessionFile, JSON.stringify(messages));
   if (!joins) log(message);
 }
 const SKILLS: Record<string, string> = { 'sol-loop': 'Review a code change in a loop with an OpenAI GPT Sol subagent and fix what it finds, before (or after) opening a PR. Use when the user says "sol loop".', 'use-codex': 'Run the Codex CLI (a separate OpenAI coding agent) headlessly as an independent second opinion.', 'write-a-skill': 'Create new agent skills with proper structure, progressive disclosure, and bundled resources.' };
@@ -280,7 +284,7 @@ function handoff() {
   write({ type: 'agent_settled', aborted: false });
 }
 const commands: Record<string, (command: Record<string, unknown>) => unknown> = {
-  get_state: () => ({ model, thinkingLevel, isStreaming: running, pid: process.pid, args: process.argv.slice(2), home: process.env.OPTCHAT_HOME, cwd: process.cwd() }),
+  get_state: () => ({ sessionFile, model, thinkingLevel, isStreaming: running, pid: process.pid, args: process.argv.slice(2), home: process.env.OPTCHAT_HOME, cwd: process.cwd() }),
   open_empty_tab: ({ title }) => write({ type: 'extension_ui_request', method: 'input', id: 'open-tab', title: 'optchat.window', placeholder: JSON.stringify({ action: 'open', title }) }),
   get_messages: () => ({ messages }),
   get_available_models: () => ({ models }),

@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { WebSocket } from 'ws';
 import { connect } from '../src/client.ts';
 import type { Push, WindowState } from '../src/protocol.ts';
+import { saveWindow } from '../src/server/window-files.ts';
 import { queueDirectory } from '../src/server/follow-ups.ts';
 import { Agents } from '../src/server/agents.ts';
 import { Imports } from '../src/server/imports.ts';
@@ -16,7 +17,7 @@ import { startServer, type ServerOptions } from '../src/server/server.ts';
 import { Windows } from '../src/server/windows.ts';
 import { isMessage, isObject } from '../src/ui/transcript.ts';
 import { canComplete, current } from '../src/window.ts';
-import { createProfile, temporaryHome } from './support.ts';
+import { createProfile, temporaryHome, writeRun } from './support.ts';
 
 const home = temporaryHome();
 for (const name of ['work', 'busy', 'stuck', 'mute', 'bare', 'old', 'noisy']) createProfile(home, name);
@@ -331,6 +332,23 @@ test('an interrupted edit pauses the original, and a handoff cannot carry it int
   await since((await record('agent_settled')).seq);
   assert.deepEqual(await request('dequeue', { window }), { steering: [], followUp: ['unfinished'] });
   await request('complete', { window });
+});
+
+test('a stale owner and an interrupted handoff cannot resurrect a retired window, while an offline join still reopens', async t => {
+  const home = temporaryHome(), profile = 'work', directory = createProfile(home, profile);
+  const app = join(home, 'app'), bindings = queueDirectory(app, home);
+  for (const [number, agent] of ['legacy', 'completing', 'ended', 'offline'].entries()) {
+    saveWindow(bindings, { id: `${profile}/${number + 1}`, agent, profile, cwd: home, seq: 0, role: 'connected', status: 'idle' }, join(home, `${agent}.jsonl`));
+    if (agent !== 'offline') writeRun(directory, { id: agent, connected: true, started: 1, state: agent === 'ended' ? 'completed' : 'running',
+      window: { pid: 1, persistent: agent !== 'legacy', completing: agent === 'completing' } });
+  }
+  const windows = new Windows({ home, app, grace: 500, cwd: () => home, versions: async () => ({ optchat: '0.16.1' }),
+    pi: async () => fake, catalog: async () => assert.fail(), push() {} });
+  t.after(() => windows.shutdown());
+  assert.deepEqual(windows.list().windows.map(w => w.agent), ['offline']);
+  // Removal works even before reconnection. The owner, not the client, resolves the pending registration.
+  await windows.close({ window: 'work/4' });
+  assert.equal(readFileSync(join(directory, 'ended'), 'utf8'), 'offline\n');
 });
 
 test('a restart restores the right connected queue paused, with attachments, never in a new window', async t => {

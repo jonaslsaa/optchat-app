@@ -127,7 +127,7 @@ export type Snapshot = Omit<Projection, 'generation' | 'ui'> & { ui: [string, Pi
 export function restore(opened: Projection, snapshot: Snapshot) {
   const { state } = opened, offset = state.seq + 1, fresh = snapshot.state;
   if (state.agent !== fresh.agent) { delete state.title; delete opened.generation; delete state.titling; }
-  Object.assign(state, { status: fresh.status, cwd: fresh.cwd, agent: fresh.agent,
+  Object.assign(state, { status: fresh.status, cwd: fresh.cwd, agent: fresh.agent, persistent: fresh.persistent,
     since: fresh.since, completed: fresh.completed, completing: fresh.completing, seq: offset + fresh.seq });
   opened.ui = new Map(snapshot.ui.filter(([, record]) => !windowRequest(record)));
   opened.records = snapshot.records.filter(({ record }) => !windowRequest(record)).map(({ seq, record }) => ({ seq: offset + seq, record }));

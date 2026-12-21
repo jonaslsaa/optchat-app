@@ -1,5 +1,5 @@
 import type { PiRecord, Result } from '../../protocol.ts';
-import { disposable } from '../../window.ts';
+import { conversation } from '../../window.ts';
 import { PROMPT, type WindowEvents, type WindowHost, type WindowSession } from '../window-host.ts';
 import { workspaceKey } from './machines.ts';
 import type { Remote } from './remote.ts';
@@ -33,24 +33,24 @@ export function remoteHost(remote: Remote, profile: string, machine: string, win
     if (destination !== remote.destination(profile, machine)) throw new Error('The remote machine changed.');
     return withHome ? remote.ready(profile, machine) : ssh.connect();
   };
-  // Stop belongs to the daemon. Don't seed a worker or sync a replica just to tear it down.
-  const stop = async (withHome: boolean) => {
+  // A suspended window may have no daemon-side session left. Its owner still needs the ID to end it.
+  const stop = async (agent?: string) => {
     if (!started) return;
-    await call(await ready(withHome), { ...base, action: 'stop', grace });
+    await call(await ready(!!agent), { ...base, action: 'stop', grace, agent });
     destination.drained();
   };
   return {
-    machine, stop: () => stop(false), directory: directory => directory ?? cwd,
+    machine, stop: (_, __, agent) => stop(agent), directory: directory => directory ?? cwd,
     async catalog() { return await call(await ready(), { ...base, action: 'models', pi: destination.machine.pi, cwd }) as Result<'models'>; },
     async title(_, agent, options) { return await call(await ready(), { ...base, action: 'title', agent, options }) as string | undefined; },
     async prepare(state) {
       const { cwd } = state;
       const openChannel = (link: Connection, wire: Wire) => {
-        link.open(wire, { ...base, action: 'attach', cwd, profile, unused: state.unused, pi: destination.machine.pi, prompt: PROMPT });
+        link.open(wire, { ...base, action: 'attach', persistent: true, cwd, profile, unused: state.unused, pi: destination.machine.pi, prompt: PROMPT });
         started = true; // Only now could there be a Pi to stop on this host.
       };
       // An explicit close of an unfinished conversation still needs Home for its interrupted handoff.
-      return { start: events => attach(openChannel, events, ready, () => stop(!disposable(state)), ssh) };
+      return { start: events => attach(openChannel, events, ready, () => stop(conversation(state)), ssh) };
     },
   };
 }

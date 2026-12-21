@@ -36,7 +36,7 @@ echo npm >> "$HOME/actions"
   *) exit 1 ;;
 esac`);
   mkdirSync(join(home, 'plugin'));
-  writeFileSync(join(home, 'plugin/package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.14.1', type: 'module', exports: { './files': './files.js' } }));
+  writeFileSync(join(home, 'plugin/package.json'), JSON.stringify({ name: 'pi-optchat', version: '0.16.1', type: 'module', exports: { './files': './files.js' } }));
   writeFileSync(join(home, 'latest.json'), readFileSync(join(home, 'plugin/package.json')));
   writeFileSync(join(home, 'latest.js'), `export const REMOTE_PROTOCOL=${REMOTE_PROTOCOL}, profileSocket=()=>'/tmp/not-opened';`);
   const launch = (args: string[]) => spawn(join(bin, 'ssh'), args, { cwd: home, env });
@@ -68,7 +68,7 @@ test('bare machine: consent covers only this destination, private Node and Pi su
   assert.match(manual.command ?? '', /--no-session --no-extensions/);
   execFileSync('/bin/sh', ['-c', manual.signIns['github-copilot']], { cwd: home, env });
   assert.equal(readFileSync(join(home, 'signed-in'), 'utf8'), 'auth login github-copilot --no-browser\n');
-  assert.deepEqual(await check(offer.plan), { status: 'ready', message: 'Connected. Pi is ready.', updatable: true, node: process.versions.node, pi: '1.10.0', optchat: '0.14.1' });
+  assert.deepEqual(await check(offer.plan), { status: 'ready', message: 'Connected. Pi is ready.', updatable: true, node: process.versions.node, pi: '1.10.0', optchat: '0.16.1' });
   assert.equal(readFileSync(join(home, 'actions'), 'utf8'), 'npm\ninstall npm:pi-optchat\n');
 });
 
@@ -78,11 +78,11 @@ test('uses existing Pi and never replaces a pinned plugin; upgrading an unpinned
   symlinkSync(join(home, 'fake-pi'), join(bin, 'pi'));
   const missing = await check();
   assert.ok(missing.plan);
-  // 0.14.0 speaks the same wire protocol but lacks crash-safe reports.
+  // 0.16.0 speaks the same wire protocol but does not suspend windows.
   const manifest = join(home, 'plugin/package.json'), current = readFileSync(manifest, 'utf8');
-  writeFileSync(manifest, current.replace('0.14.1', '0.14.0'));
+  writeFileSync(manifest, current.replace('0.16.1', '0.16.0'));
   writeFileSync(join(home, 'plugin/files.js'), readFileSync(join(home, 'latest.js')));
-  writeFileSync(join(home, 'source'), 'npm:pi-optchat@0.14.0\n');
+  writeFileSync(join(home, 'source'), 'npm:pi-optchat@0.16.0\n');
   const pinned = await check(missing.plan);
   assert.equal(pinned.status, 'error');
   assert.match(pinned.message, /pinned/);
@@ -92,7 +92,7 @@ test('uses existing Pi and never replaces a pinned plugin; upgrading an unpinned
   assert.ok(update.plan && !existsSync(join(home, 'actions')));
   const updated = await check(update.plan);
   assert.equal(updated.status, 'login');
-  assert.equal(updated.optchat, '0.14.1');
+  assert.equal(updated.optchat, '0.16.1');
   assert.equal(readFileSync(join(home, 'actions'), 'utf8'), 'update npm:pi-optchat\n');
   assert.match((await check(undefined, { ...lab, cwd: '~/missing' })).message, /folder/);
 });

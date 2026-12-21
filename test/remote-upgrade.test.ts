@@ -21,7 +21,7 @@ function account(t: TestContext, managed = false) {
   write('version', '1.6.0');
   write('source', 'npm:pi-optchat (filtered)');
   writeFileSync(join(home, 'actions'), '');
-  write('plugin/package.json', manifest('0.15.2'));
+  write('plugin/package.json', manifest('0.16.1'));
   write('plugin/files.js', `export const REMOTE_PROTOCOL=${protocol}, profileSocket=()=>'/tmp/not-opened';`);
   write('bin/npm', `#!/bin/sh
 set -eu
@@ -35,13 +35,13 @@ case "$*" in
   'list --no-approve') /bin/cat "$HOME/source"; echo "  $HOME/plugin" ;;
   --offline*) echo 'provider model context' ;;
   'update self') echo self >> "$HOME/actions"; echo 1.7.0 > "$HOME/version" ;;
-  'update npm:pi-optchat') echo plugin >> "$HOME/actions"; echo '${manifest('0.15.3')}' > "$HOME/plugin/package.json" ;;
+  'update npm:pi-optchat') echo plugin >> "$HOME/actions"; echo '${manifest('0.16.2')}' > "$HOME/plugin/package.json" ;;
   *) exit 1 ;;
 esac`);
   return { write, actions: () => readFileSync(join(home, 'actions'), 'utf8') };
 }
 
-const targets = { pi: '1.7.0', optchat: '0.15.3' };
+const targets = { pi: '1.7.0', optchat: '0.16.2' };
 
 test('update Pi first, then the plugin; a repeated request sees the new versions and does nothing', async t => {
   const { actions } = account(t);
@@ -55,18 +55,18 @@ test('update Pi first, then the plugin; a repeated request sees the new versions
 test('re-check the source before making any change; updating managed Pi alone leaves a pinned plugin alone', async t => {
   const { actions, write } = account(t, true);
   await check({ protocol });
-  write('source', 'npm:pi-optchat@0.15.2');
+  write('source', 'npm:pi-optchat@0.16.1');
   await assert.rejects(upgrade({ protocol, targets }), /pinned or local/);
   assert.equal(actions(), '');
   const updated = await upgrade({ protocol, targets: { pi: targets.pi } });
   assert.equal(updated.updatable, false);
-  assert.equal(updated.optchat, '0.15.2');
+  assert.equal(updated.optchat, '0.16.1');
   assert.equal(actions(), 'managed\n');
 });
 
 test('a successful installer exit is not enough: verify the version and re-probe the worker protocol', async t => {
   const { actions, write } = account(t);
-  await assert.rejects(upgrade({ protocol, targets: { optchat: '0.16.0' } }), /0\.15\.3, not 0\.16\.0/);
+  await assert.rejects(upgrade({ protocol, targets: { optchat: '0.17.0' } }), /0\.16\.2, not 0\.17\.0/);
   await check({ protocol });
   write('plugin/files.js', `export const REMOTE_PROTOCOL=${protocol + 1}, profileSocket=()=>'/tmp/not-opened';`);
   await assert.rejects(upgrade({ protocol, targets: { optchat: targets.optchat } }), /uses protocol/);

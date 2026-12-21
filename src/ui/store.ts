@@ -642,6 +642,11 @@ export class App {
       const { window } = push, was = this.window(window.id), outside = was?.outside, live = this.state.live[window.id];
       this.put(window, push.replacement);
       if (push.error) this.set({ error: push.error });
+      // A restored local Pi can start after the page has replayed the empty record buffer.
+      if (!window.machine && window.role === 'connected' && was?.agent && was.status === 'stopped' && window.status === 'starting') {
+        this.invalidateSession(window.id);
+        void this.session(window.id);
+      }
       // The remote Pi may have finished whole turns without this page seeing a record.
       if (was?.offline && !window.offline && window.status !== 'closed') {
         if (window.role === 'connected') this.invalidateSession(window.id);

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Remote } from './remote/remote.ts';
 import { remoteHost } from './remote/window-host.ts';
-import { savedWindows, saveWindow } from './remote/window-files.ts';
-import { loadConfig, profileOwner, type WindowTitleOptions } from 'pi-optchat/files';
+import { savedWindows, saveWindow, suspended } from './window-files.ts';
+import { endWindow, loadConfig, profileOwner, type WindowTitleOptions } from 'pi-optchat/files';
 import type { Static, TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { methods, type FollowUp, type ModelChoice, type Params, type PiRecord, type Push, type Result, type WindowState } from '../protocol.ts';
-import { busy, canComplete, command, dialogTimeout, disposable } from '../window.ts';
+import { busy, canComplete, command, conversation, dialogTimeout, disposable } from '../window.ts';
 import { FollowUps, queueDirectory, recovered, remoteWindowId, type SavedQueue } from './follow-ups.ts';
 import { chosen, chosenFrom, offered } from './models.ts';
 import { type PiRpc, reason } from './pi.ts';
@@ -26,6 +26,8 @@ export interface WindowsOptions extends LocalOptions {
 const PARTS = { pi: 'Pi', optchat: 'pi-optchat' } as const satisfies Record<keyof Versions, string>;
 interface Opened extends Projection {
   host: WindowHost;
+  /** The local Pi session to reopen. Never exposed to a client. */
+  sessionFile?: string;
   followUps: FollowUps;
   /** Direct prompts awaiting Pi acceptance, including the one that is starting Pi. Not slash commands or model lookups. */
   submitting: number;
@@ -75,7 +77,25 @@ export class Windows {
     this.options = options;
     this.local = localHost(options);
     this.directory = queueDirectory(options.app, options.home);
-    for (const saved of recovered(this.directory, options.home)) {
+    const queues = new Map(Array.from(recovered(this.directory, options.home), item => [item.window, item]));
+    for (const { sessionFile, ...state } of savedWindows(this.directory)) {
+      if (state.machine || !sessionFile || !state.agent) continue;
+      try {
+        const dir = profileDirectory(options.home, state.profile);
+        // A crash can land between Pi accepting /complete and the app hearing its new role.
+        if (!suspended(dir, state.agent)) {
+          saveWindow(this.directory, { ...state, status: 'closed' });
+          continue;
+        }
+        this.connected = Math.max(this.connected, Number(state.id.split('/')[1]));
+        state.status = 'stopped';
+        const opened = this.remember(state, this.local, queues.get(state.id));
+        opened.sessionFile = sessionFile;
+        opened.initialTitle = 'done';
+        queues.delete(state.id);
+      } catch (error) { console.warn(`Cannot restore ${state.id}: ${reason(error)}`); }
+    }
+    for (const saved of queues.values()) {
       const [profile, number] = saved.window.split('/');
       const main = number === 'main';
       // Only local connected windows have numeric keys. Never restore a host's queue on this machine.
@@ -93,17 +113,27 @@ export class Windows {
     return opened;
   }
 
+  /** Start only once the server is listening. Restored conversations may have reports waiting in their owner. */
+  restoreLocal() {
+    for (const opened of this.windows.values()) if (opened.sessionFile) {
+      void this.started(opened).catch(error => {
+        if (this.closing || opened.closed) return;
+        opened.state.error = reason(error);
+        this.changed(opened);
+      });
+    }
+  }
   /** Run after machine configuration, before the first client. A never-used window still needs no SSH. */
   restoreRemote() {
     const { remote, home, grace } = this.options;
     if (!remote) return;
     const queues = new Map(Array.from(recovered(this.directory, home, 'remote'), item => [item.window, item]));
     for (const state of savedWindows(this.directory)) {
-      if (this.windows.has(state.id)) continue;
+      if (!state.machine || this.windows.has(state.id)) continue;
       try {
         profileDirectory(home, state.profile);
-        const saved = queues.get(state.id), attach = state.status !== 'stopped' || !!state.offline || !!saved;
-        const host = remoteHost(remote, state.profile, state.machine!, state.id.split('/')[1], grace, state.cwd, attach || !!state.agent);
+        const saved = queues.get(state.id), attach = state.status !== 'stopped' || !!state.offline || !!saved || !!state.persistent && !!conversation(state);
+        const host = remoteHost(remote, state.profile, state.machine, state.id.split('/')[1], grace, state.cwd, attach || !!state.agent);
         state.status = 'stopped';
         const opened = this.remember(state, host, saved);
         if (attach) {
@@ -364,11 +394,20 @@ export class Windows {
       if (opened.starting && !opened.pi) opened.stopping = true;
       try {
         if (forget) await this.end(opened, 'detach');
-        else if (opened.pi || isMain(opened)) await this.end(opened, 'stop');
-        else if (opened.host.machine !== undefined) {
-          // A local joiner that hasn't started has no Pi. Another host can already have one without us.
+        else if (opened.host.machine !== undefined && !opened.pi) {
+          // Another host can have a Pi even without an attachment here.
           if (!opened.host.stop) throw new Error(`Cannot confirm that ${window} stopped.`);
-          await opened.host.stop(window.split('/')[1], this.options.grace);
+          await opened.host.stop(window.split('/')[1], this.options.grace, conversation(opened.state));
+        } else {
+          if (opened.pi || isMain(opened)) await this.end(opened, 'stop');
+          const { profile } = opened.state, agent = conversation(opened.state);
+          if (opened.sessionFile && agent) {
+            const directory = profileDirectory(this.options.home, profile);
+            if (suspended(directory, agent)) {
+              await this.owned(profile);
+              await endWindow(directory, agent);
+            }
+          }
         }
       } catch (error) {
         if (!isMain(opened)) delete opened.closed;
@@ -498,7 +537,7 @@ export class Windows {
     if (await idle() && !this.activity().active.some(window => window.profile === profile)) return this.restart(profile);
     if (main.state.stale !== installed) { main.state.stale = installed; this.changed(main); }
   }
-  /** Detach connected windows first: a local Pi hands its conversation to the owner as it leaves. */
+  /** Detach connected windows first so the owner can suspend them (or finish an ongoing handoff). */
   async shutdown() {
     this.closing = true;
     // A connected window without a Pi may itself be waiting for a silent owner to start. Stop those together.
@@ -566,8 +605,8 @@ export class Windows {
     if (!pi) throw new Error(`${id} has no Pi running: it starts on its first prompt.`);
     return pi;
   }
-  private changed({ state }: Opened, error?: string, replacement?: string) {
-    if (state.machine && this.options.remote) saveWindow(this.directory, state);
+  private changed({ state, sessionFile }: Opened, error?: string, replacement?: string) {
+    if (sessionFile || state.machine && this.options.remote) saveWindow(this.directory, state, sessionFile);
     this.options.push({ push: 'window', window: { ...state }, ...replacement && { replacement }, ...error && { error } });
   }
   /** The window's Pi, started first if it has none; a start under way is shared. `wanted`: whether the one that asks still
@@ -593,7 +632,7 @@ export class Windows {
       if (joins && !main.state.outside) await this.started(main, () => !gone()).catch(error => { closed(); throw error; });
       if (!joins && state.outside) throw new Error('This chat is running outside the app.');
     }
-    const prepared = await host.prepare(state);
+    const prepared = await host.prepare(state, opened.sessionFile);
     closed();
     const synced = () => {
       if (opened.pi !== pi || !pi.online) return;
@@ -656,9 +695,12 @@ export class Windows {
       // Pi answers once its extensions have started the session, so by now pi-optchat has the profile or has said why not.
       // Without its profile it takes every prompt and answers nothing, so such a Pi is stopped, not left looking idle.
       // A remote host runs get_state inside the daemon before sending the initial snapshot, avoiding an extra SSH round trip.
-      const initial = pi.wake
-        ? (await pi.wake(), snapshotModelKnown ? { known: true, model: snapshotModel } : { known: false })
-        : { known: true, model: chosenFrom(await pi.request({ type: 'get_state' })) };
+      const local = pi.wake ? await pi.wake() : await pi.request({ type: 'get_state' });
+      const initial = pi.wake ? { known: snapshotModelKnown, model: snapshotModel } : { known: true, model: chosenFrom(local) };
+      if (prepared.persistent) {
+        if (!local || typeof local !== 'object' || !('sessionFile' in local) || typeof local.sessionFile !== 'string') throw new Error('This Pi did not provide a session file.');
+        opened.sessionFile = local.sessionFile;
+      }
       attached();
       if (!opens(opened)) throw new Error(opened.fault ?? `pi-optchat did not open the profile. Is pi-optchat ${MINIMUM_OPTCHAT} or newer installed in this Pi? (pi install npm:pi-optchat)`);
       if (!joins) await this.options.announce?.(state.profile);
@@ -726,9 +768,8 @@ export class Windows {
     const completed = state.completed === true;
     opened.pi = undefined; opened.ui.clear(); opened.native = false;
     state.status = 'stopped'; delete state.offline; delete state.completionQueued; delete state.stale;
-    // A completed remote tab can outlive the helper that hosted it. Keep its handoff marker
-    // until the next prompt starts a fresh Pi and its snapshot supplies the new role.
-    if (!state.machine || why) delete state.completed;
+    // A saved session keeps its handoff marker until Pi starts a new conversation.
+    if (!opened.sessionFile && (!state.machine || why)) delete state.completed;
     if (why) state.error = why;
     opened.followUps.onExit(completed);
     this.changed(opened);

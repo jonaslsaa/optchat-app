@@ -88,6 +88,8 @@ export type Mention = Static<typeof Mention>;
 export const WindowState = Type.Object({
   id: Type.String(), profile: Type.String(), role: Type.Enum(['main', 'connected']), cwd: Type.String(), machine: Type.Optional(Type.String()),
   status: Type.Enum(['stopped', 'starting', 'idle', 'running', 'closed']), seq: id,
+  /** A remote owner can keep the conversation alive even after its window Pi exits. */
+  persistent: Type.Optional(Type.Boolean()),
   /** Stable link from an open_window card until the empty tab gets its first message. */
   emptyRef: Type.Optional(Type.String()),
   /** An unprompted connected window can be replaced even if looking up slash commands started its Pi. */

@@ -19,10 +19,14 @@ mac:
   target:
     - target: dmg
       arch: arm64
-  # Signed ad hoc: there is no Developer ID. Not signed at all, an arm64 app does not start. The hardened runtime is for
-  # notarization, which needs one, and ad hoc it would refuse Electron's own libraries.
+  # Release builds sign with a long-lived self-signed certificate via `scripts/sign-mac.ts` (using the temporary keychain
+  # electron-builder creates from CSC_LINK) so macOS TCC permissions survive updates. Local builds without CSC_LINK keep ad-hoc
+  # signing (`-`), since an unsigned arm64 app will not start. Keep `identity: "-"` (not `null`, which skips `mac.sign`),
+  # `hardenedRuntime: false` (no Developer ID / notarization), and `timestamp: "none"` (no Apple timestamp server for self-signed).
   identity: "-"
   hardenedRuntime: false
+  timestamp: "none"
+  sign: ./scripts/sign-mac.ts
 # The app updates itself from a zip of the app that the release workflow makes, not through electron-builder's updater
 # (docs/desktop.md), so nothing needs a block map.
 dmg:

@@ -9,10 +9,10 @@ import { Value } from 'typebox/value';
 import type { Updating } from '../protocol.ts';
 
 /** How the app updates itself (docs/desktop.md). Electron's own updater and electron-updater both hand the new app to
- * Squirrel.Mac, which takes it only if it meets the running app's designated requirement. Signed ad hoc, that requirement is
- * the build's own hash, which no other build has. So the app does it itself: it asks GitHub for the latest release, downloads
- * the zip of the app, checks it, and puts it where the app is when the app quits. On Linux the app is one file, its AppImage,
- * and the same is done with that: downloaded, checked, and put in the old one's place by one rename. Nothing here is
+ * Squirrel.Mac, which takes it only if it meets the running app's designated requirement and is trusted by the system. Without an
+ * Apple Developer ID (and historically under ad-hoc signing), the app updates itself: it asks GitHub for the latest release,
+ * downloads the zip of the app, checks it, and puts it where the app is when the app quits. On Linux the app is one file, its
+ * AppImage, and the same is done with that: downloaded, checked, and put in the old one's place by one rename. Nothing here is
  * Electron's: `main.ts` says when to look and what to show. */
 
 /** Where the latest release is asked for. GitHub answers without a token for a public repository, and 404 for a private one,
@@ -104,8 +104,9 @@ function appImage(file: string) {
 /** Downloads the update's file and makes the app in it ready beside `bundle`. The file has to be as long as the release says and
  * have its sha256, so one cut off or changed on the way is not used; and the app in it has to be whole: on macOS signed, as
  * macOS wants it to start it, and on Linux an AppImage. Neither says who made it: the sha256 comes with the same answer as the
- * file's address, so it says the file is the one the release names, and an ad hoc signature (`codesign --verify`) that the
- * app is as it was signed. What is trusted is GitHub and the release (docs/desktop.md). Node downloads it, so macOS does not
+ * file's address, so it says the file is the one the release names, and `codesign --verify` checks that the app is intact and
+ * unmodified (release builds are signed with a self-signed certificate rather than an Apple Developer ID, and local builds are
+ * signed ad hoc). What is trusted is GitHub and the release (docs/desktop.md). Node downloads it, so macOS does not
  * mark it as downloaded, and it opens without "Open Anyway". Gives the app's path; a failure leaves nothing behind, and is
  * `Unusable` when the file was the release's. `downloaded` is told how many bytes it has, as they come. */
 export async function stage(update: Update, bundle: string, downloaded: (bytes: number) => void = () => {}, system: System = 'darwin'): Promise<string> {

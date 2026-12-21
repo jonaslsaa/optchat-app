@@ -16,6 +16,8 @@ permissions:
 jobs:
   mac:
     runs-on: macos-latest # Apple Silicon (arm64)
+    # Restrict signing secrets to trusted refs (`main` and `v*` tags via the `release` environment branch/tag policy).
+    environment: release
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -31,26 +33,56 @@ jobs:
             exit 1
           fi
       - run: npm ci
-      - run: npm run dist
-      # Signed ad hoc: there is no Developer ID, so the app is not notarized either. What is checked is the app as the dmg
-      # holds it: it has to be signed and whole, or macOS does not start it at all. Gatekeeper's own answer is printed, and
-      # is "rejected" for an app without a Developer ID: that is what "Open Anyway" is for (docs/desktop.md).
+      - name: Signing secrets are present
+        env:
+          CSC_LINK: ${{ secrets.OPTCHAT_MAC_CERT_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.OPTCHAT_MAC_CERT_PASSWORD }}
+        run: |
+          if [ -z "$CSC_LINK" ] || [ -z "$CSC_KEY_PASSWORD" ]; then
+            echo "::error::Missing OPTCHAT_MAC_CERT_P12 or OPTCHAT_MAC_CERT_PASSWORD secret in the release environment."
+            exit 1
+          fi
+      - name: Build dmg
+        env:
+          CSC_LINK: ${{ secrets.OPTCHAT_MAC_CERT_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.OPTCHAT_MAC_CERT_PASSWORD }}
+        run: npm run dist
+      # Signed with our self-signed release certificate (no Apple Developer ID / notarization): macOS TCC grants survive updates
+      # because every release shares the same Designated Requirement, while Gatekeeper still rejects browser-downloaded dmgs
+      # ("Open Anyway", docs/desktop.md). Check both the app inside the dmg and the unpacked update zip.
       - name: The app in the dmg is signed
         run: |
+          set -euo pipefail
+          expected_dr='identifier "com.jonaslsaa.optchat" and certificate leaf = H"9833a34fc2549012f016551e27e3e3270f87f8c4"'
           hdiutil attach -nobrowse -readonly -mountpoint /tmp/optchat-dmg release/*.dmg
+          trap 'hdiutil detach /tmp/optchat-dmg || true' EXIT
           codesign --verify --deep --strict /tmp/optchat-dmg/OptChat.app
-          codesign -dv /tmp/optchat-dmg/OptChat.app
+          info=$(codesign -dvv /tmp/optchat-dmg/OptChat.app 2>&1)
+          echo "$info"
+          if echo "$info" | grep -q 'Signature=adhoc'; then
+            echo "::error::OptChat.app in dmg is ad-hoc signed."
+            exit 1
+          fi
+          echo "$info" | grep -Fq 'Authority=OptChat Self-Signed'
+          dr=$(codesign -dr - /tmp/optchat-dmg/OptChat.app 2>&1)
+          echo "$dr"
+          echo "$dr" | grep -Fq "$expected_dr"
           spctl --assess --type execute -vv /tmp/optchat-dmg/OptChat.app || true
-          hdiutil detach /tmp/optchat-dmg
       # What a running app downloads to update itself: the app alone, zipped as the Finder does it. The app looks for
       # `OptChat-<version>-arm64.zip` in the latest release, and checks it against the sha256 GitHub takes of it (src/desktop/update.ts).
-      # It is unpacked here the way the app unpacks it, and has to come out signed and whole.
+      # It is unpacked here the way the app unpacks it, and has to come out signed with the same pinned certificate.
       - name: The zip the app updates itself from
         run: |
+          set -euo pipefail
+          expected_dr='identifier "com.jonaslsaa.optchat" and certificate leaf = H"9833a34fc2549012f016551e27e3e3270f87f8c4"'
           zip="release/OptChat-$(node -p "require('./package.json').version")-arm64.zip"
           ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/OptChat.app "$zip"
+          rm -rf /tmp/optchat-zip
           ditto -x -k "$zip" /tmp/optchat-zip
           codesign --verify --deep --strict /tmp/optchat-zip/OptChat.app
+          dr=$(codesign -dr - /tmp/optchat-zip/OptChat.app 2>&1)
+          echo "$dr"
+          echo "$dr" | grep -Fq "$expected_dr"
       - uses: actions/upload-artifact@v7
         with:
           name: OptChat-mac

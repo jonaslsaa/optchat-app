@@ -37,6 +37,12 @@ Once the worker is listening the app opens a second Home socket, writes the `lin
 
 A worker receives the frozen view and instructions with a launch. Copying a full memory replica and opening remote windows are separate steps, not part of this link.
 
+### Desktop access
+
+`computerUse` on a machine defaults to on. The profile’s own computer-use setting still applies. The catalog’s `computers` field is a subset of `machines`: remember the last desktop check alongside package versions through deliberate SSH sleep, not a change of account or runtime. Omit offline machines. Removing a desktop grant stops work, so wait for Home’s link to drain before withdrawing one on a failed recheck. Explicit opt-out is immediate. A disconnected desktop task needs an explicit resume; ordinary coding tasks can keep working offline.
+
+The v14 helper adds an optional `desktop` status to package and setup replies. It runs the installed `pi-optchat/files` probe in a fresh Node process. An older helper or plugin simply offers no desktop. On Linux the probe and worker use the same session lookup: inherited environment plus only `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS` from `systemctl --user show-environment`. Only the status goes Home. A local fingerprint in `worker.json` lets the idle restart path pick up a new graphical login after **Check**.
+
 ### Updates
 
 Setup exposes the feed targets even when the local Pi and pi-optchat are current. `check` and an opportunistic `probe` on an already opened work connection supply the other half of the comparison. `machines.json` keeps installed versions, whether pi-optchat is updatable and whether a restart is pending, by home and machine. Editing the SSH destination, Node or Pi path clears them. No timer calls a machine. A still-running older v14 helper can report versions but refuses the new requests until it drains; the app never starts a competing daemon.

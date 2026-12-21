@@ -66,6 +66,7 @@ export class Remote {
       const identity = `${homeId}:${id}`;
       const ssh = new Transport(machine, identity, { ...this.options.transport, quiet: () => setImmediate(() => this.stepAside(id)), changed: state => {
         this.options.changed?.();
+        this.refreshDesktops();
         if (state.status === 'online') {
           for (const catalog of this.catalogs.values()) catalog.online(ssh);
           if (!this.checking.has(id)) void ssh.connect().then(link => this.inspect(this.destinations.get(id)?.machine ?? machine, link)).catch(() => {});
@@ -81,7 +82,7 @@ export class Remote {
       if (!catalog) {
         let dir: string;
         try { dir = profileDirectory(this.options.home, profile); } catch { continue; } // A deleted profile.
-        catalog = new Catalog(dir, profile, message => this.options.warn(profile, message));
+        catalog = new Catalog(dir, profile, message => this.options.warn(profile, message), id => this.known.get(id)?.desktop === 'ready');
         this.catalogs.set(profile, catalog);
         void this.options.owned(profile).then(() => this.announce(profile), error => {
           if (this.catalogs.get(profile) === catalog) this.options.warn(profile, reason(error));
@@ -99,21 +100,33 @@ export class Remote {
     }
     return Object.keys(versions).length ? versions : undefined;
   }
+  private refreshDesktops() {
+    for (const catalog of this.catalogs.values()) catalog.refreshDesktops();
+  }
   private record(machine: Machine, versions: MachineVersions) {
     if (!this.machines.some(m => m.id === machine.id && sameRuntime(machine, m))) return;
     this.known.set(machine.id, versions);
+    this.refreshDesktops();
     if (!versions.busy) this.options.remember?.(machine, versions);
     this.options.changed?.();
   }
+  private failedProbe(machine: Machine) {
+    const known = this.known.get(machine.id);
+    if (known?.desktop === 'ready') this.record(machine, { ...known, desktop: 'unavailable' });
+  }
   private async inspect(machine: Machine, link: Connection) {
-    const { pi, optchat, updatable, maintenance } = await link.probe();
-    if (link.closed || this.checking.has(machine.id) || !pi?.version) return;
-    const versions: MachineVersions = { pi: pi?.version, optchat: optchat?.version, updatable, ...(!maintenance && { oldHelper: true }), ...(!link.replaceable && { helperLegacy: true }) };
+    const disk = await link.probe().catch(() => undefined);
+    if (link.closed || this.checking.has(machine.id)) return;
+    if (!disk) return this.failedProbe(machine);
+    const { pi, optchat, updatable, maintenance, desktop } = disk;
+    const versions: MachineVersions = { pi: pi?.version, optchat: optchat?.version, updatable, desktop: pi?.version ? desktop : undefined,
+      ...(!maintenance && { oldHelper: true }), ...(!link.replaceable && { helperLegacy: true }) };
     this.record(machine, versions);
     if (maintenance && versions.pi && versions.optchat) await this.restart(machine, link);
   }
   /** Only already-open connections are reconsidered when a link becomes idle or a window closes. */
   private drained(id: string) {
+    this.refreshDesktops();
     const d = this.destinations.get(id);
     if (this.checking.has(id) || d?.ssh.status.status !== 'online' || !this.known.get(id)?.restart) return;
     void d.ssh.connect().then(link => this.restart(d.machine, link)).catch(() => {});
@@ -165,8 +178,8 @@ export class Remote {
           const wanted = { pi: what !== 'optchat' ? targets.pi : undefined,
             optchat: what !== 'pi' && known?.updatable ? targets.optchat : undefined };
           if (!wanted.pi && !wanted.optchat) throw new Error('No automatic update available. Check this machine.');
-          const { pi, optchat, updatable } = await link.upgrade(wanted, REMOTE_PROTOCOL);
-          this.record(machine, { pi, optchat, updatable, busy: true });
+          const { pi, optchat, updatable, desktop } = await link.upgrade(wanted, REMOTE_PROTOCOL);
+          this.record(machine, { pi, optchat, updatable, desktop, busy: true });
         } else {
           // Wake Home for any unfinished connected windows before stopping their Pis, so their handoffs are delivered.
           const profiles = this.options.unfinished?.(id) ?? [];
@@ -174,8 +187,8 @@ export class Remote {
           if (what === 'helper') {
             await ssh.replace({ keys: this.workspaces(id).map(w => w.key), idle: [], force: true });
             link = await ssh.connect();
-            const { pi, optchat, updatable } = await link.probe();
-            this.record(machine, { pi: pi?.version, optchat: optchat?.version, updatable });
+            const { pi, optchat, updatable, desktop } = await link.probe();
+            this.record(machine, { pi: pi?.version, optchat: optchat?.version, updatable, desktop });
             return;
           }
         }
@@ -184,7 +197,7 @@ export class Remote {
       } catch (error) {
         // Pi may have updated successfully before the plugin failed. Refresh the snapshot, never retry an install.
         const disk = await link?.probe().catch(() => undefined);
-        const current = disk?.pi?.version && { pi: disk.pi.version, optchat: disk.optchat?.version, updatable: disk.updatable, oldHelper: !disk.maintenance || undefined };
+        const current = disk?.pi?.version && { pi: disk.pi.version, optchat: disk.optchat?.version, updatable: disk.updatable, desktop: disk.desktop, oldHelper: !disk.maintenance || undefined };
         this.record(machine, { ...this.known.get(id), ...current, busy: false, error: reason(error) });
       }
     });
@@ -250,18 +263,21 @@ export class Remote {
     return this.account(machine, async (ssh, active) => {
       const result = await checkMachine(machine, ssh, terminal, this.closing.signal, plan, this.options.transport?.launch);
       if (ssh.status.status === 'online') {
-        const { pi, optchat, updatable } = result;
+        const { pi, optchat, updatable, desktop } = result;
         // Older v14 helpers expose package provenance only in probe, not check.
         const link = await ssh.connect();
         if (updatable === undefined) {
           const disk = await link.probe().catch(() => undefined);
-          if (disk) this.record(machine, { pi: disk.pi?.version, optchat: disk.optchat?.version, updatable: disk.updatable, ...(!disk.maintenance && { oldHelper: true }), ...(!link.replaceable && { helperLegacy: true }) });
-        } else this.record(machine, { pi, optchat, updatable, ...(!link.replaceable && { helperLegacy: true }) });
+          if (disk) this.record(machine, { pi: disk.pi?.version, optchat: disk.optchat?.version, updatable: disk.updatable,
+            desktop: result.status === 'ready' ? disk.desktop : undefined, ...(!disk.maintenance && { oldHelper: true }), ...(!link.replaceable && { helperLegacy: true }) });
+          else this.failedProbe(machine);
+        } else this.record(machine, { pi, optchat, updatable, desktop: result.status === 'ready' ? desktop : undefined, ...(!link.replaceable && { helperLegacy: true }) });
         if (updatable !== undefined && result.status === 'ready') {
           try { await this.restart(machine, link); }
           catch (error) { this.record(machine, { ...this.known.get(machine.id), error: reason(error) }); }
         }
       }
+      if (result.status !== 'ready') this.failedProbe(machine);
       if (active && result.status === 'ready') {
         for (const catalog of this.catalogs.values()) catalog.checked(ssh);
         // A repaired Pi doesn't cause another SSH transition when the transport was healthy all along.
@@ -296,12 +312,15 @@ class Catalog {
   private readonly dir: string;
   private readonly warn: (message: string) => void;
   private readonly links = new Map<string, Link>();
+  private readonly ready: (id: string) => boolean;
+  private advertised = new Set<string>();
   private destinations: Destination[] = [];
   private socket?: Socket;
   private starting?: Promise<void>;
   private retry?: NodeJS.Timeout;
   private failure?: string;
-  constructor(dir: string, profile: string, warn: (message: string) => void) {
+  constructor(dir: string, profile: string, warn: (message: string) => void, ready: (id: string) => boolean) {
+    this.ready = ready;
     this.dir = dir; this.path = profileSocket(dir, 'remote'); this.profile = profile; this.warn = warn;
   }
   start() {
@@ -329,8 +348,20 @@ class Catalog {
     }).on('error', () => socket.destroy());
     return this.starting = ready.promise;
   }
+  private offers({ machine, ssh }: Destination) {
+    if (machine.computerUse === false || ssh.status.status === 'offline') return false;
+    // Withdrawing a grant cancels desktop work. Home reports busy per link, not per
+    // task: defer a failed recheck until idle, but never defer an explicit opt-out.
+    return this.ready(machine.id) || (this.advertised.has(machine.id) && !!this.links.get(machine.id)?.held);
+  }
+  refreshDesktops() {
+    if (this.socket && !this.socket.connecting && this.destinations.some(d => this.advertised.has(d.machine.id) !== this.offers(d))) this.send();
+  }
   private send(done?: () => void) {
-    if (this.socket) announce(this.socket, { kind: 'machines', machines: this.destinations.map(d => d.machine.id) }, done);
+    if (!this.socket) return;
+    const computers = this.destinations.filter(d => this.offers(d)).map(d => d.machine.id);
+    this.advertised = new Set(computers);
+    announce(this.socket, { kind: 'machines', machines: this.destinations.map(d => d.machine.id), computers }, done);
   }
   update(destinations: Destination[]) {
     this.destinations = destinations;
@@ -415,6 +446,7 @@ class Link {
     }
     return this.waiting.promise;
   }
+  get held() { return !!this.release; }
   get idle() { return this.confirmed && !!this.socket && !this.socket.destroyed && !this.release; }
   confirm() { if (!this.socket && !this.opening) this.request(); }
   busy(active: boolean, useMemory?: boolean) {
@@ -463,6 +495,7 @@ class Link {
       this.release?.(); // May be a new hold taken after an idle → busy transition.
       this.socket = undefined; this.release = undefined; this.connection = undefined;
       this.replica.stop();
+      this.destination.drained();
       if (!this.confirmed && ssh.status.status === 'online') {
         this.report('The worker disconnected before it was ready. Check the remote Pi and pi-optchat versions.');
         this.retry = setTimeout(() => { this.retry = undefined; this.online(); }, this.delay);

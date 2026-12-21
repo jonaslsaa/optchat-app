@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { older } from '../versions.ts';
 import type { Targets, WorkerSpec } from './mux.ts';
+import { desktopEnvironment, displayId } from './desktop.ts';
 import { invalidateProbeCache, packages, workerSocket } from './probe.ts';
 
 export function stale(loaded: Targets, disk: Targets) {
@@ -28,7 +29,7 @@ export class Workers {
   private readonly root: string;
   private readonly changed: () => void;
   private readonly stopping = new Map<string, Promise<void>>();
-  private readonly owned = new Map<string, { versions: Targets; stop: () => Promise<void> }>();
+  private readonly owned = new Map<string, { versions: Targets & { display?: string }; stop: () => Promise<void> }>();
   private readonly running = new Map<string, { protocol: number; ready: Promise<void> }>();
   constructor(root: string, changed: () => void) { this.root = root; this.changed = changed; }
   get active() { return this.running.size > 0; }
@@ -44,11 +45,11 @@ export class Workers {
   connect(key: string) { return connect(join(this.directory(key), 'remote.sock')); }
   /** Only stop an idle, confirmed link (or a manual restart). Ensure waits for the old Pi
    * to release its socket: a reconnect during shutdown must not rediscover the dying worker. */
-  async restart(key: string, disk: Targets, allowed: boolean) {
+  async restart(key: string, disk: Targets, allowed: boolean, display?: string) {
     const dir = this.directory(key);
     await this.running.get(key)?.ready;
     const stop = this.owned.get(key) ?? await inherited(dir);
-    if (!stop || !stale(stop.versions, disk)) return;
+    if (!stop || (!stale(stop.versions, disk) && (!display || display === stop.versions.display))) return;
     if (!allowed) return 'pending';
     if (!this.stopping.has(key)) {
       this.stopping.set(key, stop.stop().finally(() => this.stopping.delete(key)));
@@ -85,7 +86,8 @@ export class Workers {
     // for new spawns, so Pi still rejects a missing task folder instead of running it elsewhere.
     const requested = resolve(homedir(), cwd === '~' ? '' : cwd?.replace(/^~\//, '') ?? '');
     const directory = statSync(requested, { throwIfNoEntry: false })?.isDirectory() ? requested : homedir();
-    const child = spawn(pi.path, ['--mode', 'rpc', '--no-session', '--optchat-worker', dir], { cwd: directory, stdio: ['pipe', 'ignore', 'pipe'] });
+    const env = await desktopEnvironment();
+    const child = spawn(pi.path, ['--mode', 'rpc', '--no-session', '--optchat-worker', dir], { cwd: directory, env, stdio: ['pipe', 'ignore', 'pipe'] });
     let failure = '', stderr = '';
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-2000); });
     child.stdin.on('error', () => {});
@@ -99,7 +101,7 @@ export class Workers {
       for (let attempt = 0; attempt < 600; attempt++) {
         if (failure) throw new Error(failure);
         if (await listening(socket)) {
-          const versions = { pid: child.pid, pi: pi.version, optchat: optchat.version };
+          const versions = { pid: child.pid, display: displayId(env), pi: pi.version, optchat: optchat.version };
           writeFileSync(join(dir, 'worker.json'), JSON.stringify(versions), { mode: 0o600 });
           this.owned.set(key, { versions, stop: async () => {
             const exited = once(child, 'close');
@@ -126,7 +128,7 @@ export class Workers {
 async function inherited(dir: string) {
   const socket = join(dir, 'remote.sock');
   if (!await listening(socket)) return;
-  let versions: Targets & { pid: number };
+  let versions: Targets & { pid: number; display?: string };
   try { versions = JSON.parse(readFileSync(join(dir, 'worker.json'), 'utf8')); } catch { return; }
   return { versions, stop: async () => {
     const { pid } = versions;

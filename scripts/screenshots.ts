@@ -254,7 +254,7 @@ async function pictures(browser: Browser, control: Client) {
   for (const dark of [false, true]) {
     const page = await open(['work'], { width: 1000, height: 840, dark: dark || allDark }), suffix = dark ? '-dark' : '';
     await updatePage(page, 'work', { helperPending: true });
-    await page.getByRole('button', { name: 'Updates: 4 available' }).click();
+    await page.getByRole('button', { name: 'Updates: 3 available' }).click();
     await shot(page, `379-remote-updates${suffix}`);
     await page.getByRole('button', { name: 'Restart helper on studio' }).click();
     await shot(page, `382-restart-helper${suffix}`);
@@ -1712,13 +1712,19 @@ async function pictures(browser: Browser, control: Client) {
     await first.getByText('TEST-CODE').waitFor();
     await shot(first, '344-machines-return');
     await button('Cancel').click();
-    fixture.check = { status: 'ready', message: 'Connected. Pi is ready.' };
+    fixture.check = { status: 'ready', message: 'Connected. Pi is ready.', desktop: 'ready' };
     await button('Check again').click();
     await button('Allow work on lab').waitFor();
     await shot(first, '344-machines-allow');
     await button('Allow work on lab').click();
     await first.getByText('Memory synced').waitFor();
     await shot(first, '344-machines-ready');
+    const desktop = first.getByRole('switch', { name: 'Computer use on lab' });
+    await desktop.press('Space');
+    await first.getByRole('switch', { checked: false }).waitFor();
+    await shot(first, '390-machine-desktop-off');
+    await desktop.press('Space');
+    await first.getByRole('switch', { checked: true }).waitFor();
     await button('Add provider…').click();
     await shot(first, '367-machine-add');
     await button('GitHub Copilot').click();
@@ -1764,9 +1770,10 @@ async function pictures(browser: Browser, control: Client) {
     await button('Check Studio Mac').click();
     await button('Ask my agent').waitFor();
     await shot(first, '347-machines-retry');
-    fixture.check = { status: 'ready', message: 'Connected. Pi is ready.' };
+    fixture.check = { status: 'ready', message: 'Connected. Pi is ready.', desktop: 'headless' };
     await button('Retry').click();
     await button('Not now').click();
+    await shot(first, '391-machine-no-display');
     await button('Edit lab').click();
     await first.getByRole('textbox', { name: 'Host' }).fill('lab.example.com');
     await first.getByText('A new address starts with no profiles.', { exact: false }).waitFor();

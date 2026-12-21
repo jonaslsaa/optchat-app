@@ -5,12 +5,12 @@ import { MACHINE_FIELDS, type Machine } from '../protocol.ts';
  * (`machines.ts`): these checks are here to say what is wrong in words, beside the field, before it is asked. */
 
 /** The form's fields, each as typed. Empty means not set: SSH and the remote shell decide. */
-export type Draft = { [K in 'id' | 'name' | 'host' | 'user' | 'port' | 'cwd' | 'node' | 'pi']: string } & { profiles: string[] };
-type Field = keyof Omit<Draft, 'profiles'>;
+export type Draft = { [K in 'id' | 'name' | 'host' | 'user' | 'port' | 'cwd' | 'node' | 'pi']: string } & Pick<Machine, 'profiles' | 'computerUse'>;
+export type Field = keyof Omit<Draft, 'profiles' | 'computerUse'>;
 
 export const draftOf = (machine?: Machine, profiles: string[] = []): Draft => ({
   id: machine?.id ?? '', name: machine?.name ?? '', host: machine?.host ?? '', user: machine?.user ?? '', port: machine?.port?.toString() ?? '',
-  cwd: machine?.cwd ?? '', node: machine?.node ?? '', pi: machine?.pi ?? '', profiles: machine?.profiles ?? profiles,
+  cwd: machine?.cwd ?? '', node: machine?.node ?? '', pi: machine?.pi ?? '', profiles: machine?.profiles ?? profiles, computerUse: machine?.computerUse,
 });
 
 
@@ -24,7 +24,7 @@ export function machineOf(draft: Draft): { machine: Machine } | { problem: strin
   if (port !== undefined && !(Number.isInteger(port) && port >= 1 && port <= 65535)) return { problem: 'A port is a whole number from 1 to 65535.', field: 'port' };
   if (!MACHINE_FIELDS.id.test(id) || id.length > 64) return { problem: 'An ID has lowercase letters, digits, dots, hyphens and underscores, starts with a letter or digit, and is not main or only digits.', field: 'id' };
   for (const field of ['cwd', 'node', 'pi'] as const) if (text(field) && !MACHINE_FIELDS.path.test(text(field))) return { problem: 'A path is one line.', field };
-  return { machine: { id, ...set('name'), host, ...set('user'), ...port !== undefined && { port }, ...set('cwd'), ...set('node'), ...set('pi'), profiles: draft.profiles } };
+  return { machine: { id, ...set('name'), host, ...set('user'), ...port !== undefined && { port }, ...set('cwd'), ...set('node'), ...set('pi'), profiles: draft.profiles, ...(draft.computerUse !== undefined && { computerUse: draft.computerUse }) } };
 }
 
 /** The ID a machine reached at `host` gets: the host as an ID may be written, and not one that is

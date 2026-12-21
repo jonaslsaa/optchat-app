@@ -27,7 +27,7 @@ async function until(check: () => boolean) {
 async function owner(t: TestContext, home: string, name: string, mode?: 'retry' | 'drain' | 'seed', ready = 'busy') {
   const directory = createProfile(home, name);
   let catalog: Socket | undefined;
-  const attempts: number[] = [], machines: string[][] = [], links = new Map<string, Socket>();
+  const attempts: number[] = [], machines: string[][] = [], computers: string[][] = [], links = new Map<string, Socket>();
   const replies: { machine: string; pid: number; cwd: string; text: string }[] = [];
   const server = createServer(socket => {
     let machine: string;
@@ -39,7 +39,7 @@ async function owner(t: TestContext, home: string, name: string, mode?: 'retry' 
     createInterface({ input: socket }).on('line', line => {
       const frame = JSON.parse(line);
       if (frame.kind === 'machines') {
-        catalog = socket; machines.push(frame.machines);
+        catalog = socket; machines.push(frame.machines); computers.push(frame.computers);
         // Home rechecks overnight work on each announcement. No pending RPC is polling for a connection.
         if (mode === 'drain' && !replies.length && frame.machines.includes('lab')) socket.write('{"kind":"connect","machine":"lab"}\n');
       } else if (frame.kind === 'link') {
@@ -54,15 +54,17 @@ async function owner(t: TestContext, home: string, name: string, mode?: 'retry' 
   server.listen(profileSocket(directory, 'remote'));
   await once(server, 'listening');
   t.after(() => { server.close(); });
-  return { directory, machines, links, attempts, replies, send(machine: string, kind = 'connect', useMemory?: boolean) {
+  return { directory, machines, computers, links, attempts, replies, send(machine: string, kind = 'connect', useMemory?: boolean) {
     catalog!.write(JSON.stringify({ machine, kind, useMemory }) + '\n');
   } };
 }
 
-function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: { upgrade?: boolean; owned?: (profile: string) => Promise<void>; unfinished?: (machine: string) => string[] }) {
+function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: { desktop?: boolean; upgrade?: boolean; owned?: (profile: string) => Promise<void>; unfinished?: (machine: string) => string[] }) {
   const account = temporaryHome(), pi = join(account, 'pi');
   const plugin = fileURLToPath(import.meta.resolve('pi-optchat/package.json'));
   mkdirSync(join(account, 'project'));
+  // A Linux SSH account, even on a Mac with Cua Driver in /Applications. Never probe the test host’s desktop.
+  writeFileSync(join(account, 'linux.cjs'), "Object.defineProperty(process, 'platform', { value: 'linux' })");
   writeFileSync(pi, `#!${process.execPath}
     const fs = require('node:fs'), path = require('node:path');
     if (process.argv[2] === '--offline') return console.log('provider model context');
@@ -109,6 +111,7 @@ function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: { upgrad
     }
     require('node:assert/strict').deepEqual(process.argv.slice(2,6), ['--mode','rpc','--no-session','--optchat-worker']);
     const dir = process.argv[6];
+    if (process.env.DISPLAY && !process.env.PRIVATE) fs.writeFileSync(path.join(process.env.HOME, 'worker-display'), process.env.DISPLAY);
     setInterval(() => { if (!fs.existsSync(dir)) process.exit(); }, 250);
     process.stdin.on('end', () => { fs.rmSync(path.join(dir, 'remote.sock'), { force: true }); process.exit(); }).resume();
     require('node:net').createServer(socket => {
@@ -126,6 +129,8 @@ function accountFor(t: TestContext, home: string, idleMs = 300, hooks?: { upgrad
     idleMs, backoffMs: 10, launch(args) {
       const command = existsSync(join(account, 'offline')) ? 'exit 255' : existsSync(join(account, 'deny')) ? 'echo Permission denied >&2; exit 255' : args.at(-1)!;
       const child = spawn('/bin/sh', ['-c', command], { cwd: account, env: { HOME: account, PATH: '/usr/bin:/bin',
+        NODE_OPTIONS: `--require=${account}/linux.cjs`,
+        ...(hooks?.desktop && { PATH: `${account}:/usr/bin:/bin`, XAUTHORITY: '/private/authority' }),
         OPTCHAT_HOME: join(account, 'profiles'), OPTCHAT_APP_HOME: join(account, 'app'), PI_CODING_AGENT_DIR: join(account, 'agent'), OPTCHAT_DAEMON_IDLE_MS: '100' } });
       bridges.push(child); return child;
     },
@@ -484,6 +489,75 @@ test('force restarting a current helper wakes Home, stops unfinished windows and
   assert.equal(await (await ssh.connect()).ping(), 'pong');
 });
 
+/** Run the actual Linux branch of pi-optchat's doctor probe, including on a Mac test host. */
+function desktopAccount(t: TestContext, home: string) {
+  const fixture = accountFor(t, home, 600, { desktop: true });
+  const { account } = fixture;
+  const script = (name: string, body: string) => writeFileSync(join(account, name), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+  script('systemctl', 'test "$*" = "--user show-environment" && /bin/cat "$HOME/session"');
+  script('cua-driver', `test "$CUA_DRIVER_RS_TELEMETRY_ENABLED" = false || exit 1
+    test -z "$PRIVATE" && test "$DISPLAY" = :5 && test "$XAUTHORITY" = /private/authority && result=ok || result=warn
+    echo '{"ok":true,"probes":[{"label":"display server","status":"'"$result"'"}]}'`);
+  const login = (on: boolean) => writeFileSync(join(account, 'session'), on ? 'DISPLAY=:5\nPRIVATE=ignore\nPATH=/bad\n' : '');
+  return { ...fixture, login };
+}
+
+test('a graphical login refreshes idle workers, not busy ones; failed desktop checks drain but explicit opt-out is immediate', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { remote, account, lab, login } = desktopAccount(t, home);
+  const machine = { ...lab, profiles: ['work'] };
+  remote.configure('home', [machine]);
+  await until(() => !!work.machines.length);
+  work.send('lab');
+  await until(() => !!work.replies.length && remote.versions()?.lab?.desktop === 'headless');
+  assert.deepEqual(work.computers.at(-1), []);
+  login(true);
+  const status = await remote.check(machine, false);
+  assert.equal(status.desktop, 'ready', status.message);
+  assert.doesNotMatch(JSON.stringify(status), /:5|authority|PRIVATE/);
+  await until(() => work.computers.at(-1)?.[0] === 'lab');
+  assert.equal(remote.versions()?.lab.restart, true);
+  assert.equal(work.replies.length, 1);
+  work.send('lab', 'idle');
+  await until(() => work.replies.length === 2);
+  assert.equal(readFileSync(join(account, 'worker-display'), 'utf8'), ':5');
+  login(false);
+  const before = work.machines.length;
+  assert.equal((await remote.check(machine, false)).desktop, 'headless');
+  await until(() => work.machines.length > before);
+  assert.deepEqual(work.computers.at(-1), ['lab']);
+  work.send('lab', 'idle');
+  await until(() => work.computers.at(-1)?.length === 0);
+  login(true);
+  await remote.check(machine, false);
+  await until(() => work.computers.at(-1)?.[0] === 'lab');
+  work.send('lab', 'busy');
+  remote.configure('home', [{ ...machine, computerUse: false }], remote.versions());
+  await until(() => work.computers.at(-1)?.length === 0);
+  assert.deepEqual(work.machines.at(-1), ['lab']);
+});
+
+test('desktop capability survives intentional SSH sleep and re-advertises without dialing', async t => {
+  const home = temporaryHome(), work = await owner(t, home, 'work');
+  const { remote, bridges, lab, login } = desktopAccount(t, home);
+  const machine = { ...lab, profiles: ['work'] };
+  login(true);
+  remote.configure('home', [machine]);
+  await remote.check(machine, false);
+  await until(() => remote.connections().lab === 'disconnected');
+  assert.deepEqual(work.computers.at(-1), ['lab']);
+  remote.configure('home', [{ ...machine, computerUse: false }], remote.versions());
+  await until(() => work.computers.at(-1)?.length === 0);
+  remote.configure('home', [machine], remote.versions());
+  await until(() => work.computers.at(-1)?.[0] === 'lab');
+  assert.equal(bridges.length, 1);
+  login(false);
+  work.send('lab');
+  await until(() => work.replies.length === 1 && remote.versions()?.lab.desktop === 'headless');
+  work.send('lab', 'idle');
+  await until(() => work.computers.at(-1)?.length === 0);
+});
+
 test('an update replaces only idle workers; a busy worker catches up as soon as Home reports idle', async t => {
   const home = temporaryHome(), work = await owner(t, home, 'work'), personal = await owner(t, home, 'personal', undefined, 'idle');
   const { remote, lab, bridges } = accountFor(t, home, 15_000);
@@ -533,6 +607,7 @@ test('an idle unfinished remote window waits for explicit restart and wakes Home
   await windows.prompt({ window, text: 'first' });
   const messages = async () => (await windows.command({ window, command: { type: 'get_messages' } })).data;
   const before = await messages();
+  await until(() => !!remote.versions()?.lab?.pi); // The background desktop probe can outlive window setup.
   await remote.upgrade(lab, 'pi', { pi: '1.7.0' });
   assert.equal(remote.versions()?.lab.restart, true);
   assert.deepEqual(await messages(), before);
@@ -571,9 +646,10 @@ test('an older v14 helper is marked oldHelper, skips restart, and records a clea
   } });
   t.after(() => remote.close());
   const old = { id: 'old', host: 'old', profiles: [] };
-  remote.configure('home', [old]);
+  remote.configure('home', [old], { old: { desktop: 'ready' } });
   const checked = await remote.check(old, false);
   assert.equal(checked.status, 'ready');
+  assert.equal(remote.versions()?.old.desktop, undefined);
   assert.partialDeepStrictEqual(remote.versions()?.old, { pi: '1.6.0', optchat: '0.15.2', updatable: true, oldHelper: true, helperLegacy: true });
   assert.ok(!ops.includes('restart'));
   await remote.upgrade(old, 'pi', { pi: '1.7.0' });
@@ -941,6 +1017,8 @@ test('a confirmed Pi exit while restoring a missing folder is not a network outa
   assert.ok(restored.queue?.paused);
   await assert.rejects(windows.release(lab.id, ['work']), /Close/);
   mkdirSync(join(account, 'project'));
+  // A Linux SSH account, even on a Mac with Cua Driver in /Applications. Never probe the test host’s desktop.
+  writeFileSync(join(account, 'linux.cjs'), "Object.defineProperty(process, 'platform', { value: 'linux' })");
   await windows.queueAction({ window, action: 'resume' });
   await until(() => !restored.queue);
   const { data } = await windows.command({ window, command: { type: 'get_messages' } });

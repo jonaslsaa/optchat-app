@@ -137,7 +137,7 @@ const RemotePath = Type.String({ minLength: 1, pattern: MACHINE_FIELDS.path.sour
 const OptIns = Type.Array(Type.String({ minLength: 1, maxLength: PROFILE_NAME }), { uniqueItems: true });
 const destination = {
   id: MachineId, name: Type.Optional(Type.String({ minLength: 1, maxLength: NAME })),
-  host: Type.String({ pattern: MACHINE_FIELDS.host.source }),
+  host: Type.String({ pattern: MACHINE_FIELDS.host.source }), computerUse: Type.Optional(Type.Boolean()),
   user: Type.Optional(Type.String({ pattern: MACHINE_FIELDS.user.source })),
   port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
   cwd: Type.Optional(RemotePath), node: Type.Optional(RemotePath), pi: Type.Optional(RemotePath),
@@ -155,7 +155,9 @@ export type PackageChange = Static<typeof PackageChange>;
 const MachineProfile = Type.Object({ id: MachineId, profile: Type.String() });
 const MachineMemory = Type.Object({ state: Type.Enum(['idle', 'syncing', 'complete', 'offline', 'failed', 'deleted']), error: Type.Optional(Type.String()) });
 const Machines = Type.Object({ machines: Type.Array(Machine) });
+const desktop = Type.Optional(Type.Enum(['ready', 'headless', 'missing', 'permissions', 'unavailable']));
 export const MachineVersions = Type.Object({
+  desktop,
   pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()), updatable: Type.Optional(Type.Boolean()),
   restart: Type.Optional(Type.Boolean()), busy: Type.Optional(Type.Boolean()), error: Type.Optional(Type.String()),
   oldHelper: Type.Optional(Type.Boolean()), helperLegacy: Type.Optional(Type.Boolean()), helperPending: Type.Optional(Type.Boolean()),
@@ -168,6 +170,7 @@ const Connections = Type.Record(Type.String(), Type.Enum(['disconnected', 'conne
 const Account = Type.Enum(['anthropic', 'openai-codex', 'github-copilot']);
 /** A setup check is a snapshot, not a connection indicator. Only an explicit install may echo the plan. */
 const MachineCheck = Type.Object({
+  desktop,
   updatable: Type.Optional(Type.Boolean()), status: Type.Enum(['ready', 'install', 'login', 'error']), message: Type.String(), plan: Type.Optional(Type.String()),
   command: Type.Optional(Type.String()), terminal: Type.Optional(Type.Boolean()), signIns: Type.Optional(Type.Record(Account, Type.String())),
   node: Type.Optional(Type.String()), pi: Type.Optional(Type.String()), optchat: Type.Optional(Type.String()),

@@ -4,9 +4,9 @@ import { working } from '../agent.ts';
 import { disposable } from '../window.ts';
 import type { Machine } from '../protocol.ts';
 import { escapes, walk } from './keys.ts';
-import { address, draftOf, fromAddress, machineId, machineOf, moved, needsCheck, suggested, type Draft } from './machines.ts';
+import { address, draftOf, fromAddress, machineId, machineOf, moved, needsCheck, suggested, type Draft, type Field } from './machines.ts';
 import { app, useApp } from './store.ts';
-import { Button, cn, Kbd, Spinner } from './ui.tsx';
+import { Button, cn, Kbd, Spinner, Switch } from './ui.tsx';
 
 const FIELD = 'h-7 w-full min-w-0 rounded-[var(--control-radius)] border border-input bg-popover px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-error-foreground dark:bg-input/32';
 /** One row of the form: what the field is at the left, the field, and under it what it means. */
@@ -27,7 +27,7 @@ export function MachineForm({ machines, hosts, editing, onDone }: { machines: Ma
   const afterUser = value.lastIndexOf('@') + 1, query = value.slice(afterUser).trim().toLowerCase();
   const matches = suggested(hosts, machines).filter(host => host.toLowerCase().includes(query));
   const change = (patch: Partial<Draft>) => { setProblem(undefined); setDraft({ ...draft, ...patch }); };
-  const field = (name: keyof Omit<Draft, 'profiles'>, label: string, placeholder: string) => (
+  const field = (name: Field, label: string, placeholder: string) => (
     <input autoFocus={name === 'host'} id={`${id}-${name}`} aria-label={label} aria-invalid={problem?.field === name || undefined} value={draft[name]} placeholder={placeholder} spellCheck={false} autoCapitalize="off" autoCorrect="off"
       onChange={event => change({ [name]: event.target.value })} className={cn(FIELD, name !== 'name' && 'font-mono text-xs')} />
   );
@@ -35,7 +35,7 @@ export function MachineForm({ machines, hosts, editing, onDone }: { machines: Ma
   const check = async (alias?: string) => {
     const address = alias ? fromAddress(value.slice(0, afterUser) + alias, taken) : current;
     if (!advanced && !address) return setProblem({ problem: 'Enter an SSH host or user@host, optionally followed by :port.' });
-    const made = machineOf(advanced ? edited : { ...draftOf(), ...address });
+    const made = machineOf(advanced ? edited : { ...draftOf(), ...address, computerUse: draft.computerUse });
     if ('problem' in made) {
       setProblem(made);
       document.getElementById(`${id}-${made.field}`)?.focus();
@@ -55,6 +55,10 @@ export function MachineForm({ machines, hosts, editing, onDone }: { machines: Ma
     if (!editing && advanced) { setAdvanced(false); setProblem(undefined); }
     else onDone();
   };
+  const computer = <div className="flex items-center justify-between gap-3">
+    <div><p className="text-sm">Computer use</p><p className="text-xs text-muted-foreground">Let agents see and control this desktop when Cua Driver is ready.</p></div>
+    <Switch label="Computer use" checked={draft.computerUse !== false} onChange={computerUse => change({ computerUse })} />
+  </div>;
   const error = problem && <p role="alert" className="enter col-span-2 text-error-foreground text-xs">{problem.problem}</p>;
   return (
     <form aria-label={editing ? `Edit ${editing.name ?? editing.host}` : 'New machine'} onSubmit={event => { event.preventDefault(); if (!saving) void check(); }}
@@ -69,11 +73,12 @@ export function MachineForm({ machines, hosts, editing, onDone }: { machines: Ma
           <Button type="submit" variant="outline" disabled={saving || !value.trim()}>Check</Button>
         </div>
         {error}
+        <div className="mb-3">{computer}</div>
         <div className="mb-1 flex items-center justify-between text-muted-foreground text-xs">
           <span>{matches.length > 0 && 'From your SSH config'}</span>
           <div>
             {machines.length > 0 && <Button variant="ghost-muted" size="xs" onClick={cancel}>Cancel</Button>}
-            <Button variant="ghost-muted" size="xs" className="-me-2" onClick={() => { change({ ...draftOf(), ...(current ?? { host: value }) }); setAdvanced(true); }}><ChevronRightIcon />Advanced</Button>
+            <Button variant="ghost-muted" size="xs" className="-me-2" onClick={() => { change({ ...draftOf(), computerUse: draft.computerUse, ...(current ?? { host: value }) }); setAdvanced(true); }}><ChevronRightIcon />Advanced</Button>
           </div>
         </div>
         {matches.length > 0 && <div ref={aliases} className="max-h-64 overflow-y-auto rounded-lg border p-1" onKeyDown={walk}>
@@ -98,6 +103,7 @@ export function MachineForm({ machines, hosts, editing, onDone }: { machines: Ma
             <Row label="Pi" hint="Paths on the machine, for when they are not on its PATH.">{field('pi', 'Pi on the machine', 'pi')}</Row>
           </div>
         </details>
+        <div className="col-span-2 mt-1">{computer}</div>
         {away && <p role="status" className="col-span-2 text-warning-foreground text-xs">A new address starts with no profiles. Delete any offline copies you don’t want before changing it.</p>}
         {error}
         <div className="col-span-2 mt-1 flex flex-wrap items-center justify-end gap-2">

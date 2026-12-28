@@ -92,7 +92,7 @@ test('the issues and pull requests the chat named by link are listed with what G
   assert.equal(calls().length, 1);
   const [[...words]] = calls(), query = words.pop()!;
   assert.deepEqual(words, ['api', 'graphql', '--hostname', 'github.com', '-f']);
-  assert.deepEqual([...new Set([...query.matchAll(/owner: "([^"]+)", name: "([^"]+)"/g)].map(([, owner, name]) => `${owner}/${name}`.toLowerCase()))].sort(), ['acme/app', 'acme/tools', 'secret/repo']);
+  assert.deepEqual([...query.matchAll(/owner: "([^"]+)", name: "([^"]+)"/g)].map(([, owner, name]) => `${owner}/${name}`.toLowerCase()).sort(), ['acme/app', 'acme/tools', 'secret/repo']);
   assert.doesNotMatch(query, /someone|other|9[0-4]|777/);
 
   // Looked at again, nothing is asked: what was said of them is fresh.
@@ -117,6 +117,34 @@ test('the issues and pull requests the chat named by link are listed with what G
   const more = await settled(client, 'work', 2);
   assert.deepEqual([names(more), more.more], [['acme/app#7', 'secret/repo#8'], 7]);
   assert.deepEqual([...later().at(-1)!.at(-1)!.matchAll(/issueOrPullRequest\(number: (\d+)\)/g)].map(([, number]) => number), ['7']);
+});
+
+test('only visible links are fetched, reusing earlier pages and batching the rest by 25', { timeout: 30_000 }, async t => {
+  const profile = 'pages', directory = createProfile(home, profile);
+  const numbers = Array.from({ length: 400 }, (_, i) => i + 1);
+  log(directory, numbers.map(n => ['talk', `https://github.com/${n % 2 ? 'acme/app' : 'Acme/App'}/issues/${n}`]));
+  const { calls } = github(t, { items: Object.fromEntries(numbers.map(n => [`acme/app#${n}`, issue(`Issue ${n}`, 'OPEN')])) });
+  const server = await startServer({ home, cwd: home, pi, gh }), client = await connect(server.url);
+  t.after(async () => { client.close(); await server.close(); });
+
+  const newest = numbers.toReversed();
+  const batches = () => calls().map(args => [...args.at(-1)!.matchAll(/issueOrPullRequest\(number: (\d+)\)/g)].map(([, n]) => Number(n)));
+  const first = await client.request('github', { profile, limit: 8 });
+  assert.deepEqual([first.pending, first.more], [8, 392]);
+  await settled(client, profile, 8);
+  assert.deepEqual(batches(), [newest.slice(0, 8)]);
+  assert.equal(calls()[0].at(-1)!.match(/repository\(/g)?.length, 1, 'case variants are one repository');
+
+  const more = await client.request('github', { profile, limit: 40 });
+  assert.deepEqual([more.pending, more.more], [32, 360]);
+  const list = await settled(client, profile, 40);
+  assert.deepEqual(list.items.map(item => item.title), newest.slice(0, 40).map(n => `Issue ${n}`));
+  assert.deepEqual(batches(), [newest.slice(0, 8), newest.slice(8, 33), newest.slice(33, 40)]);
+
+  // Even when every cached issue is stale, reopening at eight only refreshes those eight.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
+  await settled(client, profile, 8);
+  assert.deepEqual(batches().slice(3), [newest.slice(0, 8)]);
 });
 
 test('only an address on github.com names an item, and nothing else of the log reaches gh', { timeout: 30_000 }, async t => {

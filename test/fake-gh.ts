@@ -14,12 +14,16 @@ if (args.length !== 6 || args.slice(0, 5).join(' ') !== 'api graphql --hostname 
 if (state.signedOut) { console.error('To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.'); process.exit(4); }
 if (state.fails) { console.error(state.fails); process.exit(1); }
 
-const data: Record<string, { issueOrPullRequest: object | null } | null> = {}, errors: { type: string; path: string[]; message: string }[] = [];
-for (const [, alias, owner, name, number] of query.matchAll(/(i\d+): repository\(owner: "([^"]*)", name: "([^"]*)"\) \{ issueOrPullRequest\(number: (\d+)\) \{ \.\.\.item \} \}/g)) {
-  const repo = `${owner}/${name}`.toLowerCase(), found = state.items[`${repo}#${number}`] ?? null;
+const data: Record<string, Record<string, object | null> | null> = {}, errors: { type: string; path: string[]; message: string }[] = [];
+for (const [, alias, owner, name, fields] of query.matchAll(/(r\d+): repository\(owner: "([^"]*)", name: "([^"]*)"\) \{ ((?:[^{}]|\{ \.\.\.item \})*) \}/g)) {
+  const repo = `${owner}/${name}`.toLowerCase();
   if (!Object.keys(state.items).some(item => item.startsWith(`${repo}#`))) { data[alias] = null; errors.push({ type: 'NOT_FOUND', path: [alias], message: `Could not resolve to a Repository with the name '${owner}/${name}'.` }); continue; }
-  if (!found) errors.push({ type: 'NOT_FOUND', path: [alias, 'issueOrPullRequest'], message: `Could not resolve to an issue or pull request with the number of ${number}.` });
-  data[alias] = { issueOrPullRequest: found };
+  const items: Record<string, object | null> = {};
+  for (const [, field, number] of fields.matchAll(/(i\d+): issueOrPullRequest\(number: (\d+)\)/g)) {
+    items[field] = state.items[`${repo}#${number}`] ?? null;
+    if (!items[field]) errors.push({ type: 'NOT_FOUND', path: [alias, field], message: `Could not resolve to an issue or pull request with the number of ${number}.` });
+  }
+  data[alias] = items;
 }
 for (const { message } of errors) console.error(`gh: ${message}`);
 console.log(JSON.stringify({ data, ...errors.length > 0 && { errors } }));

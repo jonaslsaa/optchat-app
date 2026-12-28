@@ -175,6 +175,20 @@ export const CHANGES: Said[][] = [
   ],
 ];
 
+/** A table with paths, numbers and prose that needs more room than the chat column. */
+export const LATENCY: Said[][] = [[
+  ['user', 'Which endpoints should we speed up first?'],
+  ['talk', `### Worst latency offenders over the last 14 days
+
+| Endpoint | 14d hits | p50 | p95 | p99 | Server hours | Slowest operation | Tracking ticket |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| \`GET /reports/{reportId}/overview\` | 4.88M | 962ms | 1.86s | **2.25s** | 1,351 | Downloads 32 blobs per report | PERF-3284 |
+| \`GET /answers/{sessionId}\` | 3.19M | 751ms | 1.71s | **2.13s** | 723 | Waits for a database lock | PERF-3272 |
+| \`GET /challenges/{challengeId}/players/{playerId}/stats\` | 8.19M | 68ms | 1.59s | **2.09s** | 455 | Loads all players on a cache miss | PERF-3275 |
+| \`POST /reports/export\` | 49.5K | 7.51s | 22.9s | **47.9s** | 113 | Builds the spreadsheet in memory | PERF-3281 |
+
+Start with **report overviews**. Batching those downloads would help nearly five million requests every two weeks.`],
+]];
 /** A reply with formulas, prices beside them, and a table: what math and a table's copy buttons are pictured with. */
 export const FORMULAS: Said[][] = [[
   ['user', 'How much does the cache save us, roughly?'],

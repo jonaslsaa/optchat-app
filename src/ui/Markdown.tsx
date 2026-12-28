@@ -1,8 +1,9 @@
-import { WrapTextIcon } from 'lucide-react';
+import { Maximize2Icon, WrapTextIcon, XIcon } from 'lucide-react';
 import { createContext, Fragment, isValidElement, lazy, memo, Suspense, use, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import { Fullscreen } from './Fullscreen.tsx';
 import { highlighter, painter, type Token } from './highlight.ts';
 import { splitMarkdownBlocks } from './markdownStreamBlocks.ts';
 import { dollars } from './math.ts';
@@ -58,13 +59,27 @@ function Formula({ tex, display }: { tex: string; display: boolean }) {
 const Source = createContext('');
 function Table({ node, ...props }: ComponentProps<'table'> & ExtraProps) {
   const source = useContext(Source);
+  const [expanded, setExpanded] = useState(false), opener = useRef<HTMLButtonElement>(null), scroll = useRef<HTMLDivElement>(null);
+  const table = <table {...props} />;
+  const actions = (button: ReactNode) => (
+    <div className="flex shrink-0 select-none items-center justify-end gap-0.5">
+      <CopyButton text={source.slice(node?.position?.start.offset, node?.position?.end.offset)} label="Copy as Markdown">Markdown</CopyButton>
+      <CopyButton text={node ? csv(node) : ''} label="Copy as CSV">CSV</CopyButton>
+      {button}
+    </div>
+  );
   return (
-    <div>
-      <div className="table-container"><table {...props} /></div>
-      <div className="-mt-2 flex select-none justify-end gap-0.5">
-        <CopyButton text={source.slice(node?.position?.start.offset, node?.position?.end.offset)} label="Copy as Markdown">Markdown</CopyButton>
-        <CopyButton text={node ? csv(node) : ''} label="Copy as CSV">CSV</CopyButton>
-      </div>
+    <div className="table-block">
+      {actions(<Button ref={opener} variant="ghost-muted" size="icon-xs" title="Expand table" aria-label="Expand table" aria-haspopup="dialog" onClick={() => setExpanded(true)}><Maximize2Icon /></Button>)}
+      <div className="table-container">{table}</div>
+      {expanded && (
+        <Fullscreen label="Expanded table" opener={opener} initialFocus={scroll} onClose={() => setExpanded(false)} className="bg-black/50 p-3 backdrop-blur-xs sm:p-8">
+          <div className="chat-markdown flex max-h-full w-full flex-col gap-2 rounded-xl border border-border bg-popover p-4 text-sm leading-relaxed text-popover-foreground shadow-xl sm:px-6 sm:pb-6">
+            {actions(<Button variant="ghost-muted" size="icon-sm" title="Close table" aria-label="Close table" onClick={event => event.currentTarget.closest('dialog')?.close()}><XIcon /></Button>)}
+            <div ref={scroll} tabIndex={0} className="table-container expanded-table outline-none">{table}</div>
+          </div>
+        </Fullscreen>
+      )}
     </div>
   );
 }

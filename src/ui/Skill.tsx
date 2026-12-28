@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { chipsIn } from './prompt.ts';
 import { Reference, referenceText } from './Reference.tsx';
 import type { Piece, Skill } from './cite.ts';
-import { escapes } from './keys.ts';
+import { escapes, outsideOverlay } from './keys.ts';
 import { Markdown } from './Markdown.tsx';
 import { cn } from './ui.tsx';
 
@@ -40,12 +40,10 @@ function SkillFile({ skill, chip, onClose }: { skill: Skill; chip: Element; onCl
   close.current = onClose;
   useLayoutEffect(() => { if (box.current) setAt(placed(chip, box.current.offsetWidth, box.current.offsetHeight)); }, [chip]);
   useEffect(() => {
-    const outside = (target: EventTarget | null) => !(target instanceof Node && (box.current?.contains(target) || chip.contains(target)));
-    const away = (event: PointerEvent) => { if (outside(event.target)) close.current(false); };
-    const wheeled = (event: WheelEvent) => { if (outside(event.target)) close.current(false); };
+    const away = ({ target }: PointerEvent | WheelEvent) => { if (outsideOverlay(target, box.current, chip)) close.current(false); };
     const pressed = (event: KeyboardEvent) => { if (!document.querySelector('dialog:modal') || box.current?.closest('dialog:modal')) escapes(event, () => close.current(true)); };
-    addEventListener('pointerdown', away, true); addEventListener('wheel', wheeled, { capture: true, passive: true }); addEventListener('keydown', pressed, true);
-    return () => { removeEventListener('pointerdown', away, true); removeEventListener('wheel', wheeled, true); removeEventListener('keydown', pressed, true); };
+    addEventListener('pointerdown', away, true); addEventListener('wheel', away, { capture: true, passive: true }); addEventListener('keydown', pressed, true);
+    return () => { removeEventListener('pointerdown', away, true); removeEventListener('wheel', away, true); removeEventListener('keydown', pressed, true); };
   }, [chip]);
   return createPortal(
     <div ref={box} role="dialog" aria-label={`Skill ${skill.name}`} style={at}

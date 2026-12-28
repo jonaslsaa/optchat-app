@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import type { Browser, Locator, Page } from 'playwright-core';
 import { build } from 'vite';
-import { agents, BUILD_WINDOW, CHANGES, DELEGATED, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, NAMED, PICTURED, recalled, remember, seed, SEEN, SEEN_IMAGE, TEAM, windowAgents } from '../scripts/seed.ts';
+import { agents, BUILD_WINDOW, CHANGES, DELEGATED, FILES, FORMULAS, GONE, grouped, GROUPED, GROUPED_REPORTS, handing, HANDING, LATENCY, NAMED, PICTURED, recalled, remember, seed, SEEN, SEEN_IMAGE, TEAM, windowAgents } from '../scripts/seed.ts';
 import type { Launch } from '../src/server/files.ts';
 import { connect } from '../src/client.ts';
 import { ROW_EVENT, TAB_EVENT } from '../src/menu.ts';
@@ -95,7 +95,15 @@ seed(citeMarks, TEAM.length, Date.now(), TEAM);
 remember(citeMarks, 4);
 writeMemory(createProfile(home, 'thinks'), 4);
 seed(createProfile(home, 'formulas'), 1, Date.now(), FORMULAS);
+seed(createProfile(home, 'latency'), 1, Date.now(), LATENCY);
 writeFileSync(join(home, 'chart.png'), png(120, [38, 99, 235]));
+seed(createProfile(home, 'skill-table'), 1, Date.now(), [[['user', `<skill name="charts" location="/skills/charts/SKILL.md">
+| Chart |
+| --- |
+| ![Cache share](${join(home, 'chart.png')}) |
+</skill>
+
+Plot cache share.`]]]);
 seed(createProfile(home, 'pictured'), 1, Date.now(), PICTURED(join(home, 'chart.png')));
 createProfile(home, 'paced');
 createProfile(home, 'first-pick');
@@ -3681,6 +3689,62 @@ test('a formula is drawn by KaTeX and a price stays as written, and a table copi
   await page.getByRole('button', { name: 'Copy as Markdown' }).click();
   assert.match(await clipboard(), /^\| Role \| Cost \| Cache read \|\n\| --- \| ---: \| ---: \|\n[^]*\| Compactor \| \$2\.02 \| 71% \|$/);
   await page.context().close();
+});
+
+test('a wide table scrolls to a Find match, opens across the window and keeps its place on Esc', async () => {
+  const page = await open('latency');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await run(page);
+  const inline = page.locator('main .table-container'), expand = page.getByRole('button', { name: 'Expand table' });
+  assert.ok(await inline.evaluate(box => box.scrollWidth > box.clientWidth), 'The chat squeezed the table into its column.');
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('PERF-3272');
+  await page.waitForFunction(() => document.querySelector('main .table-container')!.scrollLeft > 0, null, { timeout: 3000 });
+  await page.keyboard.press('Escape');
+  const left = await inline.evaluate(box => box.scrollLeft);
+  await expand.click();
+  const dialog = page.getByRole('dialog', { name: 'Expanded table' }), table = dialog.locator('.table-container');
+  assert.ok(await table.evaluate(box => box.scrollWidth === box.clientWidth), 'All eight columns fit across this window.');
+  await dialog.getByRole('button', { name: 'Copy as CSV' }).click();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Waits for a database lock,PERF-3272/);
+  await goesOn(page, 'in the expanded table');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await focused(page), 'Expand table');
+  assert.equal(await inline.evaluate(box => box.scrollLeft), left);
+  await expand.click();
+  await page.setViewportSize({ width: 420, height: 300 });
+  assert.ok(await table.evaluate(box => box.scrollWidth > box.clientWidth && box.scrollHeight > box.clientHeight));
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => {
+    const box = document.querySelector('dialog .table-container');
+    return box && box.scrollLeft > 0 && box.scrollTop > 0;
+  }, null, { timeout: 3000 });
+  await page.mouse.click(4, 4);
+  await dialog.waitFor({ state: 'detached' });
+});
+
+test('a picture in an expanded table in a skill: clicks and scrolling stay inside, Esc closes one layer at a time', async () => {
+  const page = await open('skill-table');
+  await page.getByRole('button', { name: 'charts' }).click();
+  const skill = page.getByRole('dialog', { name: 'Skill charts' });
+  await skill.getByRole('button', { name: 'Expand table' }).click();
+  const table = page.getByRole('dialog', { name: 'Expanded table' });
+  await table.getByRole('columnheader').hover();
+  await page.mouse.wheel(0, 100);
+  await table.getByRole('button', { name: 'Show the image large: Cache share' }).click({ timeout: 3000 });
+  const picture = page.getByRole('dialog', { name: 'The image, large' });
+  await picture.locator('img').click({ timeout: 3000 });
+  assert.ok(await picture.isVisible());
+  await page.keyboard.press('Escape');
+  await picture.waitFor({ state: 'detached' });
+  assert.equal(await focused(page), 'Show the image large: Cache share');
+  await page.keyboard.press('Escape');
+  await table.waitFor({ state: 'detached' });
+  assert.equal(await focused(page), 'Expand table');
+  await page.keyboard.press('Escape');
+  await skill.waitFor({ state: 'detached' });
+  assert.equal(await focused(page), 'charts');
 });
 
 test('a reply shows a picture on this machine by its path, large on a click; one that is gone says so, and one on the web stays a link', async () => {

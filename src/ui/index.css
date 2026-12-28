@@ -330,7 +330,7 @@
     animation-timeline: scroll(self inline);
   }
 }
-dialog > .chat-markdown thead { position: sticky; top: 0; z-index: 1; background: var(--popover); }
+.expanded-table thead { position: sticky; top: 0; z-index: 1; background: var(--popover); }
 .chat-markdown .katex-display { margin: 0; }
 /* Undo the reply’s overflow-wrap:anywhere so a column is at least as wide as its longest word (as in T3 Code). */
 .chat-markdown table { width: 100%; border-collapse: collapse; font-size: 0.875rem; overflow-wrap: normal; word-break: normal; }

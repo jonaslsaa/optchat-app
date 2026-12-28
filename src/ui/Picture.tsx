@@ -1,7 +1,7 @@
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from 'lucide-react';
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type Ref, type RefObject } from 'react';
-import { createPortal, flushSync } from 'react-dom';
-import { useOverlay } from './keys.ts';
+import { useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type KeyboardEvent, type Ref, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { Fullscreen } from './Fullscreen.tsx';
 import { Button, cn } from './ui.tsx';
 
 /** A picture, and the same one large over the page once it is clicked, with the other pictures of its message to step
@@ -30,14 +30,9 @@ function gallery(from: HTMLElement): Gallery {
   return { pictures: images.map(image => ({ src: image.getAttribute('src') ?? '', alt: image.alt })), at: Math.max(0, at) };
 }
 
-/** The dialog. Esc puts it away, and so does a press beside the picture (`useOverlay` for the key); either gives the focus
- * back to `opener`. ← and → step, round the ends. */
+/** ← and → step through the pictures, round the ends, unless the zoomed picture can move that way. */
 function Viewer({ pictures, at: first, opener, onClose }: Gallery & { opener: RefObject<HTMLElement | null>; onClose: () => void }) {
-  const [at, setAt] = useState(first), box = useRef<HTMLDialogElement>(null), zoom = useRef<Zoom>(null);
-  // A modal dialog, so it lies over everything, a sheet too, and the browser keeps the focus in it.
-  useLayoutEffect(() => { box.current?.showModal(); box.current?.focus(); }, []);
-  // Closed as a dialog is, which is what gives the focus back to the picture it was opened from.
-  useOverlay(true, () => box.current?.close(), box, opener);
+  const [at, setAt] = useState(first), zoom = useRef<Zoom>(null);
   const many = pictures.length > 1, picture = pictures[at];
   const step = (by: number) => setAt((at + by + pictures.length) % pictures.length);
   const keys = (event: KeyboardEvent) => {
@@ -47,14 +42,9 @@ function Viewer({ pictures, at: first, opener, onClose }: Gallery & { opener: Re
     else if (many && by) { event.preventDefault(); step(by); }
   };
   const nav = 'absolute top-1/2 z-20 size-10 -translate-y-1/2 rounded-full border-transparent text-white/90 hover:bg-white/10 hover:text-white focus-visible:ring-white';
-  return createPortal(
-    // A portal's events go up through the page's parts around the picture as React has them: a click in it is no click on the
-    // tool call it was opened from, which would fold shut.
-    <dialog ref={box} tabIndex={-1} aria-label="The image, large" onKeyDown={keys} onClick={event => event.stopPropagation()} onClose={() => { onClose(); opener.current?.focus({ preventScroll: true }); }}
-      // Beside the picture is the dialog itself; a drag that moves a zoomed picture starts on the picture, and is no press beside it.
-      onPointerDown={event => { if (event.target === event.currentTarget) { event.preventDefault(); box.current?.close(); } }}
-      className="enter fixed inset-0 m-0 flex size-full max-h-none max-w-none items-center justify-center bg-black/85 p-6 outline-none backdrop:bg-transparent">
-      <Button variant="ghost-muted" size="icon-sm" aria-label="Close the image" onClick={() => box.current?.close()} className="absolute top-3 right-3 z-20 rounded-full bg-black/65 text-white ring-1 ring-white/20 hover:bg-black/80 hover:text-white focus-visible:ring-white"><XIcon /></Button>
+  return (
+    <Fullscreen label="The image, large" opener={opener} onClose={onClose} onKeyDown={keys} className="bg-black/85 p-6">
+      <Button variant="ghost-muted" size="icon-sm" aria-label="Close the image" onClick={event => event.currentTarget.closest('dialog')?.close()} className="absolute top-3 right-3 z-20 rounded-full bg-black/65 text-white ring-1 ring-white/20 hover:bg-black/80 hover:text-white focus-visible:ring-white"><XIcon /></Button>
       {many && <Button variant="ghost-muted" size="icon-sm" aria-label="Previous image" onClick={() => step(-1)} className={cn(nav, 'left-3')}><ChevronLeftIcon className="size-5" /></Button>}
       {picture && (
         <div className="pointer-events-none flex max-h-full flex-col items-center">
@@ -63,8 +53,7 @@ function Viewer({ pictures, at: first, opener, onClose }: Gallery & { opener: Re
         </div>
       )}
       {many && <Button variant="ghost-muted" size="icon-sm" aria-label="Next image" onClick={() => step(1)} className={cn(nav, 'right-3')}><ChevronRightIcon className="size-5" /></Button>}
-    </dialog>,
-    document.body,
+    </Fullscreen>
   );
 }
 

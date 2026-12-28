@@ -1,12 +1,11 @@
 import { Maximize2Icon, WrapTextIcon, XIcon } from 'lucide-react';
-import { createContext, Fragment, isValidElement, lazy, memo, Suspense, use, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createContext, Fragment, isValidElement, lazy, memo, Suspense, use, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import { Fullscreen } from './Fullscreen.tsx';
 import { highlighter, painter, type Token } from './highlight.ts';
 import { splitMarkdownBlocks } from './markdownStreamBlocks.ts';
-import { useOverlay } from './keys.ts';
 import { dollars } from './math.ts';
 import { fileTarget } from './paths.ts';
 import { link, pathOf, safe, shown } from './safe.ts';
@@ -60,11 +59,8 @@ function Formula({ tex, display }: { tex: string; display: boolean }) {
 const Source = createContext('');
 function Table({ node, ...props }: ComponentProps<'table'> & ExtraProps) {
   const source = useContext(Source);
-  const [expanded, setExpanded] = useState(false), box = useRef<HTMLDialogElement>(null), opener = useRef<HTMLButtonElement>(null);
-  const close = () => box.current?.close();
-  useLayoutEffect(() => { if (expanded) box.current?.showModal(); }, [expanded]);
-  useOverlay(expanded, close, box, opener);
-  const table = <div className="table-container"><table {...props} /></div>;
+  const [expanded, setExpanded] = useState(false), opener = useRef<HTMLButtonElement>(null), scroll = useRef<HTMLDivElement>(null);
+  const table = <table {...props} />;
   const actions = (button: ReactNode) => (
     <div className="flex shrink-0 select-none items-center justify-end gap-0.5">
       <CopyButton text={source.slice(node?.position?.start.offset, node?.position?.end.offset)} label="Copy as Markdown">Markdown</CopyButton>
@@ -75,16 +71,14 @@ function Table({ node, ...props }: ComponentProps<'table'> & ExtraProps) {
   return (
     <div className="table-block">
       {actions(<Button ref={opener} variant="ghost-muted" size="icon-xs" title="Expand table" aria-label="Expand table" aria-haspopup="dialog" onClick={() => setExpanded(true)}><Maximize2Icon /></Button>)}
-      {table}
-      {expanded && createPortal(
-        <dialog ref={box} aria-label="Expanded table" onClose={() => setExpanded(false)} onClick={event => event.stopPropagation()}
-          onPointerDown={event => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } }}
-          className="enter fixed inset-0 m-0 flex size-full max-h-none max-w-none items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-8 backdrop:bg-transparent">
+      <div className="table-container">{table}</div>
+      {expanded && (
+        <Fullscreen label="Expanded table" opener={opener} initialFocus={scroll} onClose={() => setExpanded(false)} className="bg-black/50 p-3 backdrop-blur-xs sm:p-8">
           <div className="chat-markdown flex max-h-full w-full flex-col gap-2 rounded-xl border border-border bg-popover p-4 text-sm leading-relaxed text-popover-foreground shadow-xl sm:px-6 sm:pb-6">
-            {actions(<Button variant="ghost-muted" size="icon-sm" title="Close table" aria-label="Close table" onClick={close}><XIcon /></Button>)}
-            {table}
+            {actions(<Button variant="ghost-muted" size="icon-sm" title="Close table" aria-label="Close table" onClick={event => event.currentTarget.closest('dialog')?.close()}><XIcon /></Button>)}
+            <div ref={scroll} tabIndex={0} className="table-container expanded-table outline-none">{table}</div>
           </div>
-        </dialog>, document.body,
+        </Fullscreen>
       )}
     </div>
   );

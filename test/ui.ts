@@ -97,6 +97,13 @@ writeMemory(createProfile(home, 'thinks'), 4);
 seed(createProfile(home, 'formulas'), 1, Date.now(), FORMULAS);
 seed(createProfile(home, 'latency'), 1, Date.now(), LATENCY);
 writeFileSync(join(home, 'chart.png'), png(120, [38, 99, 235]));
+seed(createProfile(home, 'skill-table'), 1, Date.now(), [[['user', `<skill name="charts" location="/skills/charts/SKILL.md">
+| Chart |
+| --- |
+| ![Cache share](${join(home, 'chart.png')}) |
+</skill>
+
+Plot cache share.`]]]);
 seed(createProfile(home, 'pictured'), 1, Date.now(), PICTURED(join(home, 'chart.png')));
 createProfile(home, 'paced');
 createProfile(home, 'first-pick');
@@ -3707,8 +3714,37 @@ test('a wide table scrolls to a Find match, opens across the window and keeps it
   await expand.click();
   await page.setViewportSize({ width: 420, height: 300 });
   assert.ok(await table.evaluate(box => box.scrollWidth > box.clientWidth && box.scrollHeight > box.clientHeight));
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => {
+    const box = document.querySelector('dialog .table-container');
+    return box && box.scrollLeft > 0 && box.scrollTop > 0;
+  }, null, { timeout: 3000 });
   await page.mouse.click(4, 4);
   await dialog.waitFor({ state: 'detached' });
+});
+
+test('a picture in an expanded table in a skill: clicks and scrolling stay inside, Esc closes one layer at a time', async () => {
+  const page = await open('skill-table');
+  await page.getByRole('button', { name: 'charts' }).click();
+  const skill = page.getByRole('dialog', { name: 'Skill charts' });
+  await skill.getByRole('button', { name: 'Expand table' }).click();
+  const table = page.getByRole('dialog', { name: 'Expanded table' });
+  await table.getByRole('columnheader').hover();
+  await page.mouse.wheel(0, 100);
+  await table.getByRole('button', { name: 'Show the image large: Cache share' }).click({ timeout: 3000 });
+  const picture = page.getByRole('dialog', { name: 'The image, large' });
+  await picture.locator('img').click({ timeout: 3000 });
+  assert.ok(await picture.isVisible());
+  await page.keyboard.press('Escape');
+  await picture.waitFor({ state: 'detached' });
+  assert.equal(await focused(page), 'Show the image large: Cache share');
+  await page.keyboard.press('Escape');
+  await table.waitFor({ state: 'detached' });
+  assert.equal(await focused(page), 'Expand table');
+  await page.keyboard.press('Escape');
+  await skill.waitFor({ state: 'detached' });
+  assert.equal(await focused(page), 'charts');
 });
 
 test('a reply shows a picture on this machine by its path, large on a click; one that is gone says so, and one on the web stays a link', async () => {

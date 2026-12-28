@@ -87,6 +87,11 @@ export function useMenu(does: (action: MenuAction) => boolean | void, deps: read
     return () => { clearTimeout(waited); take = undefined; };
   }, deps);
 }
+/** A press in a dialog opened over a popover is not a press beside the popover. The dialog may have
+ * closed on pointerdown by the time the event reaches the window, so look for `dialog`, not `:modal`. */
+export function outsideOverlay(target: EventTarget | null, root: HTMLElement | null, except?: Element) {
+  return target instanceof Element && !!root && !root.contains(target) && !except?.contains(target) && target.closest('dialog') === root.closest('dialog');
+}
 /** The overlays that are open, the last opened last: only that one hears Esc. */
 const overlays: object[] = [];
 /** A menu or a list that lies over the page while it is `open`, under `root` with the button that opens it. Esc closes it and
@@ -100,7 +105,7 @@ export function useOverlay(open: boolean, close: () => void, root: RefObject<HTM
     if (!open) return;
     const me = {};
     overlays.push(me);
-    const away = (event: PointerEvent) => { if (event.target instanceof Node && !root.current?.contains(event.target)) close(); };
+    const away = (event: PointerEvent) => { if (outsideOverlay(event.target, root.current)) close(); };
     // Any modal dialog, not the topmost: enough while no overlay lies in a modal that another modal lies over.
     const pressed = (event: KeyboardEvent) => {
       if (overlays.at(-1) !== me) return;

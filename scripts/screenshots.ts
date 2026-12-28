@@ -14,7 +14,7 @@ import { defaults, describeOwner, lockProfile } from 'pi-optchat/files';
 import { remotePage } from '../test/remote-page.ts';
 import { createProfile, give, launchBrowser, png, writeRun } from '../test/support.ts';
 import { chatgptExport, writeHistories } from '../test/histories.ts';
-import { agents, ALERT, BUILD_WINDOW, CHANGES, DELEGATED, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, limited, NAMED, PICTURED, recalled, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, windowAgents, WINDOWED } from './seed.ts';
+import { agents, ALERT, BUILD_WINDOW, CHANGES, DELEGATED, demo, FAILED, FILES, FORMULAS, grouped, GROUPED, handing, HANDING, LATENCY, limited, NAMED, PICTURED, recalled, remember, RESIZED, RESIZED_IMAGE, seed, SENT, SENT_IMAGE, SEEN, SEEN_IMAGE, SHIPPED, SHIPPING, SKILLED, SKILLS_ANYWHERE, spend, TEAM, windowAgents, WINDOWED } from './seed.ts';
 
 /** `npm run screenshots [directory] [--dark]`: a PNG of every main state of the UI, in /tmp/optchat-app-shots unless a directory
  * is named, and all of them in dark mode with `--dark`. It builds the UI, serves it against throwaway profiles under /tmp with
@@ -111,6 +111,7 @@ seed(ship, SHIPPING.length, NOW, SHIPPING);
 agents(ship, NOW + 42_000);
 seed(createProfile(home, 'links'), SHIPPING.length, NOW, SHIPPING);
 seed(createProfile(home, 'formulas'), 1, NOW, FORMULAS);
+seed(createProfile(home, 'latency'), 1, NOW, LATENCY);
 writeFileSync(join(home, 'chart.png'), png(240, [38, 99, 235]));
 seed(createProfile(home, 'pictured'), 1, NOW, PICTURED(join(home, 'chart.png')));
 seed(createProfile(home, 'failed'), 1, NOW, FAILED);
@@ -1261,6 +1262,15 @@ async function pictures(browser: Browser, control: Client) {
     const page = await open(['formulas'], options);
     await page.locator('.katex-display').waitFor();
     await shot(page, name);
+  }
+  for (const [suffix, dark] of [['', allDark], ['-dark', true]] as const) {
+    const page = await open(['latency'], { dark, height: 920 });
+    await shot(page, `401-table${suffix}`);
+    await page.locator('.table-container').evaluate(box => box.scrollLeft = box.scrollWidth);
+    await shot(page, `402-table-scrolled${suffix}`);
+    await page.getByRole('button', { name: 'Expand table' }).click();
+    await shot(page, `403-table-expanded${suffix}`);
+    await page.context().close();
   }
   // A reply that shows a picture on this machine by its path, one that is gone, and one on the web as a link.
   for (const [name, options] of [['196-reply-picture', {}], ['197-reply-picture-dark', { dark: true }], ['198-reply-picture-narrow', { width: 420 }]] as const) {

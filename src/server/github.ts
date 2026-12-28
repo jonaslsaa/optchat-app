@@ -8,7 +8,7 @@ import type { Launch } from './setup.ts';
 
 const SHOWN = 30;
 /** How many items one question to GitHub is about, and how many a look asks about at most: the rest wait for the next look. */
-const BATCH = 100, ASKED = 300;
+const BATCH = 25, ASKED = 300;
 /** An item that may change is asked about again once what is known of it is this old (ms), and `gh` gets this long to answer. */
 const FRESH = 50_000, WAIT = 20_000;
 /** A `gh` that could not ask is not tried again sooner than this (ms), unless the look says to (`fresh`): a chat at work is
@@ -35,7 +35,8 @@ const Bash = Type.Object({ command: Type.String() });
 const OWN = /"url":\s*"(https:\/\/github\.com\/[^"\s]+)"|^(?:url:)?[ \t]*(https:\/\/github\.com\/\S+)[ \t]*$/gm;
 
 export interface Mention { owner: string; repo: string; number: number; kind: GitHubItem['kind']; at: number }
-const key = ({ owner, repo, number }: Mention) => `${owner}/${repo}#${number}`.toLowerCase();
+const repository = ({ owner, repo }: Mention) => `${owner}/${repo}`.toLowerCase();
+const key = (item: Mention) => `${repository(item)}#${item.number}`;
 
 /** The text of message `i` in which an address counts as the chat naming the item: what you and the agent said, an agent's
  * report, and a `gh` command about an item together with the item's own address in what it printed. Not other tool output,
@@ -65,25 +66,30 @@ export function mentions(memory: Memory) {
   return [...found.values()];
 }
 
-/** One question about `items`, each under a name of its own (`i0`, `i1`, …). Only what `ITEM` matched is written into it. */
-export function query(items: readonly Mention[]) {
-  const asked = items.map(({ owner, repo, number }, k) => `i${k}: repository(owner: "${owner}", name: "${repo}") { issueOrPullRequest(number: ${number}) { ...item } }`);
+/** Resolve each repository once per batch. Within it an issue or pull request is unique by number. */
+function query(repositories: Mention[][]) {
+  const asked = repositories.map((items, k) => {
+    const { owner, repo } = items[0];
+    const fields = items.map(({ number }) => `i${number}: issueOrPullRequest(number: ${number}) { ...item }`);
+    return `r${k}: repository(owner: "${owner}", name: "${repo}") { ${fields.join(' ')} }`;
+  });
   return `query { ${asked.join(' ')} } fragment item on IssueOrPullRequest { __typename ... on PullRequest { title state isDraft reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } ... on Issue { title state } }`;
 }
 /** What GitHub answers to that, as far as the app reads it: an item it has. One it does not have, or does not show to this
  * login, is `null` in the answer, or its repository is. */
-const Answer = Type.Object({ data: Type.Record(Type.String(), Type.Unknown()) });
-const Found = Type.Object({ issueOrPullRequest: Type.Object({
+const Repository = Type.Record(Type.String(), Type.Unknown());
+const Answer = Type.Object({ data: Type.Record(Type.String(), Type.Union([Repository, Type.Null()])) });
+const Found = Type.Object({
   __typename: Type.Enum(['PullRequest', 'Issue']), title: Type.String(), state: Type.Enum(['OPEN', 'CLOSED', 'MERGED']),
   isDraft: Type.Optional(Type.Boolean()), reviewDecision: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   commits: Type.Optional(Type.Object({ nodes: Type.Array(Type.Object({ commit: Type.Object({ statusCheckRollup: Type.Union([Type.Object({ state: Type.String() }), Type.Null()]) }) })) })),
-}) });
+});
 type Status = Pick<GitHubItem, 'kind' | 'title' | 'state' | 'checks' | 'review'>;
 const STATE = { OPEN: 'open', CLOSED: 'closed', MERGED: 'merged' } as const;
 const CHECKS: Record<string, Status['checks']> = { SUCCESS: 'passing', FAILURE: 'failing', ERROR: 'failing', PENDING: 'pending', EXPECTED: 'pending' };
 const REVIEW: Record<string, Status['review']> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes_requested', REVIEW_REQUIRED: 'review_required' };
 /** What GitHub answered about one item, in the app's words. Checks and a review are said of an open one only. */
-function status({ issueOrPullRequest: item }: Static<typeof Found>): Status {
+function status(item: Static<typeof Found>): Status {
   const open = item.state === 'OPEN';
   const checks = open ? CHECKS[item.commits?.nodes[0]?.commit.statusCheckRollup?.state ?? ''] : undefined, review = open ? REVIEW[item.reviewDecision ?? ''] : undefined;
   return { kind: item.__typename === 'PullRequest' ? 'pull' : 'issue', title: item.title, state: open && item.isDraft ? 'draft' : STATE[item.state], ...checks && { checks }, ...review && { review } };
@@ -123,26 +129,26 @@ export class GitHub {
 
   async list({ profile, limit = SHOWN, fresh = false }: Params<'github'>): Promise<Result<'github'>> {
     const found = mentions(await this.profiles.memory(profile)), now = Date.now();
+    const visible = found.sort((a, b) => b.at - a.at).slice(0, limit);
     const status = (mention: Mention) => this.known.get(key(mention))?.status;
-    const due = () => found.filter(mention => {
+    const due = () => visible.filter(mention => {
       const known = this.known.get(key(mention));
       return !known || !done(known.status) && now - known.asked >= FRESH;
     });
     if (this.said.gh === 'ok') void this.refresh(due());
     else if (fresh || now - this.failed >= RETRY) await this.refresh(due());
 
-    const items = found.toSorted((a, b) => b.at - a.at).slice(0, limit).map((mention): GitHubItem => {
+    const items = visible.map((mention): GitHubItem => {
       const { owner, repo, number, at } = mention, kind = status(mention)?.kind ?? mention.kind;
       return { repo: `${owner}/${repo}`, number, url: `https://github.com/${owner}/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`, at, ...status(mention), kind };
     });
     // With nothing left to ask, how the last asking went is no news.
     const pending = due().length;
-    return { items, more: Math.max(0, found.length - limit), pending, ...pending ? this.said : { gh: 'ok' } };
+    return { items, more: found.length - items.length, pending, ...pending ? this.said : { gh: 'ok' } };
   }
   /** Asks about what is due, the latest named first, unless a question is on its way: what that leaves is due at the next look. */
   private refresh(due: Mention[]) {
     if (this.asking || !due.length) return this.asking;
-    due.sort((a, b) => b.at - a.at);
     const asking = async () => {
       for (let from = 0; from < Math.min(due.length, ASKED); from += BATCH) {
         this.said = await this.ask(due.slice(from, from + BATCH));
@@ -157,19 +163,23 @@ export class GitHub {
   }
   /** One question to GitHub, of github.com whatever host this `gh` is set to ask by default: the addresses are all there. */
   private ask(items: readonly Mention[]) {
+    const repositories = [...Map.groupBy(items, repository).values()];
     const options = { timeout: WAIT, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' } };
     return new Promise<Gh>(resolve => {
-      execFile(this.gh.command, [...this.gh.args, 'api', 'graphql', '--hostname', 'github.com', '-f', `query=${query(items)}`], options, (error, stdout, stderr) => {
+      execFile(this.gh.command, [...this.gh.args, 'api', 'graphql', '--hostname', 'github.com', '-f', `query=${query(repositories)}`], options, (error, stdout, stderr) => {
         let answer: unknown;
         try { answer = JSON.parse(stdout); } catch {}
         // An answer that leaves some items out (a repository that is gone, or not this login's to see) is an answer all the
         // same, though `gh` then ends as failed: those items have no status.
         if (!Value.Check(Answer, answer)) return resolve(failure(error, stderr));
         const asked = Date.now();
-        items.forEach((mention, k) => {
-          const said = answer.data[`i${k}`];
-          this.known.set(key(mention), { asked, status: Value.Check(Found, said) ? status(said) : undefined });
-        });
+        for (const [k, group] of repositories.entries()) {
+          const repo = answer.data[`r${k}`];
+          for (const mention of group) {
+            const said = repo?.[`i${mention.number}`];
+            this.known.set(key(mention), { asked, status: Value.Check(Found, said) ? status(said) : undefined });
+          }
+        }
         resolve({ gh: 'ok' });
       });
     });
